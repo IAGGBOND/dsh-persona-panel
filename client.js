@@ -1,0 +1,2876 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-persona-panel',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+
+    const NS = 'personaPanel'
+    const PANEL_ID = 'persona'
+    const DEFAULT_PORT = '18660'
+    const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
+    const SESSIONS_PATH = '/api/dsh-persona-panel/sessions'
+    const FILE_PATH = '/api/dsh-persona-panel/file'
+    const TELEMETRY_PATH = '/api/dsh-persona-panel/telemetry'
+    const ARCHIVE_PATH = '/api/dsh-persona-panel/archive'
+    const ANALYTICS_PATH = '/api/dsh-persona-panel/analytics'
+    const ANALYTICS_ROUTE = '/__analytics__'
+    const ROUTE_STORAGE_KEY = 'dsh-persona-panel:route'
+    const SOURCE_STORAGE_KEY = 'dsh-persona-panel:source'
+    const PREVIEW_WIDTH_KEY = 'dsh-persona-panel:preview-width'
+    const STYLE_ID = 'dsh-persona-panel-styles'
+
+    const ROUTES = [
+      { id: 'home', path: '/', labelKey: 'tab.home' },
+      { id: 'terminals', path: '/terminal?view=terminals', labelKey: 'tab.terminals' },
+      { id: 'main', path: '/a', labelKey: 'tab.main' },
+      { id: 'inbox', path: '/inbox', labelKey: 'tab.inbox' },
+      { id: 'new', path: '/j/new', labelKey: 'tab.new' },
+      { id: 'analytics', path: ANALYTICS_ROUTE, labelKey: 'tab.analytics' },
+    ]
+
+    const SOURCES = [
+      { id: 'all', labelKey: 'source.all' },
+      { id: 'dsh', labelKey: 'source.dsh' },
+      { id: 'agy', labelKey: 'source.agy' },
+      { id: 'codex', labelKey: 'source.codex' },
+      { id: 'claude', labelKey: 'source.claude' },
+    ]
+
+    const dictionaries = {
+      zh: {
+        'panel.title': 'Persona',
+        'tab.home': '主会话',
+        'tab.terminals': '终端',
+        'tab.main': '助手',
+        'tab.inbox': '收件箱',
+        'tab.new': '新对话',
+        'tab.analytics': '统计',
+        'action.reload': '刷新',
+        'action.newChat': '新建对话',
+        'action.openExternal': '浏览器打开',
+        'status.loading': '正在使用本机 Token 连接 Persona…',
+        'offline.title': '未检测到本地 Persona 服务',
+        'offline.desc': '当前仍可正常使用 DSH 原生会话与统计功能。若需接入 Persona、Antigravity 或 Codex，请先启动本地 Persona 服务。',
+        'offline.endpoint': '检测地址',
+        'offline.retry': '重新检测',
+        'offline.openStats': '查看统计看板',
+        'source.all': '全部',
+        'source.dsh': 'DSH',
+        'source.agy': 'AGY',
+        'source.codex': 'Codex',
+        'source.claude': 'Claude',
+        'ws.heading': '会话',
+        'ws.archivedHeading': '已归档',
+        'ws.toggleArchived': '查看已归档会话',
+        'ws.backActive': '返回活跃会话',
+        'ws.archive': '归档会话',
+        'ws.unarchive': '取消归档',
+        'ws.emptyArchived': '暂无已归档会话',
+        'ws.pinnedMain': 'Persona 主会话',
+        'ws.pinnedBadge': '主会话',
+        'ws.searchPlaceholder': '搜索会话或目录…',
+        'ws.empty': '暂无匹配会话',
+        'ws.offline': 'Persona 未连接（仅显示 DSH）',
+        'preview.rendered': '预览',
+        'preview.source': '源码',
+        'preview.copyPath': '复制路径',
+        'preview.copyText': '复制内容',
+        'preview.copied': '已复制',
+        'preview.close': '关闭',
+        'preview.loading': '正在读取文件…',
+        'tel.thinking': '思考中',
+        'tel.running': '运行中',
+        'tel.ttft': 'TTFT',
+        'tel.context': '上下文',
+        'tel.system': '系统与规则',
+        'tel.tools': '工具与 MCP',
+        'tel.conversation': '对话历史',
+        'tel.toolOutputs': '工具输出',
+        'tel.free': '剩余空间',
+        'tel.totalOut': '累计输出',
+        'an.title': '跨引擎性能统计',
+        'an.today': '今日',
+        'an.7d': '7 天',
+        'an.30d': '30 天',
+        'an.all': '全部',
+        'an.turns': '总轮次',
+        'an.output': '总产出',
+        'an.avgTtft': '平均 TTFT',
+        'an.avgTps': '平均速度',
+        'an.modelCompare': '模型性能对比',
+        'an.dailyTrend': '每日产出趋势',
+        'an.recentTurns': '最近单轮记录',
+        'an.empty': '暂无统计数据，发一轮消息后将自动采集',
+        'an.colModel': '模型',
+        'an.colSource': '引擎',
+        'an.colTurns': '轮次',
+        'an.colTtft': '平均 / P95 TTFT',
+        'an.colTps': '平均 tok/s',
+        'an.colOut': '总产出',
+        'an.colCtx': '平均上下文',
+      },
+      en: {
+        'panel.title': 'Persona',
+        'tab.home': 'Main',
+        'tab.terminals': 'Terminals',
+        'tab.main': 'Assistant',
+        'tab.inbox': 'Inbox',
+        'tab.new': 'New chat',
+        'tab.analytics': 'Stats',
+        'action.reload': 'Reload',
+        'action.newChat': 'New chat',
+        'action.openExternal': 'Open in browser',
+        'status.loading': 'Connecting to Persona with local token…',
+        'offline.title': 'Local Persona service not detected',
+        'offline.desc': 'Native DSH sessions and telemetry remain available. Start the local Persona service to enable Persona, Antigravity, or Codex sessions.',
+        'offline.endpoint': 'Endpoint',
+        'offline.retry': 'Retry',
+        'offline.openStats': 'Open Stats',
+        'source.all': 'All',
+        'source.dsh': 'DSH',
+        'source.agy': 'AGY',
+        'source.codex': 'Codex',
+        'source.claude': 'Claude',
+        'ws.heading': 'Sessions',
+        'ws.archivedHeading': 'Archived',
+        'ws.toggleArchived': 'View archived sessions',
+        'ws.backActive': 'Back to active sessions',
+        'ws.archive': 'Archive session',
+        'ws.unarchive': 'Unarchive session',
+        'ws.emptyArchived': 'No archived sessions',
+        'ws.pinnedMain': 'Persona Main',
+        'ws.pinnedBadge': 'Main',
+        'ws.searchPlaceholder': 'Search sessions or folders…',
+        'ws.empty': 'No matching sessions',
+        'ws.offline': 'Persona offline (showing DSH only)',
+        'preview.rendered': 'Preview',
+        'preview.source': 'Source',
+        'preview.copyPath': 'Copy path',
+        'preview.copyText': 'Copy',
+        'preview.copied': 'Copied',
+        'preview.close': 'Close',
+        'preview.loading': 'Loading file…',
+        'tel.thinking': 'Thinking',
+        'tel.running': 'Running',
+        'tel.ttft': 'TTFT',
+        'tel.context': 'Context',
+        'tel.system': 'System & rules',
+        'tel.tools': 'Tools & MCP',
+        'tel.conversation': 'Conversation',
+        'tel.toolOutputs': 'Tool outputs',
+        'tel.free': 'Free',
+        'tel.totalOut': 'Total output',
+        'an.title': 'Cross-Engine Telemetry',
+        'an.today': 'Today',
+        'an.7d': '7d',
+        'an.30d': '30d',
+        'an.all': 'All',
+        'an.turns': 'Turns',
+        'an.output': 'Output',
+        'an.avgTtft': 'Avg TTFT',
+        'an.avgTps': 'Avg Speed',
+        'an.modelCompare': 'Model Comparison',
+        'an.dailyTrend': 'Daily Output Trend',
+        'an.recentTurns': 'Recent Turns',
+        'an.empty': 'No telemetry yet. Send a message to start collecting.',
+        'an.colModel': 'Model',
+        'an.colSource': 'Engine',
+        'an.colTurns': 'Turns',
+        'an.colTtft': 'Avg / P95 TTFT',
+        'an.colTps': 'Avg tok/s',
+        'an.colOut': 'Output',
+        'an.colCtx': 'Avg Context',
+      },
+    }
+
+    const CSS = `
+.dsh-persona-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 12px 12px;
+  box-sizing: border-box;
+  background: transparent;
+}
+.dsh-persona-panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 14px;
+  background: rgba(18, 20, 26, 0.56);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.dsh-persona-panel-tabs,
+.dsh-persona-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.dsh-persona-panel-tab,
+.dsh-persona-panel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(224, 229, 238, 0.76);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.dsh-persona-panel-tab:hover,
+.dsh-persona-panel-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(241, 243, 247, 0.94);
+}
+.dsh-persona-panel-tab[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(245, 247, 252, 0.98);
+}
+.dsh-persona-telemetry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 11px;
+  background: rgba(15, 17, 23, 0.62);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  color: rgba(224, 229, 238, 0.8);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+.dsh-persona-tel-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.dsh-persona-tel-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(132, 224, 168, 0.78);
+}
+@keyframes dsh-persona-tel-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+.dsh-persona-tel-dot[data-live="true"] {
+  background: rgba(114, 196, 255, 0.96);
+  box-shadow: 0 0 8px rgba(114, 196, 255, 0.72);
+  animation: dsh-persona-tel-pulse 1.2s ease-in-out infinite;
+}
+.dsh-persona-tel-model {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: rgba(242, 245, 252, 0.94);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+.dsh-persona-tel-sep {
+  flex: none;
+  width: 1px;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.dsh-persona-tel-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: rgba(214, 221, 234, 0.78);
+}
+.dsh-persona-tel-metric strong {
+  font-weight: 600;
+  color: rgba(244, 247, 252, 0.95);
+}
+.dsh-persona-tel-metric[data-accent="speed"] strong {
+  color: rgba(138, 212, 255, 0.98);
+}
+.dsh-persona-tel-metric[data-accent="live"] strong {
+  color: rgba(154, 218, 255, 0.98);
+}
+.dsh-persona-tel-ctx {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+}
+.dsh-persona-tel-bar {
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.dsh-persona-tel-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(116, 198, 255, 0.9);
+  transition: width 260ms ease;
+}
+.dsh-persona-tel-bar-fill[data-level="warn"] {
+  background: rgba(247, 194, 92, 0.92);
+}
+.dsh-persona-tel-bar-fill[data-level="high"] {
+  background: rgba(248, 128, 128, 0.94);
+}
+.dsh-persona-panel-split {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  gap: 0;
+}
+.dsh-persona-panel-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 240px;
+  min-height: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: transparent;
+}
+.dsh-persona-panel-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color-scheme: dark;
+}
+.dsh-persona-panel-frame[data-dragging="true"] {
+  pointer-events: none;
+}
+.dsh-persona-splitter {
+  flex: none;
+  width: 10px;
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+.dsh-persona-splitter::after {
+  content: '';
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background-color 140ms ease, height 140ms ease;
+}
+.dsh-persona-splitter:hover::after {
+  background: rgba(126, 192, 255, 0.65);
+  height: 54px;
+}
+.dsh-persona-preview {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-width: 260px;
+  min-height: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: rgba(18, 20, 26, 0.62);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 10px 30px rgba(0, 0, 0, 0.24);
+  color: rgba(241, 243, 247, 0.92);
+}
+.dsh-persona-preview-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 8px 0;
+  overflow-x: auto;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex: none;
+}
+.dsh-persona-preview-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 170px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: rgba(206, 213, 226, 0.65);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dsh-persona-preview-tab[data-active="true"] {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(246, 248, 252, 0.96);
+}
+.dsh-persona-preview-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-persona-preview-tab-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  opacity: 0.6;
+}
+.dsh-persona-preview-tab-x:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+.dsh-persona-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex: none;
+  min-width: 0;
+}
+.dsh-persona-preview-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.dsh-persona-preview-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(245, 247, 252, 0.96);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-persona-preview-path {
+  font-size: 10px;
+  color: rgba(206, 213, 226, 0.56);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-persona-preview-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.dsh-persona-preview-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(230, 235, 244, 0.82);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dsh-persona-preview-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(248, 250, 255, 0.98);
+}
+.dsh-persona-preview-btn[aria-pressed="true"] {
+  background: rgba(126, 192, 255, 0.22);
+  color: rgba(176, 220, 255, 0.98);
+}
+.dsh-persona-preview-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px;
+  box-sizing: border-box;
+}
+.dsh-persona-preview-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: rgba(206, 213, 226, 0.65);
+  font-size: 12px;
+  text-align: center;
+  padding: 16px;
+}
+.dsh-persona-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  border-radius: 10px;
+}
+.dsh-persona-dir {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dsh-persona-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(236, 240, 248, 0.9);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.dsh-persona-dir-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.dsh-persona-dir-kind {
+  flex: none;
+  font-size: 11px;
+  color: rgba(206, 213, 226, 0.55);
+}
+.dsh-persona-code {
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  color: rgba(236, 240, 248, 0.9);
+  tab-size: 2;
+}
+.dsh-persona-code-line {
+  display: flex;
+  gap: 12px;
+  padding: 0 6px;
+  border-radius: 4px;
+}
+.dsh-persona-code-line[data-hl="true"] {
+  background: rgba(126, 192, 255, 0.18);
+  box-shadow: inset 2px 0 0 rgba(126, 192, 255, 0.9);
+}
+.dsh-persona-code-ln {
+  flex: none;
+  width: 36px;
+  text-align: right;
+  color: rgba(206, 213, 226, 0.4);
+  user-select: none;
+}
+.dsh-persona-code-txt {
+  flex: 1 1 auto;
+  white-space: pre;
+}
+.dsh-persona-md {
+  font-size: 13px;
+  line-height: 1.68;
+  color: rgba(236, 240, 248, 0.9);
+  word-break: break-word;
+}
+.dsh-persona-md h1,.dsh-persona-md h2,.dsh-persona-md h3,.dsh-persona-md h4 {
+  margin: 14px 0 8px;
+  color: rgba(248, 250, 255, 0.97);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.dsh-persona-md h1 { font-size: 20px; padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,0.1); }
+.dsh-persona-md h2 { font-size: 16px; }
+.dsh-persona-md h3 { font-size: 14px; }
+.dsh-persona-md p { margin: 8px 0; }
+.dsh-persona-md ul,.dsh-persona-md ol { margin: 8px 0; padding-left: 20px; }
+.dsh-persona-md li { margin: 3px 0; }
+.dsh-persona-md blockquote {
+  margin: 8px 0;
+  padding: 4px 12px;
+  border-left: 3px solid rgba(126, 192, 255, 0.55);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(220, 226, 236, 0.82);
+  border-radius: 0 6px 6px 0;
+}
+.dsh-persona-md pre {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(10, 12, 16, 0.56);
+  overflow-x: auto;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.dsh-persona-md code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.09);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.dsh-persona-md pre code { padding: 0; background: transparent; }
+.dsh-persona-md table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 12px; }
+.dsh-persona-md th,.dsh-persona-md td { padding: 6px 8px; border: 1px solid rgba(255,255,255,0.12); text-align: left; }
+.dsh-persona-md th { background: rgba(255,255,255,0.06); font-weight: 600; }
+.dsh-persona-md hr { border: 0; border-top: 1px solid rgba(255,255,255,0.12); margin: 14px 0; }
+.dsh-persona-md a { color: rgba(140, 204, 255, 0.96); text-decoration: none; }
+.dsh-persona-md a:hover { text-decoration: underline; }
+.dsh-persona-panel-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: rgba(224, 229, 238, 0.72);
+  font-size: 13px;
+}
+.dsh-persona-offline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  box-sizing: border-box;
+}
+.dsh-persona-offline-card {
+  max-width: 440px;
+  padding: 22px 24px;
+  border-radius: 16px;
+  background: rgba(18, 20, 26, 0.72);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 16px 40px rgba(0, 0, 0, 0.34);
+  color: rgba(238, 242, 248, 0.92);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dsh-persona-offline-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(246, 248, 252, 0.98);
+}
+.dsh-persona-offline-desc {
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(214, 221, 234, 0.74);
+}
+.dsh-persona-offline-meta {
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: rgba(196, 210, 232, 0.84);
+}
+.dsh-persona-offline-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.dsh-persona-offline-btn {
+  height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(244, 247, 252, 0.94);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.dsh-persona-offline-btn[data-primary="true"] {
+  background: rgba(126, 192, 255, 0.24);
+  color: rgba(196, 230, 255, 0.98);
+}
+.dsh-persona-offline-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* Unified single-scroll multi-source workspace sidebar */
+.dsh-unified-ws {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  width: 100%;
+  padding: 2px 8px 8px;
+  box-sizing: border-box;
+  gap: 6px;
+}
+.dsh-unified-ws-filter {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  flex: none;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.dsh-unified-ws-pill {
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(224, 229, 238, 0.68);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.dsh-unified-ws-pill:hover {
+  color: rgba(241, 243, 247, 0.92);
+}
+.dsh-unified-ws-pill[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.15);
+  color: rgba(245, 247, 252, 0.98);
+}
+.dsh-unified-ws-search {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(18, 20, 26, 0.42);
+  color: rgba(241, 243, 247, 0.92);
+  font-size: 12px;
+  outline: none;
+}
+.dsh-unified-ws-search::placeholder {
+  color: rgba(206, 213, 226, 0.48);
+}
+.dsh-unified-ws-search:focus {
+  border-color: rgba(126, 192, 255, 0.55);
+}
+.dsh-unified-ws-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: none;
+  padding: 0 4px;
+  color: rgba(206, 213, 226, 0.62);
+  font-size: 11px;
+  font-weight: 500;
+}
+.dsh-unified-ws-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.dsh-unified-ws-iconbtn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+.dsh-unified-ws-iconbtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(241, 243, 247, 0.95);
+}
+.dsh-unified-ws-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 2px;
+}
+.dsh-unified-ws-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(235, 239, 246, 0.88);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+.dsh-unified-ws-row[data-offline="true"] {
+  opacity: 0.62;
+}
+.dsh-unified-ws-row:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(248, 250, 255, 0.98);
+}
+.dsh-unified-ws-row[data-active="true"] {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(248, 250, 255, 0.98);
+}
+.dsh-unified-ws-pinned {
+  flex: none;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  margin-bottom: 2px;
+}
+.dsh-unified-ws-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.01em;
+}
+.dsh-unified-ws-badge[data-source="persona"] {
+  background: rgba(126, 192, 255, 0.22);
+  color: rgba(172, 218, 255, 0.98);
+}
+.dsh-unified-ws-badge[data-source="dsh"] {
+  background: rgba(103, 216, 148, 0.18);
+  color: rgba(142, 232, 178, 0.96);
+}
+.dsh-unified-ws-badge[data-source="agy"] {
+  background: rgba(100, 202, 217, 0.18);
+  color: rgba(140, 224, 238, 0.96);
+}
+.dsh-unified-ws-badge[data-source="codex"] {
+  background: rgba(163, 154, 255, 0.2);
+  color: rgba(196, 190, 255, 0.96);
+}
+.dsh-unified-ws-badge[data-source="claude"] {
+  background: rgba(242, 168, 114, 0.2);
+  color: rgba(252, 200, 158, 0.96);
+}
+@keyframes dsh-unified-ws-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.dsh-unified-ws-spinner {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  border: 1.5px solid rgba(126, 192, 255, 0.25);
+  border-top-color: rgba(140, 210, 255, 0.96);
+  animation: dsh-unified-ws-spin 0.8s linear infinite;
+}
+.dsh-unified-ws-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.dsh-unified-ws-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 16px;
+}
+.dsh-unified-ws-row-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(206, 213, 226, 0.5);
+  font-size: 10px;
+  line-height: 13px;
+}
+.dsh-unified-ws-row-time {
+  flex: none;
+  color: rgba(206, 213, 226, 0.52);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.dsh-unified-ws-empty,
+.dsh-unified-ws-notice {
+  padding: 8px 6px;
+  color: rgba(206, 213, 226, 0.52);
+  font-size: 11px;
+}
+.dsh-unified-ws-toast {
+  flex: none;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(248, 128, 128, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(248, 128, 128, 0.34);
+  color: rgba(255, 212, 212, 0.94);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.dsh-unified-ws-iconbtn[aria-pressed="true"] {
+  background: rgba(126, 192, 255, 0.2);
+  color: rgba(176, 220, 255, 0.98);
+}
+.dsh-unified-ws-archcount {
+  margin-left: 2px;
+  font-size: 10px;
+  opacity: 0.78;
+}
+.dsh-unified-ws-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.dsh-unified-ws-row-wrap:hover .dsh-unified-ws-row-time {
+  opacity: 0;
+}
+.dsh-unified-ws-row-arch {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(20, 22, 29, 0.86);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  color: rgba(226, 232, 242, 0.85);
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.dsh-unified-ws-row-wrap:hover .dsh-unified-ws-row-arch,
+.dsh-unified-ws-row-arch:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.dsh-unified-ws-row-arch:hover {
+  background: rgba(126, 192, 255, 0.24);
+  color: rgba(245, 248, 255, 0.98);
+}
+
+/* Phase 2: Cross-engine analytics dashboard & dsh-home widget */
+.dsh-an-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px;
+  box-sizing: border-box;
+  border-radius: 16px;
+  background: rgba(16, 18, 24, 0.62);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color: rgba(241, 243, 247, 0.92);
+  font-variant-numeric: tabular-nums;
+}
+.dsh-an-root[data-compact="true"] {
+  padding: 10px 12px;
+  gap: 8px;
+  border-radius: 12px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+.dsh-an-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dsh-an-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(246, 248, 252, 0.96);
+}
+.dsh-an-ranges {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.dsh-an-range-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(214, 221, 234, 0.72);
+  font-size: 11px;
+  cursor: pointer;
+}
+.dsh-an-range-btn[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(248, 250, 255, 0.98);
+}
+.dsh-an-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.dsh-an-kpi {
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dsh-an-kpi-label {
+  font-size: 11px;
+  color: rgba(206, 213, 226, 0.62);
+}
+.dsh-an-kpi-val {
+  font-size: 17px;
+  font-weight: 600;
+  color: rgba(246, 248, 252, 0.96);
+}
+.dsh-an-kpi-sub {
+  font-size: 10px;
+  color: rgba(176, 214, 255, 0.8);
+}
+.dsh-an-card {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dsh-an-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(236, 240, 248, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dsh-an-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(206, 213, 226, 0.72);
+}
+.dsh-an-legend-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  margin-right: 4px;
+}
+.dsh-an-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 82px;
+  padding-top: 6px;
+}
+.dsh-an-bar-col {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.dsh-an-bar-stack {
+  width: 100%;
+  max-width: 26px;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-radius: 5px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.04);
+}
+.dsh-an-bar-lbl {
+  font-size: 9px;
+  color: rgba(206, 213, 226, 0.56);
+}
+.dsh-an-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.dsh-an-table th {
+  text-align: left;
+  padding: 5px 6px;
+  color: rgba(206, 213, 226, 0.58);
+  font-weight: 500;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.dsh-an-table td {
+  padding: 6px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: rgba(235, 239, 246, 0.9);
+}
+.dsh-an-speed-bar {
+  display: inline-block;
+  width: 48px;
+  height: 4px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  vertical-align: middle;
+}
+.dsh-an-speed-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(126, 198, 255, 0.92);
+}
+.dsh-an-empty {
+  padding: 20px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(206, 213, 226, 0.58);
+}
+`
+
+    function ensureStyles() {
+      if (typeof document === 'undefined') return () => {}
+      let el = document.getElementById(STYLE_ID)
+      if (!el) {
+        el = document.createElement('style')
+        el.id = STYLE_ID
+        el.textContent = CSS
+        document.head.appendChild(el)
+      }
+      return () => {
+        const node = document.getElementById(STYLE_ID)
+        if (node) node.remove()
+      }
+    }
+
+    function resolveExternalBase() {
+      try {
+        const hostname = typeof window !== 'undefined' ? window.location.hostname : ''
+        if (hostname && hostname !== 'app' && !hostname.endsWith('.asar')) {
+          const host = hostname.includes(':') && !hostname.startsWith('[') ? `[${hostname}]` : hostname
+          return `http://${host}:${DEFAULT_PORT}`
+        }
+      } catch {}
+      return `http://127.0.0.1:${DEFAULT_PORT}`
+    }
+
+    function readSavedRoute() {
+      try {
+        const saved = window.localStorage.getItem(ROUTE_STORAGE_KEY)
+        if (saved && saved.startsWith('/')) return saved
+      } catch {}
+      return ROUTES[0].path
+    }
+
+    function saveRoute(path) {
+      try {
+        window.localStorage.setItem(ROUTE_STORAGE_KEY, path)
+      } catch {}
+    }
+
+    function readSavedSource() {
+      try {
+        const saved = window.localStorage.getItem(SOURCE_STORAGE_KEY)
+        if (saved && SOURCES.some(s => s.id === saved)) return saved
+      } catch {}
+      return 'all'
+    }
+
+    function saveSource(source) {
+      try {
+        window.localStorage.setItem(SOURCE_STORAGE_KEY, source)
+      } catch {}
+    }
+
+    function folderName(cwd) {
+      if (typeof cwd !== 'string' || cwd.trim() === '') return '未分组'
+      const parts = cwd.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean)
+      return parts.length > 0 ? parts[parts.length - 1] : cwd
+    }
+
+    function formatRelative(ms) {
+      if (!ms || !Number.isFinite(ms)) return ''
+      const diff = Math.max(0, Date.now() - ms)
+      const mins = Math.floor(diff / 60_000)
+      if (mins < 1) return '刚刚'
+      if (mins < 60) return `${mins}分`
+      const hours = Math.floor(mins / 60)
+      if (hours < 24) return `${hours}时`
+      const days = Math.floor(hours / 24)
+      return `${days}天`
+    }
+
+    function formatMs(ms) {
+      if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return ''
+      if (ms < 1000) return `${Math.round(ms)}ms`
+      const sec = ms / 1000
+      if (sec < 60) return `${sec.toFixed(1)}s`
+      const mins = Math.floor(sec / 60)
+      const rem = Math.round(sec % 60)
+      return `${mins}m${rem}s`
+    }
+
+    function formatTokens(n) {
+      if (!Number.isFinite(n) || n < 0) return '0'
+      if (n >= 1_000_000) {
+        const m = n / 1_000_000
+        return Math.abs(n - 1_048_576) < 4096 ? '1M' : `${m >= 10 ? m.toFixed(1) : m.toFixed(2)}M`
+      }
+      if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}k`
+      return String(Math.round(n))
+    }
+
+    function buildContextTooltip(t, tel) {
+      if (!tel) return ''
+      const lines = []
+      if (tel.contextWindow > 0) {
+        lines.push(`${t('tel.context')}: ${formatTokens(tel.contextTokens)} / ${formatTokens(tel.contextWindow)} (${tel.contextPercent ?? 0}%)`)
+      }
+      if (tel.outputTokens > 0) {
+        lines.push(`${t('tel.totalOut')}: ${formatTokens(tel.outputTokens)}`)
+      }
+      const b = tel.contextBreakdown
+      if (b) {
+        if (b.systemAndRules > 0) lines.push(`${t('tel.system')}: ${formatTokens(b.systemAndRules)}`)
+        if (b.toolsAndMcp > 0) lines.push(`${t('tel.tools')}: ${formatTokens(b.toolsAndMcp)}`)
+        if (b.conversation > 0) lines.push(`${t('tel.conversation')}: ${formatTokens(b.conversation)}`)
+        if (b.toolOutputs > 0) lines.push(`${t('tel.toolOutputs')}: ${formatTokens(b.toolOutputs)}`)
+        if (b.free > 0) lines.push(`${t('tel.free')}: ${formatTokens(b.free)}`)
+      }
+      return lines.join('\n')
+    }
+
+    function readPreviewWidth() {
+      try {
+        const val = Number(window.localStorage.getItem(PREVIEW_WIDTH_KEY))
+        if (Number.isFinite(val) && val >= 26 && val <= 72) return val
+      } catch {}
+      return 44
+    }
+
+    function savePreviewWidth(pct) {
+      try {
+        window.localStorage.setItem(PREVIEW_WIDTH_KEY, String(Math.round(pct)))
+      } catch {}
+    }
+
+    function renderInlineMd(text, onFileLink) {
+      const nodes = []
+      const re = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\(([^)]+)\)/g
+      let last = 0
+      let m
+      let idx = 0
+      while ((m = re.exec(text)) !== null) {
+        if (m.index > last) nodes.push(text.slice(last, m.index))
+        if (m[1] !== undefined) {
+          nodes.push(h('code', { key: `c${idx++}` }, m[1]))
+        } else if (m[2] !== undefined) {
+          nodes.push(h('strong', { key: `b${idx++}` }, m[2]))
+        } else if (m[3] !== undefined) {
+          nodes.push(h('em', { key: `i${idx++}` }, m[3]))
+        } else if (m[4] !== undefined) {
+          const href = m[5]
+          const isExternal = /^https?:\/\//i.test(href)
+          nodes.push(
+            h(
+              'a',
+              {
+                key: `a${idx++}`,
+                href: isExternal ? href : '#',
+                target: isExternal ? '_blank' : undefined,
+                rel: isExternal ? 'noreferrer' : undefined,
+                onClick: isExternal
+                  ? undefined
+                  : (ev) => {
+                      ev.preventDefault()
+                      if (onFileLink) onFileLink(href)
+                    },
+              },
+              m[4],
+            ),
+          )
+        }
+        last = re.lastIndex
+      }
+      if (last < text.length) nodes.push(text.slice(last))
+      return nodes
+    }
+
+    function renderMarkdown(md, onFileLink) {
+      const lines = String(md || '').replace(/\r\n/g, '\n').split('\n')
+      const out = []
+      let i = 0
+      let k = 0
+      while (i < lines.length) {
+        const line = lines[i]
+        if (line.trim() === '') {
+          i++
+          continue
+        }
+        const fence = line.match(/^(`{3,}|~{3,})/)
+        if (fence) {
+          const marker = fence[1]
+          const buf = []
+          i++
+          while (i < lines.length && !lines[i].startsWith(marker)) {
+            buf.push(lines[i])
+            i++
+          }
+          i++
+          out.push(h('pre', { key: `pre${k++}` }, h('code', null, buf.join('\n'))))
+          continue
+        }
+        const heading = line.match(/^(#{1,4})\s+(.+)$/)
+        if (heading) {
+          out.push(h(`h${heading[1].length}`, { key: `h${k++}` }, renderInlineMd(heading[2], onFileLink)))
+          i++
+          continue
+        }
+        if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(line)) {
+          out.push(h('hr', { key: `hr${k++}` }))
+          i++
+          continue
+        }
+        if (line.startsWith('>')) {
+          const buf = []
+          while (i < lines.length && lines[i].startsWith('>')) {
+            buf.push(lines[i].replace(/^>\s?/, ''))
+            i++
+          }
+          out.push(h('blockquote', { key: `q${k++}` }, renderInlineMd(buf.join('\n'), onFileLink)))
+          continue
+        }
+        if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+          const splitRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())
+          const headers = splitRow(line)
+          i += 2
+          const rows = []
+          while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
+            rows.push(splitRow(lines[i]))
+            i++
+          }
+          out.push(
+            h(
+              'table',
+              { key: `tb${k++}` },
+              h('thead', null, h('tr', null, headers.map((c, ci) => h('th', { key: ci }, renderInlineMd(c, onFileLink))))),
+              h('tbody', null, rows.map((r, ri) => h('tr', { key: ri }, r.map((c, ci) => h('td', { key: ci }, renderInlineMd(c, onFileLink)))))),
+            ),
+          )
+          continue
+        }
+        if (/^\s*[-*+]\s+/.test(line)) {
+          const items = []
+          while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+            items.push(lines[i].replace(/^\s*[-*+]\s+/, ''))
+            i++
+          }
+          out.push(h('ul', { key: `ul${k++}` }, items.map((it, idx) => h('li', { key: idx }, renderInlineMd(it, onFileLink)))))
+          continue
+        }
+        if (/^\s*\d+\.\s+/.test(line)) {
+          const items = []
+          while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+            items.push(lines[i].replace(/^\s*\d+\.\s+/, ''))
+            i++
+          }
+          out.push(h('ol', { key: `ol${k++}` }, items.map((it, idx) => h('li', { key: idx }, renderInlineMd(it, onFileLink)))))
+          continue
+        }
+        const pBuf = [line]
+        i++
+        while (
+          i < lines.length &&
+          lines[i].trim() !== '' &&
+          !/^(#{1,4}\s|`{3,}|~{3,}|>|\s*[-*+]\s+|\s*\d+\.\s+)/.test(lines[i])
+        ) {
+          pBuf.push(lines[i])
+          i++
+        }
+        out.push(h('p', { key: `p${k++}` }, renderInlineMd(pBuf.join(' '), onFileLink)))
+      }
+      return out
+    }
+
+    function PersonaPanelIcon({ size = 16 }) {
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+        h('circle', { cx: 8, cy: 8, r: 5.8, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', {
+          d: 'M8 4.8L9 7L11.2 8L9 9L8 11.2L7 9L4.8 8L7 7L8 4.8Z',
+          fill: 'currentColor',
+        }),
+      )
+    }
+
+    return {
+      name: 'dsh-persona-panel',
+      inject: ['slots', 'locale', 'layout'],
+      apply(ctx) {
+        ctx.effect(() => ensureStyles(), 'dsh-persona-panel: styles')
+        ctx.effect(() => ctx.locale.register(NS, dictionaries), 'dsh-persona-panel: locale')
+
+        // Live DSH sessions, archive set & navigation wired via official optional injects
+        let dshSessions = []
+        let dshArchivedIds = new Set()
+        let latestRawDshById = {}
+        const dshListeners = new Set()
+        const notifyDsh = () => {
+          for (const fn of dshListeners) fn(dshSessions)
+        }
+        const rebuildDshSessions = () => {
+          const next = []
+          for (const [id, raw] of Object.entries(latestRawDshById)) {
+            if (!raw || typeof raw !== 'object') continue
+            if (raw.blank === true) continue
+            if (raw.parentId || raw.parentSessionId) continue
+            const title =
+              typeof raw.displayTitle === 'string' && raw.displayTitle.trim()
+                ? raw.displayTitle.trim()
+                : typeof raw.title === 'string' && raw.title.trim()
+                  ? raw.title.trim()
+                  : id.slice(0, 18)
+            const updatedAt =
+              typeof raw.updatedAt === 'number'
+                ? raw.updatedAt
+                : typeof raw.lastMessageTime === 'number'
+                  ? raw.lastMessageTime
+                  : typeof raw.createdAt === 'number'
+                    ? raw.createdAt
+                    : 0
+            const cwd = typeof raw.cwd === 'string' ? raw.cwd : ''
+            next.push({
+              key: `dsh:${id}`,
+              id,
+              source: 'dsh',
+              title,
+              cwd,
+              workspace: folderName(cwd),
+              status: raw.running === true ? 'working' : 'done',
+              updatedAt,
+              archived: raw.archived === true || dshArchivedIds.has(id),
+              canArchive: true,
+            })
+          }
+          next.sort((a, b) => b.updatedAt - a.updatedAt)
+          dshSessions = next
+          notifyDsh()
+        }
+        const nav = {
+          openDshSession: () => {},
+          startDshSession: () => {},
+          archiveDshSession: async () => ({ ok: false, error: '当前环境不支持归档' }),
+          unarchiveDshSession: async () => ({ ok: false, error: '当前环境不支持取消归档' }),
+        }
+
+        ctx.inject(['uiWorkspace'], (scoped) => {
+          const ws = scoped.get('uiWorkspace')
+          if (!ws) return
+          nav.openDshSession = (id) => {
+            try {
+              ws.openSession(id)
+            } catch {}
+          }
+          nav.startDshSession = () => {
+            try {
+              ws.startSession()
+            } catch {}
+          }
+          nav.archiveDshSession = async (id, stopActivity = false) => {
+            if (typeof ws.archiveSession !== 'function') return { ok: false, error: '当前版本不支持归档' }
+            try {
+              await ws.archiveSession(id, stopActivity ? { stopActivity: true } : {})
+              dshArchivedIds.add(id)
+              rebuildDshSessions()
+              return { ok: true }
+            } catch (err) {
+              return { ok: false, error: err?.message || '归档失败（可能仍在运行）' }
+            }
+          }
+          nav.unarchiveDshSession = async (id) => {
+            if (typeof ws.unarchiveSession !== 'function') return { ok: false, error: '当前版本不支持取消归档' }
+            try {
+              await ws.unarchiveSession(id)
+              dshArchivedIds.delete(id)
+              rebuildDshSessions()
+              return { ok: true }
+            } catch (err) {
+              return { ok: false, error: err?.message || '取消归档失败' }
+            }
+          }
+          scoped.effect(() => () => {
+            nav.openDshSession = () => {}
+            nav.startDshSession = () => {}
+            nav.archiveDshSession = async () => ({ ok: false, error: '当前环境不支持归档' })
+            nav.unarchiveDshSession = async () => ({ ok: false, error: '当前环境不支持取消归档' })
+          })
+        })
+
+        ctx.inject(['workspaces'], (scoped) => {
+          const workspaces = scoped.get('workspaces')
+          const list = workspaces?.list
+          if (!list || typeof list.getSnapshot !== 'function') return
+          const syncArchived = () => {
+            const snap = list.getSnapshot()
+            const ids = Array.isArray(snap?.archivedSessionIds) ? snap.archivedSessionIds : []
+            dshArchivedIds = new Set(ids)
+            rebuildDshSessions()
+          }
+          syncArchived()
+          if (typeof list.subscribe === 'function') {
+            scoped.effect(() => list.subscribe(syncArchived), 'dsh-persona-panel: dsh archived ids')
+          }
+        })
+
+        ctx.inject(['sessions'], (scoped) => {
+          const list = scoped.get('sessions')?.list
+          if (!list || typeof list.getSnapshot !== 'function') return
+          const sync = () => {
+            const snap = list.getSnapshot()
+            latestRawDshById = snap?.byId && typeof snap.byId === 'object' ? snap.byId : {}
+            rebuildDshSessions()
+          }
+          sync()
+          if (typeof list.subscribe === 'function') {
+            scoped.effect(() => list.subscribe(sync), 'dsh-persona-panel: dsh sessions')
+          }
+        })
+
+        // Shared reactive route, cwd & active item state
+        let activeRoute = readSavedRoute()
+        let activeKey = ''
+        let activeCwd = ''
+        const routeListeners = new Set()
+        const setSharedRoute = (nextPath, nextKey = '', nextCwd = '') => {
+          activeRoute = nextPath
+          activeKey = nextKey
+          if (nextCwd) activeCwd = nextCwd
+          saveRoute(nextPath)
+          for (const listener of routeListeners) listener(nextPath, nextKey)
+        }
+        const openExternalSession = (routePath, key = '', cwd = '') => {
+          setSharedRoute(routePath, key, cwd)
+          try {
+            ctx.layout.selectPanel(PANEL_ID)
+          } catch {}
+        }
+
+        const ANALYTICS_RANGES = [
+          { id: 'today', labelKey: 'an.today' },
+          { id: '7d', labelKey: 'an.7d' },
+          { id: '30d', labelKey: 'an.30d' },
+          { id: 'all', labelKey: 'an.all' },
+        ]
+
+        function AnalyticsDashboard({ t, compact = false }) {
+          const [range, setRange] = React.useState('7d')
+          const [data, setData] = React.useState(null)
+          const [loading, setLoading] = React.useState(true)
+
+          const load = React.useCallback(async (r) => {
+            try {
+              const res = await fetch(`${ANALYTICS_PATH}?range=${encodeURIComponent(r)}`, {
+                credentials: 'same-origin',
+                cache: 'no-store',
+              })
+              if (!res.ok) return
+              const json = await res.json()
+              if (json?.ok) setData(json)
+            } catch {}
+            setLoading(false)
+          }, [])
+
+          React.useEffect(() => {
+            void load(range)
+            const timer = window.setInterval(() => {
+              void load(range)
+            }, 20_000)
+            return () => window.clearInterval(timer)
+          }, [range, load])
+
+          const summary = data?.summary || null
+          const models = Array.isArray(data?.models) ? data.models : []
+          const daily = Array.isArray(data?.daily) ? data.daily : []
+          const recent = Array.isArray(data?.recentTurns) ? data.recentTurns : []
+          const maxDayTokens = Math.max(1, ...daily.map(d => d.totalTokens || 0))
+          const maxTps = Math.max(1, ...models.map(m => m.avgTokPerSec || 0))
+          const srcLabel = (s) => (s === 'dsh' ? 'DSH' : s === 'agy' ? 'AGY' : s === 'codex' ? 'Codex' : 'Persona')
+
+          const activeTurnParts = []
+          const activeOutParts = []
+          if (summary) {
+            if (summary.bySource.dsh.turns > 0) activeTurnParts.push(`DSH ${summary.bySource.dsh.turns}`)
+            if (summary.bySource.agy.turns > 0) activeTurnParts.push(`AGY ${summary.bySource.agy.turns}`)
+            if (summary.bySource.codex.turns > 0) activeTurnParts.push(`Codex ${summary.bySource.codex.turns}`)
+            if (summary.bySource.persona.turns > 0) activeTurnParts.push(`Persona ${summary.bySource.persona.turns}`)
+            if (summary.bySource.dsh.outputTokens > 0) activeOutParts.push(`DSH ${formatTokens(summary.bySource.dsh.outputTokens)}`)
+            if (summary.bySource.agy.outputTokens > 0) activeOutParts.push(`AGY ${formatTokens(summary.bySource.agy.outputTokens)}`)
+            if (summary.bySource.codex.outputTokens > 0) activeOutParts.push(`Codex ${formatTokens(summary.bySource.codex.outputTokens)}`)
+          }
+          const hasDshDaily = daily.some(d => (d.dshTokens || 0) > 0)
+          const hasAgyDaily = daily.some(d => (d.agyTokens || 0) > 0)
+          const hasCodexDaily = daily.some(d => (d.codexTokens || 0) > 0)
+          const speedEngines = [
+            summary?.bySource?.agy?.turns > 0 ? 'AGY' : null,
+            summary?.bySource?.codex?.turns > 0 ? 'Codex' : null,
+            summary?.bySource?.persona?.turns > 0 ? 'Persona' : null,
+          ].filter(Boolean)
+          const speedLabel = speedEngines.length > 0 ? speedEngines.join(' / ') : 'Persona'
+
+          return h(
+            'div',
+            { className: 'dsh-an-root', 'data-compact': compact ? 'true' : 'false' },
+            h(
+              'div',
+              { className: 'dsh-an-head' },
+              h('span', { className: 'dsh-an-title' }, t('an.title')),
+              h(
+                'div',
+                { className: 'dsh-an-ranges', role: 'group' },
+                ANALYTICS_RANGES.map((r) =>
+                  h(
+                    'button',
+                    {
+                      key: r.id,
+                      type: 'button',
+                      className: 'dsh-an-range-btn',
+                      'aria-pressed': range === r.id,
+                      onClick: () => setRange(r.id),
+                    },
+                    t(r.labelKey),
+                  ),
+                ),
+              ),
+            ),
+            loading && !summary
+              ? h('div', { className: 'dsh-an-empty' }, '…')
+              : !summary || summary.totalTurns === 0
+                ? h('div', { className: 'dsh-an-empty' }, t('an.empty'))
+                : h(
+                    React.Fragment,
+                    null,
+                    h(
+                      'div',
+                      { className: 'dsh-an-kpis' },
+                      h(
+                        'div',
+                        { className: 'dsh-an-kpi' },
+                        h('span', { className: 'dsh-an-kpi-label' }, t('an.turns')),
+                        h('span', { className: 'dsh-an-kpi-val' }, String(summary.totalTurns)),
+                        activeTurnParts.length > 0 && h('span', { className: 'dsh-an-kpi-sub' }, activeTurnParts.join(' | ')),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-an-kpi' },
+                        h('span', { className: 'dsh-an-kpi-label' }, t('an.output')),
+                        h('span', { className: 'dsh-an-kpi-val' }, `${formatTokens(summary.totalOutputTokens)} tok`),
+                        activeOutParts.length > 0 && h('span', { className: 'dsh-an-kpi-sub' }, activeOutParts.join(' | ')),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-an-kpi' },
+                        h('span', { className: 'dsh-an-kpi-label' }, t('an.avgTtft')),
+                        h('span', { className: 'dsh-an-kpi-val' }, summary.avgTtftMs !== null ? formatMs(summary.avgTtftMs) : '--'),
+                        h('span', { className: 'dsh-an-kpi-sub' }, summary.p95TtftMs !== null ? `P95 ${formatMs(summary.p95TtftMs)}` : speedLabel),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-an-kpi' },
+                        h('span', { className: 'dsh-an-kpi-label' }, t('an.avgTps')),
+                        h('span', { className: 'dsh-an-kpi-val' }, summary.avgTokPerSec !== null ? `${summary.avgTokPerSec.toFixed(1)} tok/s` : '--'),
+                        h('span', { className: 'dsh-an-kpi-sub' }, speedLabel),
+                      ),
+                    ),
+                    daily.length > 0 &&
+                      h(
+                        'div',
+                        { className: 'dsh-an-card' },
+                        h(
+                          'div',
+                          { className: 'dsh-an-card-title' },
+                          h('span', null, t('an.dailyTrend')),
+                          h(
+                            'span',
+                            { className: 'dsh-an-legend' },
+                            hasDshDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(103, 216, 148, 0.85)' } }), 'DSH'),
+                            hasAgyDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(100, 202, 217, 0.9)' } }), 'AGY'),
+                            hasCodexDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(163, 154, 255, 0.9)' } }), 'Codex'),
+                          ),
+                        ),
+                        h(
+                          'div',
+                          { className: 'dsh-an-bars' },
+                          daily.slice(compact ? -7 : -14).map((d) => {
+                            const dshH = Math.round(((d.dshTokens || 0) / maxDayTokens) * 100)
+                            const agyH = Math.round(((d.agyTokens || 0) / maxDayTokens) * 100)
+                            const cdxH = Math.round(((d.codexTokens || 0) / maxDayTokens) * 100)
+                            const tip = `${d.date}\nDSH: ${formatTokens(d.dshTokens)}\nAGY: ${formatTokens(d.agyTokens)}\nCodex: ${formatTokens(d.codexTokens)}`
+                            return h(
+                              'div',
+                              { key: d.date, className: 'dsh-an-bar-col', title: tip },
+                              h(
+                                'div',
+                                { className: 'dsh-an-bar-stack' },
+                                cdxH > 0 && h('div', { style: { height: `${Math.max(3, cdxH)}%`, background: 'rgba(163, 154, 255, 0.88)' } }),
+                                agyH > 0 && h('div', { style: { height: `${Math.max(3, agyH)}%`, background: 'rgba(100, 202, 217, 0.88)' } }),
+                                dshH > 0 && h('div', { style: { height: `${Math.max(3, dshH)}%`, background: 'rgba(103, 216, 148, 0.82)' } }),
+                              ),
+                              h('span', { className: 'dsh-an-bar-lbl' }, d.date.slice(5)),
+                            )
+                          }),
+                        ),
+                      ),
+                    models.length > 0 &&
+                      h(
+                        'div',
+                        { className: 'dsh-an-card' },
+                        h('div', { className: 'dsh-an-card-title' }, t('an.modelCompare')),
+                        h(
+                          'table',
+                          { className: 'dsh-an-table' },
+                          h(
+                            'thead',
+                            null,
+                            h(
+                              'tr',
+                              null,
+                              h('th', null, t('an.colModel')),
+                              h('th', null, t('an.colSource')),
+                              h('th', null, t('an.colTurns')),
+                              h('th', null, t('an.colTtft')),
+                              h('th', null, t('an.colTps')),
+                              h('th', null, t('an.colOut')),
+                              !compact && h('th', null, t('an.colCtx')),
+                            ),
+                          ),
+                          h(
+                            'tbody',
+                            null,
+                            models.slice(0, compact ? 5 : 20).map((m) =>
+                              h(
+                                'tr',
+                                { key: `${m.source}:${m.model}` },
+                                h('td', { style: { fontFamily: 'ui-monospace, Menlo, monospace' } }, m.model),
+                                h('td', null, h('span', { className: 'dsh-unified-ws-badge', 'data-source': m.source }, srcLabel(m.source))),
+                                h('td', null, String(m.turns)),
+                                h(
+                                  'td',
+                                  null,
+                                  m.avgTtftMs !== null
+                                    ? `${formatMs(m.avgTtftMs)}${m.p95TtftMs !== null ? ` / ${formatMs(m.p95TtftMs)}` : ''}`
+                                    : '--',
+                                ),
+                                h(
+                                  'td',
+                                  null,
+                                  m.avgTokPerSec !== null
+                                    ? h(
+                                        React.Fragment,
+                                        null,
+                                        `${m.avgTokPerSec.toFixed(1)}`,
+                                        h(
+                                          'span',
+                                          { className: 'dsh-an-speed-bar' },
+                                          h('span', {
+                                            className: 'dsh-an-speed-fill',
+                                            style: { width: `${Math.max(8, Math.round((m.avgTokPerSec / maxTps) * 100))}%` },
+                                          }),
+                                        ),
+                                      )
+                                    : '--',
+                                ),
+                                h('td', null, formatTokens(m.totalOutputTokens)),
+                                !compact && h('td', null, m.avgContextPercent !== null ? `${m.avgContextPercent}%` : '--'),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    !compact &&
+                      recent.length > 0 &&
+                      h(
+                        'div',
+                        { className: 'dsh-an-card' },
+                        h('div', { className: 'dsh-an-card-title' }, t('an.recentTurns')),
+                        h(
+                          'table',
+                          { className: 'dsh-an-table' },
+                          h(
+                            'thead',
+                            null,
+                            h(
+                              'tr',
+                              null,
+                              h('th', null, t('an.colSource')),
+                              h('th', null, t('an.colModel')),
+                              h('th', null, t('tel.ttft')),
+                              h('th', null, 'tok/s'),
+                              h('th', null, t('an.colOut')),
+                              h('th', null, t('tel.context')),
+                            ),
+                          ),
+                          h(
+                            'tbody',
+                            null,
+                            recent.slice(0, 12).map((r, idx) =>
+                              h(
+                                'tr',
+                                { key: `${r.ts}-${idx}`, title: r.title || '' },
+                                h('td', null, h('span', { className: 'dsh-unified-ws-badge', 'data-source': r.source }, srcLabel(r.source))),
+                                h('td', { style: { fontFamily: 'ui-monospace, Menlo, monospace' } }, r.model),
+                                h('td', null, r.ttftMs !== null ? formatMs(r.ttftMs) : '--'),
+                                h('td', null, r.tokPerSec !== null ? `${r.tokPerSec.toFixed(1)}` : '--'),
+                                h('td', null, `+${formatTokens(r.deltaTokens)}`),
+                                h('td', null, r.contextPercent !== null ? `${r.contextPercent}%` : '--'),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ),
+          )
+        }
+
+        function PersonaPage({ t }) {
+          const [route, setRoute] = React.useState(() => activeRoute)
+          const [observedRoute, setObservedRoute] = React.useState(() => activeRoute)
+          const [telemetry, setTelemetry] = React.useState(null)
+          const [nowTick, setNowTick] = React.useState(() => Date.now())
+          const [nonce, setNonce] = React.useState(0)
+          const [target, setTarget] = React.useState(null)
+          const [tabs, setTabs] = React.useState([])
+          const [activeTabId, setActiveTabId] = React.useState(null)
+          const [mdMode, setMdMode] = React.useState('rendered')
+          const [copiedTag, setCopiedTag] = React.useState('')
+          const [previewPct, setPreviewPct] = React.useState(readPreviewWidth)
+          const [dragging, setDragging] = React.useState(false)
+          const splitRef = React.useRef(null)
+          const codeBodyRef = React.useRef(null)
+          const externalBase = React.useMemo(() => resolveExternalBase(), [])
+
+          React.useEffect(() => {
+            const onChange = (nextPath) => {
+              setRoute(nextPath)
+              setObservedRoute(nextPath)
+            }
+            routeListeners.add(onChange)
+            return () => {
+              routeListeners.delete(onChange)
+            }
+          }, [])
+
+          const openPreviewFile = React.useCallback(async (rawPath, line = null, endLine = null, baseCwd = '') => {
+            const cwd = baseCwd || activeCwd
+            const tempKey = rawPath
+            setTabs((prev) => {
+              const exists = prev.find(x => x.id === tempKey || x.path === rawPath)
+              if (exists) {
+                return prev.map(x => (x.id === exists.id ? { ...x, loading: true, error: null, line, endLine } : x))
+              }
+              return [...prev, { id: tempKey, path: rawPath, name: rawPath.split(/[\\/]/).pop() || rawPath, loading: true, error: null, line, endLine }]
+            })
+            setActiveTabId(tempKey)
+            try {
+              const qs = new URLSearchParams({ path: rawPath })
+              if (cwd) qs.set('cwd', cwd)
+              const res = await fetch(`${FILE_PATH}?${qs.toString()}`, { credentials: 'same-origin', cache: 'no-store' })
+              const data = await res.json()
+              if (!res.ok || !data?.ok) {
+                const msg = data?.error || `HTTP ${res.status}`
+                setTabs((prev) => prev.map(x => (x.id === tempKey ? { ...x, loading: false, error: msg, path: data?.path || x.path } : x)))
+                return
+              }
+              const realId = data.path
+              setTabs((prev) => {
+                const deduped = prev.filter(x => x.id !== realId && x.id !== tempKey)
+                return [...deduped, { id: realId, ...data, loading: false, error: null, line, endLine }]
+              })
+              setActiveTabId(realId)
+              if (data.kind === 'markdown') setMdMode(line ? 'source' : 'rendered')
+            } catch {
+              setTabs((prev) => prev.map(x => (x.id === tempKey ? { ...x, loading: false, error: '无法读取文件' } : x)))
+            }
+          }, [])
+
+          React.useEffect(() => {
+            const onMessage = (ev) => {
+              const msg = ev?.data
+              if (!msg || typeof msg !== 'object') return
+              if (msg.type === 'dsh-persona-route' && typeof msg.pathname === 'string' && msg.pathname.startsWith('/')) {
+                setObservedRoute(msg.pathname)
+                return
+              }
+              if (msg.type !== 'dsh-persona-preview') return
+              if (typeof msg.path !== 'string' || !msg.path.trim()) return
+              void openPreviewFile(msg.path, msg.line ?? null, msg.endLine ?? null, typeof msg.cwd === 'string' ? msg.cwd : '')
+            }
+            window.addEventListener('message', onMessage)
+            return () => window.removeEventListener('message', onMessage)
+          }, [openPreviewFile])
+
+          const isAnalyticsRoute = route === ANALYTICS_ROUTE
+          const isTelemetryLive = Boolean(!isAnalyticsRoute && telemetry?.hasSession && (telemetry.status === 'working' || telemetry.turn?.live))
+
+          React.useEffect(() => {
+            if (isAnalyticsRoute) return
+            let cancelled = false
+            const pull = async () => {
+              try {
+                const qs = new URLSearchParams({ route: observedRoute || '/' })
+                const res = await fetch(`${TELEMETRY_PATH}?${qs.toString()}`, {
+                  credentials: 'same-origin',
+                  cache: 'no-store',
+                })
+                if (!res.ok) return
+                const data = await res.json()
+                if (!cancelled && data && typeof data === 'object') {
+                  setTelemetry(data)
+                  setNowTick(Date.now())
+                }
+              } catch {}
+            }
+            void pull()
+            const timer = window.setInterval(() => {
+              void pull()
+            }, isTelemetryLive ? 1200 : 8000)
+            return () => {
+              cancelled = true
+              window.clearInterval(timer)
+            }
+          }, [observedRoute, isTelemetryLive, isAnalyticsRoute])
+
+          React.useEffect(() => {
+            if (!isTelemetryLive) return
+            const ticker = window.setInterval(() => setNowTick(Date.now()), 250)
+            return () => window.clearInterval(ticker)
+          }, [isTelemetryLive])
+
+          React.useEffect(() => {
+            const onKeyDown = (ev) => {
+              if (ev.key === 'Escape' && tabs.length > 0) {
+                setTabs([])
+                setActiveTabId(null)
+              }
+            }
+            window.addEventListener('keydown', onKeyDown)
+            return () => window.removeEventListener('keydown', onKeyDown)
+          }, [tabs.length])
+
+          const activeTab = tabs.find(x => x.id === activeTabId) || tabs[tabs.length - 1] || null
+
+          React.useEffect(() => {
+            if (!activeTab || !activeTab.line || !codeBodyRef.current) return
+            const targetRow = codeBodyRef.current.querySelector(`[data-ln="${activeTab.line}"]`)
+            if (targetRow && typeof targetRow.scrollIntoView === 'function') {
+              targetRow.scrollIntoView({ block: 'center' })
+            }
+          }, [activeTab?.id, activeTab?.line, activeTab?.loading, mdMode])
+
+          const startDrag = (ev) => {
+            ev.preventDefault()
+            setDragging(true)
+            const onMove = (moveEv) => {
+              const rect = splitRef.current?.getBoundingClientRect()
+              if (!rect || rect.width <= 0) return
+              const rightPx = rect.right - moveEv.clientX
+              const nextPct = Math.max(26, Math.min(72, (rightPx / rect.width) * 100))
+              setPreviewPct(nextPct)
+              savePreviewWidth(nextPct)
+            }
+            const onUp = () => {
+              setDragging(false)
+              window.removeEventListener('mousemove', onMove)
+              window.removeEventListener('mouseup', onUp)
+            }
+            window.addEventListener('mousemove', onMove)
+            window.addEventListener('mouseup', onUp)
+          }
+
+          const closeTab = (id) => {
+            setTabs((prev) => {
+              const next = prev.filter(x => x.id !== id)
+              if (activeTabId === id) setActiveTabId(next.length > 0 ? next[next.length - 1].id : null)
+              return next
+            })
+          }
+
+          const copyText = (text, tag) => {
+            try {
+              void navigator.clipboard.writeText(text)
+              setCopiedTag(tag)
+              window.setTimeout(() => setCopiedTag(''), 1400)
+            } catch {}
+          }
+
+          React.useEffect(() => {
+            if (isAnalyticsRoute) return
+            let active = true
+            const load = async () => {
+              try {
+                const res = await fetch(LAUNCH_PATH, {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ path: route, externalBase }),
+                })
+                if (!res.ok) throw new Error(`HTTP ${res.status}`)
+                const data = await res.json()
+                if (active && typeof data?.url === 'string') {
+                  setTarget({
+                    url: data.url,
+                    externalUrl: data.externalUrl || data.url,
+                    online: data.online !== false,
+                    upstreamBase: data.upstreamBase || externalBase,
+                  })
+                  return
+                }
+              } catch {}
+              if (active) {
+                const fallback = `${externalBase}${route}`
+                setTarget({ url: fallback, externalUrl: fallback, online: false, upstreamBase: externalBase })
+              }
+            }
+            void load()
+            return () => {
+              active = false
+            }
+          }, [route, nonce, externalBase])
+
+          const handlePreviewMdLink = (href) => {
+            if (!href) return
+            let clean = href
+            let line = null
+            let endLine = null
+            if (clean.startsWith('file://')) {
+              try {
+                const u = new URL(clean)
+                clean = decodeURIComponent(u.pathname)
+                const hm = (u.hash || '').match(/^#L(\d+)(?:-L?(\d+))?$/i)
+                if (hm) {
+                  line = Number(hm[1])
+                  endLine = hm[2] ? Number(hm[2]) : line
+                }
+              } catch {}
+            }
+            const dir = activeTab?.path ? activeTab.path.replace(/[\\/][^\\/]+$/, '') : activeCwd
+            void openPreviewFile(clean, line, endLine, dir)
+          }
+
+          const renderPreviewBody = () => {
+            if (!activeTab) return null
+            if (activeTab.loading) return h('div', { className: 'dsh-persona-preview-state' }, t('preview.loading'))
+            if (activeTab.error) return h('div', { className: 'dsh-persona-preview-state' }, `${activeTab.error}\n${activeTab.path || ''}`)
+            if (activeTab.kind === 'image') {
+              return h('img', { className: 'dsh-persona-preview-img', src: activeTab.rawUrl, alt: activeTab.name })
+            }
+            if (activeTab.kind === 'dir') {
+              const entries = Array.isArray(activeTab.entries) ? activeTab.entries : []
+              return h(
+                'div',
+                { className: 'dsh-persona-dir' },
+                entries.map((entry) =>
+                  h(
+                    'button',
+                    {
+                      key: entry.path,
+                      type: 'button',
+                      className: 'dsh-persona-dir-row',
+                      onClick: () => void openPreviewFile(entry.path, null, null, activeTab.path),
+                    },
+                    h('span', { className: 'dsh-persona-dir-kind' }, entry.isDir ? '📁' : '📄'),
+                    h('span', null, entry.name),
+                  ),
+                ),
+              )
+            }
+            if (activeTab.kind === 'markdown' && mdMode === 'rendered') {
+              return h('div', { className: 'dsh-persona-md' }, renderMarkdown(activeTab.content || '', handlePreviewMdLink))
+            }
+            const lines = String(activeTab.content || '').replace(/\r\n/g, '\n').split('\n')
+            const hlStart = activeTab.line || 0
+            const hlEnd = activeTab.endLine || hlStart
+            return h(
+              'div',
+              { className: 'dsh-persona-code', ref: codeBodyRef },
+              lines.map((ln, idx) => {
+                const num = idx + 1
+                const hl = hlStart > 0 && num >= hlStart && num <= hlEnd
+                return h(
+                  'div',
+                  { key: num, className: 'dsh-persona-code-line', 'data-ln': num, 'data-hl': hl ? 'true' : 'false' },
+                  h('span', { className: 'dsh-persona-code-ln' }, String(num)),
+                  h('span', { className: 'dsh-persona-code-txt' }, ln || ' '),
+                )
+              }),
+            )
+          }
+
+          const renderTelemetryBar = () => {
+            if (!telemetry || !telemetry.hasSession) return null
+            const src = telemetry.source === 'agy' ? 'agy' : telemetry.source === 'codex' ? 'codex' : 'persona'
+            const srcLabel = src === 'agy' ? 'AGY' : src === 'codex' ? 'Codex' : 'Persona'
+            const turn = telemetry.turn || null
+            const live = Boolean(telemetry.status === 'working' || turn?.live)
+            const liveElapsedMs = live && turn?.ts ? Math.max(turn.elapsedMs || 0, nowTick - turn.ts) : turn?.totalMs ?? null
+            const ctxPct = typeof telemetry.contextPercent === 'number' ? telemetry.contextPercent : null
+            const ctxLevel = ctxPct !== null && ctxPct >= 85 ? 'high' : ctxPct !== null && ctxPct >= 70 ? 'warn' : 'ok'
+            const metricNodes = []
+            const pushMetric = (key, label, value, accent) => {
+              if (metricNodes.length > 0) metricNodes.push(h('span', { key: `sep-${key}`, className: 'dsh-persona-tel-sep', 'aria-hidden': 'true' }))
+              metricNodes.push(
+                h(
+                  'span',
+                  { key, className: 'dsh-persona-tel-metric', 'data-accent': accent || undefined },
+                  label ? h('span', null, label) : null,
+                  h('strong', null, value),
+                ),
+              )
+            }
+
+            if (turn) {
+              if (turn.ttftMs !== null && turn.ttftMs !== undefined) {
+                pushMetric('ttft', t('tel.ttft'), formatMs(turn.ttftMs))
+              } else if (live && liveElapsedMs !== null) {
+                pushMetric('thinking', t('tel.thinking'), formatMs(liveElapsedMs), 'live')
+              }
+              if (typeof turn.tokPerSec === 'number' && turn.tokPerSec > 0) {
+                pushMetric('tps', null, `${turn.tokPerSec.toFixed(1)} tok/s`, 'speed')
+              }
+              if (live && turn.ttftMs !== null && liveElapsedMs !== null) {
+                pushMetric('elapsed', t('tel.running'), formatMs(liveElapsedMs), 'live')
+              } else if (!live && typeof turn.totalMs === 'number' && turn.totalMs > 0) {
+                pushMetric('total', null, formatMs(turn.totalMs))
+              }
+              if (typeof turn.deltaTokens === 'number' && turn.deltaTokens > 0) {
+                pushMetric('delta', null, `+${formatTokens(turn.deltaTokens)} tok`)
+              }
+            } else if (telemetry.outputTokens > 0) {
+              pushMetric('totalOut', t('tel.totalOut'), formatTokens(telemetry.outputTokens))
+            }
+
+            return h(
+              'div',
+              { className: 'dsh-persona-telemetry', role: 'status', 'aria-live': 'polite' },
+              h(
+                'div',
+                { className: 'dsh-persona-tel-group' },
+                h('span', { className: 'dsh-persona-tel-dot', 'data-live': live ? 'true' : 'false', 'aria-hidden': 'true' }),
+                h('span', { className: 'dsh-unified-ws-badge', 'data-source': src }, srcLabel),
+                telemetry.model && h('span', { className: 'dsh-persona-tel-model', title: telemetry.model }, telemetry.model),
+              ),
+              h(
+                'div',
+                { className: 'dsh-persona-tel-group' },
+                metricNodes,
+                ctxPct !== null &&
+                  metricNodes.length > 0 &&
+                  h('span', { className: 'dsh-persona-tel-sep', 'aria-hidden': 'true' }),
+                ctxPct !== null &&
+                  h(
+                    'span',
+                    { className: 'dsh-persona-tel-ctx', title: buildContextTooltip(t, telemetry) },
+                    h('span', null, `${t('tel.context')} ${ctxPct}%`),
+                    h(
+                      'span',
+                      { className: 'dsh-persona-tel-bar', 'aria-hidden': 'true' },
+                      h('span', {
+                        className: 'dsh-persona-tel-bar-fill',
+                        'data-level': ctxLevel,
+                        style: { width: `${Math.max(2, Math.min(100, ctxPct))}%` },
+                      }),
+                    ),
+                    telemetry.contextWindow > 0 &&
+                      h('span', null, `(${formatTokens(telemetry.contextTokens)} / ${formatTokens(telemetry.contextWindow)})`),
+                  ),
+              ),
+            )
+          }
+
+          return h(
+            'div',
+            { className: 'dsh-persona-panel' },
+            h(
+              'div',
+              { className: 'dsh-persona-panel-bar' },
+              h(
+                'div',
+                { className: 'dsh-persona-panel-tabs', role: 'group', 'aria-label': t('panel.title') },
+                ROUTES.map(item =>
+                  h(
+                    'button',
+                    {
+                      key: item.id,
+                      type: 'button',
+                      className: 'dsh-persona-panel-tab',
+                      'aria-pressed': route === item.path,
+                      onClick: () => setSharedRoute(item.path, item.path === '/' ? 'persona:main' : ''),
+                    },
+                    t(item.labelKey),
+                  ),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'dsh-persona-panel-actions' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-persona-panel-btn',
+                    onClick: () => setNonce(n => n + 1),
+                  },
+                  t('action.reload'),
+                ),
+                h(
+                  'a',
+                  {
+                    className: 'dsh-persona-panel-btn',
+                    href: target ? target.externalUrl : `${externalBase}${route}`,
+                    target: '_blank',
+                    rel: 'noreferrer',
+                  },
+                  `${t('action.openExternal')} ↗`,
+                ),
+              ),
+            ),
+            !isAnalyticsRoute && renderTelemetryBar(),
+            h(
+              'div',
+              { className: 'dsh-persona-panel-split', ref: splitRef },
+              h(
+                'div',
+                { className: 'dsh-persona-panel-stage' },
+                isAnalyticsRoute
+                  ? h(AnalyticsDashboard, { key: `an-${nonce}`, t, compact: false })
+                  : target && target.online === false
+                    ? h(
+                        'div',
+                        { className: 'dsh-persona-offline' },
+                        h(
+                          'div',
+                          { className: 'dsh-persona-offline-card' },
+                          h('div', { className: 'dsh-persona-offline-title' }, t('offline.title')),
+                          h('div', { className: 'dsh-persona-offline-desc' }, t('offline.desc')),
+                          h('div', { className: 'dsh-persona-offline-meta' }, `${t('offline.endpoint')}: ${target.upstreamBase || externalBase}`),
+                          h(
+                            'div',
+                            { className: 'dsh-persona-offline-actions' },
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'dsh-persona-offline-btn',
+                                'data-primary': 'true',
+                                onClick: () => setNonce(n => n + 1),
+                              },
+                              t('offline.retry'),
+                            ),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'dsh-persona-offline-btn',
+                                onClick: () => setSharedRoute(ANALYTICS_ROUTE, 'persona:analytics'),
+                              },
+                              t('offline.openStats'),
+                            ),
+                          ),
+                        ),
+                      )
+                    : target
+                      ? h('iframe', {
+                          key: `${target.url}#${nonce}`,
+                          className: 'dsh-persona-panel-frame',
+                          'data-dragging': dragging ? 'true' : 'false',
+                          src: target.url,
+                          title: t('panel.title'),
+                          allow: 'clipboard-read; clipboard-write; fullscreen',
+                        })
+                      : h('div', { className: 'dsh-persona-panel-loading', role: 'status' }, t('status.loading')),
+              ),
+              activeTab && h('div', { className: 'dsh-persona-splitter', onMouseDown: startDrag, title: '拖动调整宽度' }),
+              activeTab &&
+                h(
+                  'div',
+                  { className: 'dsh-persona-preview', style: { width: `${previewPct}%` } },
+                  tabs.length > 1 &&
+                    h(
+                      'div',
+                      { className: 'dsh-persona-preview-tabs' },
+                      tabs.map((tab) =>
+                        h(
+                          'button',
+                          {
+                            key: tab.id,
+                            type: 'button',
+                            className: 'dsh-persona-preview-tab',
+                            'data-active': tab.id === activeTab.id ? 'true' : 'false',
+                            title: tab.path,
+                            onClick: () => setActiveTabId(tab.id),
+                          },
+                          h('span', { className: 'dsh-persona-preview-tab-name' }, tab.name),
+                          h(
+                            'span',
+                            {
+                              className: 'dsh-persona-preview-tab-x',
+                              onClick: (ev) => {
+                                ev.stopPropagation()
+                                closeTab(tab.id)
+                              },
+                            },
+                            '×',
+                          ),
+                        ),
+                      ),
+                    ),
+                  h(
+                    'div',
+                    { className: 'dsh-persona-preview-head' },
+                    h(
+                      'div',
+                      { className: 'dsh-persona-preview-meta' },
+                      h('span', { className: 'dsh-persona-preview-title', title: activeTab.name }, activeTab.name),
+                      h('span', { className: 'dsh-persona-preview-path', title: activeTab.path }, activeTab.path),
+                    ),
+                    h(
+                      'div',
+                      { className: 'dsh-persona-preview-tools' },
+                      activeTab.kind === 'markdown' &&
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-persona-preview-btn',
+                            'aria-pressed': mdMode === 'rendered',
+                            onClick: () => setMdMode(m => (m === 'rendered' ? 'source' : 'rendered')),
+                          },
+                          mdMode === 'rendered' ? t('preview.source') : t('preview.rendered'),
+                        ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-persona-preview-btn',
+                          onClick: () => copyText(activeTab.path || '', 'path'),
+                        },
+                        copiedTag === 'path' ? t('preview.copied') : t('preview.copyPath'),
+                      ),
+                      typeof activeTab.content === 'string' &&
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-persona-preview-btn',
+                            onClick: () => copyText(activeTab.content, 'text'),
+                          },
+                          copiedTag === 'text' ? t('preview.copied') : t('preview.copyText'),
+                        ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-persona-preview-btn',
+                          onClick: () => closeTab(activeTab.id),
+                          title: t('preview.close'),
+                        },
+                        '×',
+                      ),
+                    ),
+                  ),
+                  h('div', { className: 'dsh-persona-preview-body' }, renderPreviewBody()),
+                ),
+            ),
+          )
+        }
+
+        function UnifiedWorkspaces() {
+          const t = ctx.locale.bind(NS)
+          const [source, setSource] = React.useState(readSavedSource)
+          const [query, setQuery] = React.useState('')
+          const [showArchived, setShowArchived] = React.useState(false)
+          const [dshList, setDshList] = React.useState(() => dshSessions)
+          const [extList, setExtList] = React.useState([])
+          const [extArchived, setExtArchived] = React.useState([])
+          const [mainWorking, setMainWorking] = React.useState(false)
+          const [offline, setOffline] = React.useState(false)
+          const [selectedKey, setSelectedKey] = React.useState(() => activeKey)
+          const [busyKey, setBusyKey] = React.useState('')
+          const [toastMsg, setToastMsg] = React.useState('')
+          const toastTimerRef = React.useRef(null)
+
+          const showToast = React.useCallback((msg) => {
+            setToastMsg(msg)
+            if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+            toastTimerRef.current = window.setTimeout(() => setToastMsg(''), 3200)
+          }, [])
+
+          const changeSource = (next) => {
+            setSource(next)
+            saveSource(next)
+          }
+
+          React.useEffect(() => {
+            const onDsh = (list) => setDshList(list)
+            dshListeners.add(onDsh)
+            setDshList(dshSessions)
+            return () => {
+              dshListeners.delete(onDsh)
+            }
+          }, [])
+
+          React.useEffect(() => {
+            const onRoute = (_path, key) => setSelectedKey(key)
+            routeListeners.add(onRoute)
+            return () => {
+              routeListeners.delete(onRoute)
+            }
+          }, [])
+
+          const mapExt = (s, archived) => ({
+            key: `${s.source}:${s.machineId}:${s.id}`,
+            id: s.id,
+            machineId: s.machineId || 'mac',
+            source: s.source,
+            assistant: Boolean(s.assistant),
+            title: s.title,
+            cwd: s.cwd || '',
+            workspace: s.workspace || folderName(s.cwd || ''),
+            status: s.status || 'done',
+            updatedAt: Number(s.updatedAt) || 0,
+            route: s.route,
+            archived: Boolean(archived || s.archived),
+            canArchive: s.canArchive !== false,
+          })
+
+          const loadExternal = React.useCallback(async () => {
+            try {
+              const res = await fetch(SESSIONS_PATH, { credentials: 'same-origin', cache: 'no-store' })
+              if (!res.ok) throw new Error(`HTTP ${res.status}`)
+              const data = await res.json()
+              const items = Array.isArray(data?.sessions) ? data.sessions.map(s => mapExt(s, false)) : []
+              const archItems = Array.isArray(data?.archivedSessions) ? data.archivedSessions.map(s => mapExt(s, true)) : []
+              setExtList(items)
+              setExtArchived(archItems)
+              setMainWorking(Boolean(data?.mainWorking))
+              setOffline(Boolean(data?.error))
+            } catch {
+              setOffline(true)
+            }
+          }, [])
+
+          const hasWorkingExternal = mainWorking || extList.some(item => item.status === 'working')
+
+          React.useEffect(() => {
+            void loadExternal()
+          }, [loadExternal])
+
+          React.useEffect(() => {
+            const intervalMs = hasWorkingExternal ? 5_000 : 20_000
+            const timer = window.setInterval(() => {
+              void loadExternal()
+            }, intervalMs)
+            return () => window.clearInterval(timer)
+          }, [loadExternal, hasWorkingExternal])
+
+          const hasAgy = React.useMemo(
+            () => extList.some(item => item.source === 'agy') || extArchived.some(item => item.source === 'agy'),
+            [extList, extArchived],
+          )
+          const hasCodex = React.useMemo(
+            () => extList.some(item => item.source === 'codex') || extArchived.some(item => item.source === 'codex'),
+            [extList, extArchived],
+          )
+          const hasClaude = React.useMemo(
+            () => extList.some(item => item.source === 'claude') || extArchived.some(item => item.source === 'claude'),
+            [extList, extArchived],
+          )
+          const visibleSources = React.useMemo(() => {
+            const list = [SOURCES[0], SOURCES[1]]
+            if (hasAgy) list.push(SOURCES[2])
+            if (hasCodex) list.push(SOURCES[3])
+            if (hasClaude) list.push(SOURCES[4])
+            return list
+          }, [hasAgy, hasCodex, hasClaude])
+          const effectiveSource = visibleSources.some(s => s.id === source) ? source : 'all'
+
+          const archivedCount = React.useMemo(() => {
+            const dshArchCount = dshList.filter(item => item.archived === true).length
+            return dshArchCount + extArchived.length
+          }, [dshList, extArchived])
+
+          // Merge all sources into ONE clean reverse-chronological timeline (active or archived)
+          const merged = React.useMemo(() => {
+            const combined = []
+            if (effectiveSource === 'all' || effectiveSource === 'dsh') {
+              for (const item of dshList) {
+                if (Boolean(item.archived) !== showArchived) continue
+                combined.push(item)
+              }
+            }
+            if (effectiveSource === 'all' || effectiveSource === 'agy' || effectiveSource === 'codex' || effectiveSource === 'claude') {
+              const pool = showArchived ? extArchived : extList
+              for (const item of pool) {
+                if (effectiveSource !== 'all' && item.source !== effectiveSource) continue
+                combined.push(item)
+              }
+            }
+            const q = query.trim().toLowerCase()
+            const filtered = q
+              ? combined.filter(
+                  (item) =>
+                    item.title.toLowerCase().includes(q) ||
+                    item.workspace.toLowerCase().includes(q) ||
+                    item.source.includes(q),
+                )
+              : combined
+            filtered.sort((a, b) => {
+              if (!showArchived) {
+                const aLive = a.status === 'working' ? 1 : 0
+                const bLive = b.status === 'working' ? 1 : 0
+                if (aLive !== bLive) return bLive - aLive
+              }
+              return (b.updatedAt || 0) - (a.updatedAt || 0)
+            })
+            return filtered.slice(0, 80)
+          }, [dshList, extList, extArchived, effectiveSource, query, showArchived])
+
+          const handleOpen = (item) => {
+            if (item.source === 'dsh') {
+              setSelectedKey(item.key)
+              activeKey = item.key
+              nav.openDshSession(item.id)
+            } else {
+              openExternalSession(item.route, item.key, item.cwd || '')
+            }
+          }
+
+          const handleToggleArchive = async (ev, item) => {
+            ev.stopPropagation()
+            ev.preventDefault()
+            if (busyKey) return
+            const nextArchived = !item.archived
+            setBusyKey(item.key)
+            try {
+              if (item.source === 'dsh') {
+                const res = nextArchived
+                  ? await nav.archiveDshSession(item.id, false)
+                  : await nav.unarchiveDshSession(item.id)
+                if (!res?.ok) showToast(res?.error || '操作失败')
+              } else {
+                const res = await fetch(ARCHIVE_PATH, {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({
+                    machineId: item.machineId || 'mac',
+                    sessionId: item.id,
+                    archived: nextArchived,
+                    assistant: Boolean(item.assistant),
+                  }),
+                })
+                const data = await res.json().catch(() => ({}))
+                if (!res.ok || !data?.ok) {
+                  showToast(data?.error || `归档失败 (HTTP ${res.status})`)
+                } else {
+                  await loadExternal()
+                }
+              }
+            } catch {
+              showToast('归档请求失败')
+            } finally {
+              setBusyKey('')
+            }
+          }
+
+          const handleNew = () => {
+            if (offline || effectiveSource === 'dsh') {
+              nav.startDshSession()
+            } else {
+              openExternalSession('/j/new', 'persona:new')
+            }
+          }
+
+          const badgeLabel = (src) => (src === 'dsh' ? 'DSH' : src === 'agy' ? 'AGY' : src === 'claude' ? 'Claude' : 'Codex')
+
+          return h(
+            'div',
+            { className: 'dsh-unified-ws' },
+            visibleSources.length > 2 &&
+              h(
+                'div',
+                {
+                  className: 'dsh-unified-ws-filter',
+                  role: 'group',
+                  'aria-label': 'Source filter',
+                  style: { gridTemplateColumns: `repeat(${visibleSources.length}, minmax(0, 1fr))` },
+                },
+                visibleSources.map(item =>
+                  h(
+                    'button',
+                    {
+                      key: item.id,
+                      type: 'button',
+                      className: 'dsh-unified-ws-pill',
+                      'aria-pressed': effectiveSource === item.id,
+                      onClick: () => changeSource(item.id),
+                    },
+                    t(item.labelKey),
+                  ),
+                ),
+              ),
+            h('input', {
+              type: 'search',
+              className: 'dsh-unified-ws-search',
+              value: query,
+              placeholder: t('ws.searchPlaceholder'),
+              onChange: (e) => setQuery(e.target.value),
+            }),
+            h(
+              'div',
+              { className: 'dsh-unified-ws-head' },
+              h('span', null, `${showArchived ? t('ws.archivedHeading') : t('ws.heading')} (${merged.length})`),
+              h(
+                'div',
+                { className: 'dsh-unified-ws-actions' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-unified-ws-iconbtn',
+                    'aria-pressed': showArchived,
+                    onClick: () => setShowArchived(v => !v),
+                    title: showArchived ? t('ws.backActive') : t('ws.toggleArchived'),
+                  },
+                  '▤',
+                  archivedCount > 0 && h('span', { className: 'dsh-unified-ws-archcount' }, String(archivedCount)),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-unified-ws-iconbtn',
+                    onClick: handleNew,
+                    title: t('action.newChat'),
+                  },
+                  '+',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-unified-ws-iconbtn',
+                    onClick: () => void loadExternal(),
+                    title: t('action.reload'),
+                  },
+                  '↻',
+                ),
+              ),
+            ),
+            toastMsg && h('div', { className: 'dsh-unified-ws-toast', role: 'alert' }, toastMsg),
+            !showArchived &&
+              !offline &&
+              effectiveSource !== 'dsh' &&
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-unified-ws-row dsh-unified-ws-pinned',
+                  'data-active': selectedKey === 'persona:main' ? 'true' : 'false',
+                  title: t('ws.pinnedMain'),
+                  onClick: () => openExternalSession('/', 'persona:main'),
+                },
+                mainWorking && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                h('span', { className: 'dsh-unified-ws-badge', 'data-source': 'persona' }, t('ws.pinnedBadge')),
+                h('span', { className: 'dsh-unified-ws-row-title' }, t('ws.pinnedMain')),
+              ),
+            h(
+              'div',
+              { className: 'dsh-unified-ws-scroll' },
+              offline && source !== 'dsh' && h('div', { className: 'dsh-unified-ws-notice' }, t('ws.offline')),
+              merged.length === 0
+                ? h('div', { className: 'dsh-unified-ws-empty' }, showArchived ? t('ws.emptyArchived') : t('ws.empty'))
+                : merged.map((item) =>
+                    h(
+                      'div',
+                      { key: item.key, className: 'dsh-unified-ws-row-wrap' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-unified-ws-row',
+                          'data-active': selectedKey === item.key ? 'true' : 'false',
+                          'data-offline': item.status === 'offline' ? 'true' : 'false',
+                          title: `${item.title}\n${item.cwd || item.workspace}`,
+                          onClick: () => handleOpen(item),
+                        },
+                        item.status === 'working' && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                        h('span', { className: 'dsh-unified-ws-badge', 'data-source': item.source }, badgeLabel(item.source)),
+                        h(
+                          'div',
+                          { className: 'dsh-unified-ws-row-main' },
+                          h('span', { className: 'dsh-unified-ws-row-title' }, item.title),
+                          h('span', { className: 'dsh-unified-ws-row-sub' }, item.workspace),
+                        ),
+                        h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(item.updatedAt)),
+                      ),
+                      item.canArchive &&
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-unified-ws-row-arch',
+                            disabled: busyKey === item.key,
+                            title: item.archived ? t('ws.unarchive') : t('ws.archive'),
+                            'aria-label': item.archived ? t('ws.unarchive') : t('ws.archive'),
+                            onClick: (ev) => void handleToggleArchive(ev, item),
+                          },
+                          item.archived ? '↩' : '▤',
+                        ),
+                    ),
+                  ),
+            ),
+          )
+        }
+
+        function HomeTelemetryWidget() {
+          const t = ctx.locale.bind(NS)
+          return h(AnalyticsDashboard, { t, compact: true })
+        }
+
+        ctx.slots.inject('main', () =>
+          ctx.slots.register(
+            {
+              name: 'main',
+              key: PANEL_ID,
+              locale: NS,
+            },
+            PersonaPage,
+          ),
+        )
+
+        ctx.inject(['homeWidgets'], (scoped) => {
+          const registry = scoped.get('homeWidgets')
+          if (!registry || typeof registry.register !== 'function') return
+          try {
+            scoped.effect(
+              () =>
+                registry.register({
+                  typeId: 'dsh-persona-panel:telemetry',
+                  apiVersion: 1,
+                  title: () => ctx.locale.bind(NS)('an.title'),
+                  source: 'dsh-persona-panel',
+                  configVersion: 1,
+                  defaultConfig: () => ({}),
+                  validateConfig: () => true,
+                  defaults: {
+                    size: 'l',
+                    height: 6,
+                    minWidth: 4,
+                    maxWidth: 12,
+                    minHeight: 4,
+                    maxHeight: 16,
+                  },
+                  Content: HomeTelemetryWidget,
+                }),
+              'dsh-persona-panel: home widget',
+            )
+          } catch {}
+        })
+
+        ctx.slots.inject('sidebar.panellist', () =>
+          ctx.slots.register(
+            {
+              name: 'sidebar.panellist',
+              id: PANEL_ID,
+              order: -5,
+              label: () => ctx.locale.bind(NS)('panel.title'),
+              locale: NS,
+            },
+            PersonaPanelIcon,
+          ),
+        )
+
+        ctx.slots.inject('sidebar.workspaces', () =>
+          ctx.slots.register(
+            {
+              name: 'sidebar.workspaces',
+              priority: -10,
+              locale: NS,
+            },
+            UnifiedWorkspaces,
+          ),
+        )
+
+        // Default landing on startup: open Persona Main Session only when local Persona is online
+        ctx.effect(() => {
+          let cancelled = false
+          const timer = window.setTimeout(async () => {
+            try {
+              const res = await fetch(SESSIONS_PATH, { credentials: 'same-origin', cache: 'no-store' })
+              if (!res.ok) return
+              const data = await res.json()
+              if (!cancelled && data?.online === true) {
+                openExternalSession('/', 'persona:main')
+              }
+            } catch {}
+          }, 0)
+          return () => {
+            cancelled = true
+            window.clearTimeout(timer)
+          }
+        }, 'dsh-persona-panel: default landing')
+      },
+    }
+  },
+})

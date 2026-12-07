@@ -1,0 +1,122 @@
+# dsh-persona-panel
+
+适用于 **DeepSeek Harness（DSH）桌面端** 的插件，将本地 **Persona** 服务集成至 DSH 界面，并提供统一的会话侧栏、归档管理、文件预览与跨引擎性能统计。
+
+所有功能以标准 DSH 插件方式实现，无需修改 DSH 或 Persona 源码。
+
+## 功能特性
+
+- **统一会话侧栏与归档**：整合 DSH 原生会话与本地 Persona 会话，支持搜索、一键归档/取消归档及归档箱视图。当本地接入 Antigravity（AGY）或 Codex 时，自动按来源展示对应筛选标签；未接入时自动隐藏冗余入口。
+- **毛玻璃主题适配**：内置仅监听 `127.0.0.1` 的本地 HTTP / WebSocket 代理，为嵌入的 Persona 界面注入四层深色烟熏毛玻璃样式（L0 ～ L3），与 DSH 桌面端壁纸和视觉层次保持一致。
+- **右侧文件预览分栏**：支持在对话中直接点击 Markdown、代码、图片及目录路径于右侧可拖拽分栏中预览，支持多标签、Markdown 渲染/源码切换与行号高亮。
+- **单轮性能状态条**：实时展示当前会话的模型名称、思考耗时、TTFT（首字延迟）、生成速率（tok/s）、本轮产出与上下文占用（悬停显示 `context_breakdown` 明细），单轮记录持久化至 `~/.dsh/data/dsh-persona-panel/telemetry.jsonl`。
+- **统计看板与首页小组件**：提供独立的「统计」视图并向 `dsh-home` 注册「跨引擎性能统计」小组件，汇总 DSH 本地台账（`~/.dsh/data/dsh-home/ledger.json`）与 Persona 采集记录，展示轮次、产出趋势及模型性能对比。
+- **自适应降级**：本地 Persona 未启动时，启动流程保持在 DSH 原生界面，侧栏自动退化为纯 DSH 模式，新建按钮回退为创建 DSH 会话，Persona 面板内提供清晰的状态说明与重试入口。
+
+## 环境要求
+
+- **必选**：DeepSeek Harness 桌面端（`dsh >= 0.2.1-rc.5`）
+- **可选（按需启用）**：
+  - 本地 **Persona** 服务（提供 Persona 主会话及外部引擎桥接）
+  - **Antigravity Desktop（AGY）** 与 / 或 **Codex**（由本地 `persona-node` 自动发现，非必选项）
+  - **`dsh-home`** 插件（用于将「跨引擎性能统计」添加为首页小组件）
+
+## 配置本地 Persona（可选）
+
+若需启用 Persona 面板及 AGY / Codex 会话集成，请先在本地运行 Persona 服务。
+
+### 1. 启动本地服务
+
+按 Persona 官方文档完成初始化后，确保以下本地进程正常运行：
+
+- `personad`（Persona Hub，默认监听 `:18660`）
+- `persona-node`（本地节点，用于桥接已安装的 Antigravity Desktop / Codex / 终端会话）
+- `persona-manager`（助手主会话管理服务，可选）
+
+通过健康检查确认 Hub 已就绪：
+
+```bash
+curl -s http://127.0.0.1:18660/api/v1/health
+```
+
+响应中包含 `"ok": true` 即表示服务正常。
+
+### 2. 认证与端口配置
+
+Persona 初始化后会自动生成 `~/.persona/hub.json`：
+
+```json
+{
+  "listen": ":18660",
+  "token": "<local-access-token>"
+}
+```
+
+插件会自动读取该文件中的 `listen` 端口与 `token` 完成本地鉴权，无需手动登录。如需指定自定义服务地址，可通过环境变量覆盖：
+
+```bash
+export PERSONA_URL="http://127.0.0.1:19000"
+```
+
+### 3. 接入 Antigravity 与 Codex（可选）
+
+- **Antigravity Desktop**：启动后由本地 `persona-node` 自动发现并同步会话。建议在 DSH profile 中停用 `dsh-bundle-antigravity-acp`，避免侧栏出现重复入口。
+- **Codex**：本地运行 Codex CLI 或通过 Persona 启动 Codex 会话后，将自动出现在侧栏中。
+
+## 安装与启用
+
+### 从 GitHub 安装
+
+```bash
+pnpm --dir ~/.dsh/profiles/desktop add github:IAGGBOND/dsh-persona-panel
+```
+
+### 从发布包安装
+
+```bash
+pnpm --dir ~/.dsh/profiles/desktop add /path/to/dsh-persona-panel-0.8.3.tgz
+```
+
+### 从源码构建并安装
+
+```bash
+cd /path/to/dsh-persona-panel
+npm pack
+pnpm --dir ~/.dsh/profiles/desktop add "$(pwd)/dsh-persona-panel-0.8.3.tgz"
+```
+
+### 启用插件 Bundle
+
+在 `~/.dsh/profiles/desktop/package.json` 的 `dsh.profile.bundles` 列表中确认已加入 `"dsh-persona-panel"`：
+
+```json
+{
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "dsh-persona-panel"
+      ]
+    }
+  }
+}
+```
+
+完成后完全退出 DeepSeek Harness 桌面端（macOS 按 `Cmd + Q`）并重新启动即可生效。
+
+## 常见问题
+
+- **侧栏提示 Persona 未连接**：请检查 `curl -s http://127.0.0.1:18660/api/v1/health` 输出，并确认 `~/.persona/hub.json` 存在且包含有效 `token`。
+- **更新插件后界面未生效**：更新插件后需完全退出并重启 DSH 桌面端以重载服务端模块。
+- **未安装 `dsh-home` 时如何查看统计**：可直接点击 Persona 面板顶部栏的「统计」标签页查看完整数据。
+- **遥测数据位置**：单轮性能记录以 JSONL 格式保存在 `~/.dsh/data/dsh-persona-panel/telemetry.jsonl`，可按需备份或清理。
+
+## 安全说明
+
+- 本插件仅面向本机 DeepSeek Harness 桌面端使用，内置代理固定监听 `127.0.0.1`，请勿将 DSH 服务暴露至公网。
+- 右侧文件预览接口默认拦截常见敏感目录与凭据文件（包括 `~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.persona/hub.json`、`~/.dsh/.credentials.yaml`、`.env*`、`*.pem`、`*.key` 等）。
+
+## License
+
+MIT — 详见 [LICENSE](./LICENSE)。
