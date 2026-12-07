@@ -6,7 +6,6 @@ window.__ModuleLoader__.load({
 
     const NS = 'personaPanel'
     const PANEL_ID = 'persona'
-    const DEFAULT_PORT = '18660'
     const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
     const SESSIONS_PATH = '/api/dsh-persona-panel/sessions'
     const FILE_PATH = '/api/dsh-persona-panel/file'
@@ -1193,17 +1192,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function resolveExternalBase() {
-      try {
-        const hostname = typeof window !== 'undefined' ? window.location.hostname : ''
-        if (hostname && hostname !== 'app' && !hostname.endsWith('.asar')) {
-          const host = hostname.includes(':') && !hostname.startsWith('[') ? `[${hostname}]` : hostname
-          return `http://${host}:${DEFAULT_PORT}`
-        }
-      } catch {}
-      return `http://127.0.0.1:${DEFAULT_PORT}`
-    }
-
     function readSavedRoute() {
       try {
         const saved = window.localStorage.getItem(ROUTE_STORAGE_KEY)
@@ -1595,7 +1583,7 @@ window.__ModuleLoader__.load({
         const setSharedRoute = (nextPath, nextKey = '', nextCwd = '') => {
           activeRoute = nextPath
           activeKey = nextKey
-          if (nextCwd) activeCwd = nextCwd
+          activeCwd = typeof nextCwd === 'string' ? nextCwd.trim() : ''
           saveRoute(nextPath)
           for (const listener of routeListeners) listener(nextPath, nextKey)
         }
@@ -1897,7 +1885,15 @@ window.__ModuleLoader__.load({
           const [dragging, setDragging] = React.useState(false)
           const splitRef = React.useRef(null)
           const codeBodyRef = React.useRef(null)
-          const externalBase = React.useMemo(() => resolveExternalBase(), [])
+          const iframeRef = React.useRef(null)
+          const expectedProxyOrigin = React.useMemo(() => {
+            if (!target?.url) return ''
+            try {
+              return new URL(target.url).origin
+            } catch {
+              return ''
+            }
+          }, [target?.url])
 
           React.useEffect(() => {
             const onChange = (nextPath) => {
@@ -1944,20 +1940,32 @@ window.__ModuleLoader__.load({
           }, [])
 
           React.useEffect(() => {
+            const isValidLine = (v) => v === null || v === undefined || (typeof v === 'number' && Number.isInteger(v) && v > 0)
             const onMessage = (ev) => {
+              const frameWin = iframeRef.current?.contentWindow
+              if (!frameWin || ev.source !== frameWin) return
+              if (!expectedProxyOrigin || ev.origin !== expectedProxyOrigin) return
               const msg = ev?.data
               if (!msg || typeof msg !== 'object') return
-              if (msg.type === 'dsh-persona-route' && typeof msg.pathname === 'string' && msg.pathname.startsWith('/')) {
+              if (
+                msg.type === 'dsh-persona-route' &&
+                typeof msg.pathname === 'string' &&
+                msg.pathname.startsWith('/') &&
+                !msg.pathname.startsWith('//') &&
+                msg.pathname.length <= 2048
+              ) {
                 setObservedRoute(msg.pathname)
                 return
               }
               if (msg.type !== 'dsh-persona-preview') return
-              if (typeof msg.path !== 'string' || !msg.path.trim()) return
+              if (typeof msg.path !== 'string' || !msg.path.trim() || msg.path.length > 2048) return
+              if (!isValidLine(msg.line) || !isValidLine(msg.endLine)) return
+              if (msg.cwd !== undefined && (typeof msg.cwd !== 'string' || msg.cwd.length > 2048)) return
               void openPreviewFile(msg.path, msg.line ?? null, msg.endLine ?? null, typeof msg.cwd === 'string' ? msg.cwd : '')
             }
             window.addEventListener('message', onMessage)
             return () => window.removeEventListener('message', onMessage)
-          }, [openPreviewFile])
+          }, [openPreviewFile, expectedProxyOrigin])
 
           const isAnalyticsRoute = route === ANALYTICS_ROUTE
           const isTelemetryLive = Boolean(!isAnalyticsRoute && telemetry?.hasSession && (telemetry.status === 'working' || telemetry.turn?.live))
@@ -2062,7 +2070,7 @@ window.__ModuleLoader__.load({
                   method: 'POST',
                   credentials: 'same-origin',
                   headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ path: route, externalBase }),
+                  body: JSON.stringify({ path: route }),
                 })
                 if (!res.ok) throw new Error(`HTTP ${res.status}`)
                 const data = await res.json()
@@ -2071,21 +2079,20 @@ window.__ModuleLoader__.load({
                     url: data.url,
                     externalUrl: data.externalUrl || data.url,
                     online: data.online !== false,
-                    upstreamBase: data.upstreamBase || externalBase,
+                    upstreamBase: data.upstreamBase || data.baseUrl || '',
                   })
                   return
                 }
               } catch {}
               if (active) {
-                const fallback = `${externalBase}${route}`
-                setTarget({ url: fallback, externalUrl: fallback, online: false, upstreamBase: externalBase })
+                setTarget({ url: '', externalUrl: '', online: false, upstreamBase: '' })
               }
             }
             void load()
             return () => {
               active = false
             }
-          }, [route, nonce, externalBase])
+          }, [route, nonce])
 
           const handlePreviewMdLink = (href) => {
             if (!href) return
@@ -2272,16 +2279,17 @@ window.__ModuleLoader__.load({
                   },
                   t('action.reload'),
                 ),
-                h(
-                  'a',
-                  {
-                    className: 'dsh-persona-panel-btn',
-                    href: target ? target.externalUrl : `${externalBase}${route}`,
-                    target: '_blank',
-                    rel: 'noreferrer',
-                  },
-                  `${t('action.openExternal')} ↗`,
-                ),
+                target?.externalUrl &&
+                  h(
+                    'a',
+                    {
+                      className: 'dsh-persona-panel-btn',
+                      href: target.externalUrl,
+                      target: '_blank',
+                      rel: 'noreferrer',
+                    },
+                    `${t('action.openExternal')} ↗`,
+                  ),
               ),
             ),
             !isAnalyticsRoute && renderTelemetryBar(),
@@ -2302,7 +2310,8 @@ window.__ModuleLoader__.load({
                           { className: 'dsh-persona-offline-card' },
                           h('div', { className: 'dsh-persona-offline-title' }, t('offline.title')),
                           h('div', { className: 'dsh-persona-offline-desc' }, t('offline.desc')),
-                          h('div', { className: 'dsh-persona-offline-meta' }, `${t('offline.endpoint')}: ${target.upstreamBase || externalBase}`),
+                          target.upstreamBase &&
+                            h('div', { className: 'dsh-persona-offline-meta' }, `${t('offline.endpoint')}: ${target.upstreamBase}`),
                           h(
                             'div',
                             { className: 'dsh-persona-offline-actions' },
@@ -2328,8 +2337,9 @@ window.__ModuleLoader__.load({
                           ),
                         ),
                       )
-                    : target
+                    : target && target.url
                       ? h('iframe', {
+                          ref: iframeRef,
                           key: `${target.url}#${nonce}`,
                           className: 'dsh-persona-panel-frame',
                           'data-dragging': dragging ? 'true' : 'false',
@@ -2477,29 +2487,36 @@ window.__ModuleLoader__.load({
             }
           }, [])
 
-          const mapExt = (s, archived) => ({
-            key: `${s.source}:${s.machineId}:${s.id}`,
-            id: s.id,
-            machineId: s.machineId || 'mac',
-            source: s.source,
-            assistant: Boolean(s.assistant),
-            title: s.title,
-            cwd: s.cwd || '',
-            workspace: s.workspace || folderName(s.cwd || ''),
-            status: s.status || 'done',
-            updatedAt: Number(s.updatedAt) || 0,
-            route: s.route,
-            archived: Boolean(archived || s.archived),
-            canArchive: s.canArchive !== false,
-          })
+          const [defaultMachineId, setDefaultMachineId] = React.useState('')
+
+          const mapExt = (s, archived, fallbackMachineId = '') => {
+            const machineId = s.machineId || fallbackMachineId || ''
+            return {
+              key: `${s.source}:${machineId}:${s.id}`,
+              id: s.id,
+              machineId,
+              source: s.source,
+              assistant: Boolean(s.assistant),
+              title: s.title,
+              cwd: s.cwd || '',
+              workspace: s.workspace || folderName(s.cwd || ''),
+              status: s.status || 'done',
+              updatedAt: Number(s.updatedAt) || 0,
+              route: s.route,
+              archived: Boolean(archived || s.archived),
+              canArchive: s.canArchive !== false,
+            }
+          }
 
           const loadExternal = React.useCallback(async () => {
             try {
               const res = await fetch(SESSIONS_PATH, { credentials: 'same-origin', cache: 'no-store' })
               if (!res.ok) throw new Error(`HTTP ${res.status}`)
               const data = await res.json()
-              const items = Array.isArray(data?.sessions) ? data.sessions.map(s => mapExt(s, false)) : []
-              const archItems = Array.isArray(data?.archivedSessions) ? data.archivedSessions.map(s => mapExt(s, true)) : []
+              const serverMachineId = typeof data?.machineId === 'string' ? data.machineId : ''
+              if (serverMachineId) setDefaultMachineId(serverMachineId)
+              const items = Array.isArray(data?.sessions) ? data.sessions.map(s => mapExt(s, false, serverMachineId)) : []
+              const archItems = Array.isArray(data?.archivedSessions) ? data.archivedSessions.map(s => mapExt(s, true, serverMachineId)) : []
               setExtList(items)
               setExtArchived(archItems)
               setMainWorking(Boolean(data?.mainWorking))
@@ -2613,7 +2630,7 @@ window.__ModuleLoader__.load({
                   credentials: 'same-origin',
                   headers: { 'content-type': 'application/json' },
                   body: JSON.stringify({
-                    machineId: item.machineId || 'mac',
+                    machineId: item.machineId || defaultMachineId || '',
                     sessionId: item.id,
                     archived: nextArchived,
                     assistant: Boolean(item.assistant),

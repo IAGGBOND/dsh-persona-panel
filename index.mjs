@@ -1,8 +1,11 @@
 import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
+import tls from 'node:tls'
 import path from 'node:path'
 import { homedir, hostname } from 'node:os'
-import { appendFile, mkdir, readdir, readFile, stat } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
+import { appendFile, mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises'
 
 export const name = 'dsh-persona-panel-host'
 export const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
@@ -31,7 +34,21 @@ const IMAGE_MIME = new Map([
   ['.avif', 'image/avif'],
 ])
 
-const DARK_BOOT_SCRIPT = `<script>(function(){try{localStorage.setItem("persona.theme","dark");localStorage.removeItem("persona.surface-style");var d=document.documentElement;d.classList.add("dark");delete d.dataset.surfaceStyle;delete d.dataset.desktopGlass;function applyGlassVars(){var s=d.style;var vars=[["color-scheme","dark"],["background","transparent"],["background-color","transparent"],["--page","transparent"],["--canvas","transparent"],["--tone-page","transparent"],["--tone-canvas","transparent"],["--startup-light-canvas","transparent"],["--startup-dark-canvas","transparent"],["--surface","rgba(18, 20, 26, 0.34)"],["--inset","rgba(14, 16, 22, 0.26)"],["--field","rgba(18, 20, 26, 0.46)"],["--hover","rgba(255, 255, 255, 0.08)"],["--hover-2","rgba(255, 255, 255, 0.13)"],["--line","rgba(255, 255, 255, 0.11)"],["--line-strong","rgba(255, 255, 255, 0.18)"],["--sidebar-group-bg","rgba(16, 18, 24, 0.28)"],["--stripe-bg","rgba(18, 20, 26, 0.32)"],["--ink","rgba(241, 243, 247, 0.94)"],["--ink-2","rgba(224, 229, 238, 0.78)"],["--ink-3","rgba(206, 213, 226, 0.6)"]];for(var i=0;i<vars.length;i++)s.setProperty(vars[i][0],vars[i][1],"important");}applyGlassVars();function syncSidebar(){var p=location.pathname||"/";var hide=p.startsWith("/s/")||p.startsWith("/t/");d.dataset.dshHideSidebar=hide?"1":"0";if(window.parent&&window.parent!==window){try{window.parent.postMessage({type:"dsh-persona-route",pathname:p},"*");}catch{}}}syncSidebar();["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(){var r=orig.apply(this,arguments);syncSidebar();applyGlassVars();return r;};}});addEventListener("popstate",function(){syncSidebar();applyGlassVars();});addEventListener("DOMContentLoaded",applyGlassVars);var FILE_EXT_RE=/\\.(md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|json|jsonc|yml|yaml|toml|ini|conf|cfg|css|scss|less|html|htm|xml|svg|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|sh|zsh|bash|fish|sql|graphql|proto|tf|vue|svelte|csv|log|png|jpg|jpeg|webp|gif|avif)$/i;var NAMED_FILE_RE=/^(?:Makefile|Dockerfile|Containerfile|Jenkinsfile|Procfile|README|LICENSE|CHANGELOG|AGENTS\\.md|CLAUDE\\.md|\\.[A-Za-z0-9_.-]+)$/i;function stripLineRange(text){var line=null,endLine=null;var hm=text.match(/^(.*?)#L(\\d+)(?:-L?(\\d+))?$/i);if(hm){text=hm[1];line=Number(hm[2]);endLine=hm[3]?Number(hm[3]):line;}else{var cm=text.match(/^(.*?):(\\d+)(?:-(\\d+))?(?::\\d+)?$/);if(cm){text=cm[1];line=Number(cm[2]);endLine=cm[3]?Number(cm[3]):line;}}return{text:text,line:line,endLine:endLine};}function parseHref(href,labelText){if(!href||typeof href!=="string")return null;var raw=href.trim();if(!raw||raw==="#"||/^javascript:/i.test(raw)||/^mailto:/i.test(raw))return null;if(raw.startsWith("file://")){try{var fu=new URL(raw);var fp=decodeURIComponent(fu.pathname);var hm=(fu.hash||"").match(/^#L(\\d+)(?:-L?(\\d+))?$/i);var l=hm?Number(hm[1]):null,el=hm?(hm[2]?Number(hm[2]):l):null;return fp?{path:fp,line:l,endLine:el,cwd:""}:null;}catch{return null;}}try{var u=new URL(raw,location.origin);if(u.pathname.indexOf("/file/download")>=0||u.pathname.indexOf("/file/raw")>=0){var qp=u.searchParams.get("path")||"";var qcwd=u.searchParams.get("cwd")||"";if(qp){var fromLbl=stripLineRange(String(labelText||"").trim());return{path:qp,cwd:qcwd,line:fromLbl.line,endLine:fromLbl.endLine};}}}catch{}if(/^https?:\\/\\//i.test(raw))return null;return parseTextPath(raw);}function parseTextPath(raw){if(!raw||typeof raw!=="string")return null;var text=raw.trim().replace(/^["'\`(\\[<]+|["'\`)\\]>,.;:]+$/g,"");if(!text||text.length>512||/[\\r\\n]/.test(text))return null;if(/^https?:\\/\\//i.test(text)||/^mailto:/i.test(text))return null;var parsed=stripLineRange(text);text=parsed.text;if(!text)return null;var base=text.split(/[\\/]/).pop()||text;var looksLikePath=text.startsWith("/")||text.startsWith("~/")||text.startsWith("./")||text.startsWith("../")||/^[A-Za-z]:[\\/]/.test(text)||(/[\\/]/.test(text)&&!/\\s{2,}/.test(text));var looksLikeFile=FILE_EXT_RE.test(base)||NAMED_FILE_RE.test(base);if(!looksLikeFile&&!(looksLikePath&&text.startsWith("/")))return null;if(!looksLikePath&&/\\s/.test(text))return null;return{path:text,cwd:"",line:parsed.line,endLine:parsed.endLine};}function emitPreview(spec){if(!spec||!spec.path||!window.parent||window.parent===window)return false;window.parent.postMessage({type:"dsh-persona-preview",path:spec.path,cwd:spec.cwd||"",line:spec.line||null,endLine:spec.endLine||null},"*");return true;}document.addEventListener("click",function(ev){if(ev.defaultPrevented||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button!==0)return;var target=ev.target&&ev.target.nodeType===1?ev.target:ev.target&&ev.target.parentElement;if(!target)return;if(target.closest("input,textarea,select,[contenteditable=true]"))return;var link=target.closest("a");if(link){var href=link.getAttribute("href")||"";var hint=link.getAttribute("title")||link.getAttribute("aria-label")||link.textContent||"";var spec=parseHref(href,hint)||(!href?parseTextPath(hint)||parseTextPath(link.textContent||""):null);if(spec&&emitPreview(spec)){ev.preventDefault();ev.stopPropagation();return;}}var refBtn=target.closest("button.inline-reference,.inline-reference");if(refBtn){var rHint=refBtn.getAttribute("data-path")||refBtn.getAttribute("title")||refBtn.getAttribute("aria-label")||refBtn.textContent||"";var rSpec=parseTextPath(rHint);if(rSpec&&emitPreview(rSpec)){ev.preventDefault();ev.stopPropagation();return;}}var code=target.closest("code");if(code&&!code.closest("pre")){var cSpec=parseTextPath(code.textContent||"");if(cSpec&&emitPreview(cSpec)){ev.preventDefault();ev.stopPropagation();return;}}},true);}catch{}})();</script>`
+export function normalizeHttpOrigin(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  try {
+    const u = new URL(raw.trim())
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
+    return u.origin
+  } catch {
+    return ''
+  }
+}
+
+export function buildDarkBootScript(parentOrigin = '') {
+  const safeOrigin = normalizeHttpOrigin(parentOrigin)
+  return `<script>(function(){try{var TARGET_ORIGIN=${JSON.stringify(safeOrigin)};function postToParent(msg){if(!TARGET_ORIGIN||!window.parent||window.parent===window)return false;try{window.parent.postMessage(msg,TARGET_ORIGIN);return true;}catch{return false;}}localStorage.setItem("persona.theme","dark");localStorage.removeItem("persona.surface-style");var d=document.documentElement;d.classList.add("dark");delete d.dataset.surfaceStyle;delete d.dataset.desktopGlass;function applyGlassVars(){var s=d.style;var vars=[["color-scheme","dark"],["background","transparent"],["background-color","transparent"],["--page","transparent"],["--canvas","transparent"],["--tone-page","transparent"],["--tone-canvas","transparent"],["--startup-light-canvas","transparent"],["--startup-dark-canvas","transparent"],["--surface","rgba(18, 20, 26, 0.34)"],["--inset","rgba(14, 16, 22, 0.26)"],["--field","rgba(18, 20, 26, 0.46)"],["--hover","rgba(255, 255, 255, 0.08)"],["--hover-2","rgba(255, 255, 255, 0.13)"],["--line","rgba(255, 255, 255, 0.11)"],["--line-strong","rgba(255, 255, 255, 0.18)"],["--sidebar-group-bg","rgba(16, 18, 24, 0.28)"],["--stripe-bg","rgba(18, 20, 26, 0.32)"],["--ink","rgba(241, 243, 247, 0.94)"],["--ink-2","rgba(224, 229, 238, 0.78)"],["--ink-3","rgba(206, 213, 226, 0.6)"]];for(var i=0;i<vars.length;i++)s.setProperty(vars[i][0],vars[i][1],"important");}applyGlassVars();function syncSidebar(){var p=location.pathname||"/";var hide=p.startsWith("/s/")||p.startsWith("/t/");d.dataset.dshHideSidebar=hide?"1":"0";postToParent({type:"dsh-persona-route",pathname:p});}syncSidebar();["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(){var r=orig.apply(this,arguments);syncSidebar();applyGlassVars();return r;};}});addEventListener("popstate",function(){syncSidebar();applyGlassVars();});addEventListener("DOMContentLoaded",applyGlassVars);var FILE_EXT_RE=/\\.(md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|json|jsonc|yml|yaml|toml|ini|conf|cfg|css|scss|less|html|htm|xml|svg|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|sh|zsh|bash|fish|sql|graphql|proto|tf|vue|svelte|csv|log|png|jpg|jpeg|webp|gif|avif)$/i;var NAMED_FILE_RE=/^(?:Makefile|Dockerfile|Containerfile|Jenkinsfile|Procfile|README|LICENSE|CHANGELOG|AGENTS\\.md|CLAUDE\\.md|\\.[A-Za-z0-9_.-]+)$/i;function stripLineRange(text){var line=null,endLine=null;var hm=text.match(/^(.*?)#L(\\d+)(?:-L?(\\d+))?$/i);if(hm){text=hm[1];line=Number(hm[2]);endLine=hm[3]?Number(hm[3]):line;}else{var cm=text.match(/^(.*?):(\\d+)(?:-(\\d+))?(?::\\d+)?$/);if(cm){text=cm[1];line=Number(cm[2]);endLine=cm[3]?Number(cm[3]):line;}}return{text:text,line:line,endLine:endLine};}function parseHref(href,labelText){if(!href||typeof href!=="string")return null;var raw=href.trim();if(!raw||raw==="#"||/^javascript:/i.test(raw)||/^mailto:/i.test(raw))return null;if(raw.startsWith("file://")){try{var fu=new URL(raw);var fp=decodeURIComponent(fu.pathname);var hm=(fu.hash||"").match(/^#L(\\d+)(?:-L?(\\d+))?$/i);var l=hm?Number(hm[1]):null,el=hm?(hm[2]?Number(hm[2]):l):null;return fp?{path:fp,line:l,endLine:el,cwd:""}:null;}catch{return null;}}try{var u=new URL(raw,location.origin);if(u.pathname.indexOf("/file/download")>=0||u.pathname.indexOf("/file/raw")>=0){var qp=u.searchParams.get("path")||"";var qcwd=u.searchParams.get("cwd")||"";if(qp){var fromLbl=stripLineRange(String(labelText||"").trim());return{path:qp,cwd:qcwd,line:fromLbl.line,endLine:fromLbl.endLine};}}}catch{}if(/^https?:\\/\\//i.test(raw))return null;return parseTextPath(raw);}function parseTextPath(raw){if(!raw||typeof raw!=="string")return null;var text=raw.trim().replace(/^["'\`(\\[<]+|["'\`)\\]>,.;:]+$/g,"");if(!text||text.length>512||/[\\r\\n]/.test(text))return null;if(/^https?:\\/\\//i.test(text)||/^mailto:/i.test(text))return null;var parsed=stripLineRange(text);text=parsed.text;if(!text)return null;var base=text.split(/[\\/]/).pop()||text;var looksLikePath=text.startsWith("/")||text.startsWith("~/")||text.startsWith("./")||text.startsWith("../")||/^[A-Za-z]:[\\/]/.test(text)||(/[\\/]/.test(text)&&!/\\s{2,}/.test(text));var looksLikeFile=FILE_EXT_RE.test(base)||NAMED_FILE_RE.test(base);if(!looksLikeFile&&!(looksLikePath&&text.startsWith("/")))return null;if(!looksLikePath&&/\\s/.test(text))return null;return{path:text,cwd:"",line:parsed.line,endLine:parsed.endLine};}function emitPreview(spec){if(!spec||!spec.path)return false;return postToParent({type:"dsh-persona-preview",path:spec.path,cwd:spec.cwd||"",line:spec.line||null,endLine:spec.endLine||null});}document.addEventListener("click",function(ev){if(ev.defaultPrevented||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button!==0)return;var target=ev.target&&ev.target.nodeType===1?ev.target:ev.target&&ev.target.parentElement;if(!target)return;if(target.closest("input,textarea,select,[contenteditable=true]"))return;var link=target.closest("a");if(link){var href=link.getAttribute("href")||"";var hint=link.getAttribute("title")||link.getAttribute("aria-label")||link.textContent||"";var spec=parseHref(href,hint)||(!href?parseTextPath(hint)||parseTextPath(link.textContent||""):null);if(spec&&emitPreview(spec)){ev.preventDefault();ev.stopPropagation();return;}}var refBtn=target.closest("button.inline-reference,.inline-reference");if(refBtn){var rHint=refBtn.getAttribute("data-path")||refBtn.getAttribute("title")||refBtn.getAttribute("aria-label")||refBtn.textContent||"";var rSpec=parseTextPath(rHint);if(rSpec&&emitPreview(rSpec)){ev.preventDefault();ev.stopPropagation();return;}}var code=target.closest("code");if(code&&!code.closest("pre")){var cSpec=parseTextPath(code.textContent||"");if(cSpec&&emitPreview(cSpec)){ev.preventDefault();ev.stopPropagation();return;}}},true);}catch{}})();</script>`
+}
 
 const GLASS_THEME_INJECT = `<style id="dsh-persona-glass-theme">
 :root,
@@ -124,6 +141,116 @@ html[data-dsh-hide-sidebar="1"] [class*="--sidebar-w"] {
 }
 </style>`
 
+export function isLoopbackHost(host) {
+  if (typeof host !== 'string' || !host.trim()) return false
+  const normalized = host.trim().replace(/^\[|\]$/g, '').toLowerCase()
+  return normalized === '127.0.0.1' || normalized === 'localhost' || normalized === '::1'
+}
+
+function formatHostForUrl(host) {
+  const clean = String(host || '').replace(/^\[|\]$/g, '')
+  return clean.includes(':') ? `[${clean}]` : clean
+}
+
+export function formatHostHeader(host, port, protocol = 'http:') {
+  const formattedHost = formatHostForUrl(host)
+  const isDefaultPort = (protocol === 'http:' && port === 80) || (protocol === 'https:' && port === 443)
+  return isDefaultPort ? formattedHost : `${formattedHost}:${port}`
+}
+
+export function parsePersonaUrl(rawUrl, options = {}) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    return { ok: false, error: 'empty-url' }
+  }
+  const allowRemote = options.allowRemote ?? (process.env.DSH_PERSONA_ALLOW_REMOTE === '1')
+  let u
+  try {
+    u = new URL(rawUrl.trim())
+  } catch {
+    return { ok: false, error: 'invalid-url' }
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    return { ok: false, error: 'unsupported-protocol' }
+  }
+  if (u.username || u.password) {
+    return { ok: false, error: 'credentials-in-url' }
+  }
+  const host = u.hostname.replace(/^\[|\]$/g, '')
+  if (!host) {
+    return { ok: false, error: 'missing-host' }
+  }
+  const port = u.port ? Number(u.port) : (u.protocol === 'https:' ? 443 : 80)
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    return { ok: false, error: 'invalid-port' }
+  }
+  if (!allowRemote && !isLoopbackHost(host)) {
+    return { ok: false, error: 'remote-upstream-blocked', protocol: u.protocol, host, port }
+  }
+  const hostHeader = formatHostHeader(host, port, u.protocol)
+  return {
+    ok: true,
+    protocol: u.protocol,
+    host,
+    port,
+    baseUrl: `${u.protocol}//${hostHeader}`,
+  }
+}
+
+export function validateExternalBase(rawExternalBase, cfgBaseUrl) {
+  if (rawExternalBase === undefined || rawExternalBase === null || rawExternalBase === '') {
+    return { ok: true, baseUrl: cfgBaseUrl }
+  }
+  if (typeof rawExternalBase !== 'string') {
+    return { ok: false, status: 400, error: '无效的 externalBase 地址' }
+  }
+  const trimmed = rawExternalBase.trim()
+  if (!trimmed) {
+    return { ok: true, baseUrl: cfgBaseUrl }
+  }
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return { ok: false, status: 400, error: '无效的 externalBase 地址' }
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, status: 400, error: 'externalBase 仅支持 http/https 协议' }
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, status: 400, error: 'externalBase 不允许包含凭据' }
+  }
+  let cfgOrigin = ''
+  try {
+    cfgOrigin = new URL(cfgBaseUrl).origin
+  } catch {}
+  if (!isLoopbackHost(parsed.hostname) && parsed.origin !== cfgOrigin) {
+    return { ok: false, status: 400, error: 'externalBase 仅允许本机 loopback 或 Persona 同源地址' }
+  }
+  return { ok: true, baseUrl: parsed.origin }
+}
+
+export function validateWriteRequest(request) {
+  const contentType = String(request.headers.get('content-type') || '').toLowerCase()
+  if (!contentType.includes('application/json')) {
+    return { ok: false, status: 415, error: 'Content-Type 必须为 application/json' }
+  }
+  const secFetchSite = String(request.headers.get('sec-fetch-site') || '').trim().toLowerCase()
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return { ok: false, status: 403, error: '拒绝跨站写入请求' }
+  }
+  const originHeader = String(request.headers.get('origin') || '').trim()
+  if (originHeader) {
+    let requestOrigin = ''
+    try {
+      requestOrigin = new URL(request.url).origin
+    } catch {}
+    if (!requestOrigin || originHeader !== requestOrigin) {
+      return { ok: false, status: 403, error: '拒绝非同源写入请求' }
+    }
+  }
+  return { ok: true }
+}
+
 function parseListenAddress(listen) {
   if (typeof listen !== 'string' || !listen.trim()) return null
   const raw = listen.trim()
@@ -136,13 +263,17 @@ function parseListenAddress(listen) {
   return { host, port: portNum }
 }
 
-async function readLocalPersonaConfig() {
+export async function readLocalPersonaConfig(options = {}) {
+  const env = options.env || process.env
+  const configPath = options.configPath || PERSONA_HUB_CONFIG
+  let protocol = 'http:'
   let host = DEFAULT_UPSTREAM_HOST
   let port = DEFAULT_UPSTREAM_PORT
   let token = null
+  let remoteBlocked = false
 
   try {
-    const raw = await readFile(PERSONA_HUB_CONFIG, 'utf8')
+    const raw = await readFile(configPath, 'utf8')
     const parsed = JSON.parse(raw)
     if (typeof parsed?.token === 'string' && parsed.token.trim()) {
       token = parsed.token.trim()
@@ -154,21 +285,24 @@ async function readLocalPersonaConfig() {
     }
   } catch {}
 
-  const envUrl = typeof process.env.PERSONA_URL === 'string' ? process.env.PERSONA_URL.trim() : ''
+  const envUrl = typeof env.PERSONA_URL === 'string' ? env.PERSONA_URL.trim() : ''
   if (envUrl) {
-    try {
-      const u = new URL(envUrl)
-      if (u.protocol === 'http:' || u.protocol === 'https:') {
-        host = u.hostname || host
-        port = u.port ? Number(u.port) : (u.protocol === 'https:' ? 443 : 80)
-      }
-    } catch {}
+    const parsed = parsePersonaUrl(envUrl, { allowRemote: env.DSH_PERSONA_ALLOW_REMOTE === '1' })
+    if (parsed.ok) {
+      protocol = parsed.protocol
+      host = parsed.host
+      port = parsed.port
+    } else if (parsed.error === 'remote-upstream-blocked') {
+      remoteBlocked = true
+    }
   }
 
-  return { host, port, baseUrl: `http://${host}:${port}`, token }
+  const baseUrl = `${protocol}//${formatHostHeader(host, port, protocol)}`
+  return { protocol, host, port, baseUrl, token, remoteBlocked }
 }
 
 async function probePersonaHealth(cfg) {
+  if (cfg?.remoteBlocked) return false
   try {
     const res = await fetch(`${cfg.baseUrl}/api/v1/health`, {
       headers: { accept: 'application/json' },
@@ -363,6 +497,9 @@ export function createTelemetryTracker(options = {}) {
       const model = typeof item?.model === 'string' ? item.model.trim() : ''
       const source = classifySource(item) || (isPrimaryMain ? 'persona' : 'other')
       const machineId = typeof item?.machine_id === 'string' && item.machine_id ? item.machine_id : DEFAULT_MACHINE_ID
+      const cwd = typeof item?.workspace_cwd === 'string' && item.workspace_cwd.trim()
+        ? item.workspace_cwd.trim()
+        : (typeof item?.cwd === 'string' ? item.cwd.trim() : '')
       const lastText = typeof item?.last_text === 'string' ? item.last_text : ''
       const stateSinceMs = Date.parse(item?.state_since ?? '') || 0
 
@@ -370,6 +507,8 @@ export function createTelemetryTracker(options = {}) {
         sessionId,
         machineId,
         source,
+        assistant: item?.assistant === true,
+        cwd,
         title: rawTitle || sessionId.slice(0, 20),
         model,
         status,
@@ -602,12 +741,33 @@ export function createTelemetryTracker(options = {}) {
     }
   }
 
+  function getKnownCwds() {
+    const cwds = new Set()
+    for (const snap of snapshots.values()) {
+      if (snap?.cwd && path.isAbsolute(snap.cwd)) {
+        cwds.add(snap.cwd)
+      }
+    }
+    return Array.from(cwds)
+  }
+
+  function hasKnownSession(sessionId, machineId = '', isAssistant = false) {
+    if (!sessionId) return false
+    const snap = snapshots.get(sessionId)
+    if (!snap) return false
+    if (Boolean(snap.assistant) !== Boolean(isAssistant)) return false
+    if (!isAssistant && machineId && snap.machineId !== machineId) return false
+    return true
+  }
+
   void loadPersistedHistory()
 
   return {
     noteSend,
     ingestRawSessions,
     getRouteTelemetry,
+    getKnownCwds,
+    hasKnownSession,
     pollNow,
     close: () => {
       closed = true
@@ -618,6 +778,7 @@ export function createTelemetryTracker(options = {}) {
 
 async function fetchRawPersonaSessions() {
   const cfg = await readLocalPersonaConfig()
+  if (cfg.remoteBlocked) return { rawList: [], authenticated: false, error: 'remote-upstream-blocked' }
   if (cfg.token === null) return { rawList: [], authenticated: false }
   try {
     const response = await fetch(`${cfg.baseUrl}/api/v1/sessions`, {
@@ -704,9 +865,40 @@ async function fetchArchivedPersonaSessions(cfg) {
 
 async function readExternalSessions(tracker = null) {
   const cfg = await readLocalPersonaConfig()
-  if (cfg.token === null) return { sessions: [], archivedSessions: [], authenticated: false, online: false, error: 'unauthenticated' }
+  if (cfg.remoteBlocked) {
+    return {
+      sessions: [],
+      archivedSessions: [],
+      authenticated: false,
+      online: false,
+      error: 'remote-upstream-blocked',
+      baseUrl: cfg.baseUrl,
+      machineId: DEFAULT_MACHINE_ID,
+    }
+  }
+  if (cfg.token === null) {
+    return {
+      sessions: [],
+      archivedSessions: [],
+      authenticated: false,
+      online: false,
+      error: 'unauthenticated',
+      baseUrl: cfg.baseUrl,
+      machineId: DEFAULT_MACHINE_ID,
+    }
+  }
   const fetched = await fetchRawPersonaSessions()
-  if (fetched.error) return { sessions: [], archivedSessions: [], authenticated: true, online: false, error: fetched.error }
+  if (fetched.error) {
+    return {
+      sessions: [],
+      archivedSessions: [],
+      authenticated: true,
+      online: false,
+      error: fetched.error,
+      baseUrl: cfg.baseUrl,
+      machineId: DEFAULT_MACHINE_ID,
+    }
+  }
   const rawList = fetched.rawList
   if (tracker) tracker.ingestRawSessions(rawList)
   const sessions = []
@@ -729,19 +921,67 @@ async function readExternalSessions(tracker = null) {
   }
   sessions.sort((a, b) => b.updatedAt - a.updatedAt)
   archivedSessions.sort((a, b) => b.updatedAt - a.updatedAt)
-  return { sessions, archivedSessions, mainWorking, authenticated: true, online: true }
+  return {
+    sessions,
+    archivedSessions,
+    mainWorking,
+    authenticated: true,
+    online: true,
+    baseUrl: cfg.baseUrl,
+    machineId: DEFAULT_MACHINE_ID,
+  }
 }
 
-async function togglePersonaArchive(machineId, sessionId, archived, isAssistant = false) {
-  const cfg = await readLocalPersonaConfig()
+function matchSessionIdentity(item, machineId, sessionId, isAssistant) {
+  const itemSessionId = typeof item?.session_id === 'string' ? item.session_id : (typeof item?.id === 'string' ? item.id : '')
+  if (!itemSessionId || itemSessionId !== sessionId) return false
+  const itemAssistant = item?.assistant === true
+  if (itemAssistant !== Boolean(isAssistant)) return false
+  if (!isAssistant) {
+    const itemMachineId = typeof item?.machine_id === 'string' && item.machine_id
+      ? item.machine_id
+      : (typeof item?.machineId === 'string' && item.machineId ? item.machineId : DEFAULT_MACHINE_ID)
+    if (itemMachineId !== machineId) return false
+  }
+  return true
+}
+
+export async function togglePersonaArchive(machineId, sessionId, archived, isAssistant = false, options = {}) {
+  const cfg = options.config || await readLocalPersonaConfig()
+  if (cfg.remoteBlocked) return { ok: false, status: 403, error: '已阻止非本机 Persona 上游地址' }
   if (cfg.token === null) return { ok: false, status: 401, error: 'Persona 未登录' }
-  if (!sessionId || (!isAssistant && !machineId)) return { ok: false, status: 400, error: '缺少会话标识' }
+  const effectiveMachineId = machineId || DEFAULT_MACHINE_ID
+  if (!sessionId || (!isAssistant && !effectiveMachineId)) return { ok: false, status: 400, error: '缺少会话标识' }
+
+  // 在服务端核验目标会话存在于当前可见/已知会话列表中
+  const tracker = options.tracker || null
+  let verified = false
+  if (archived && tracker?.hasKnownSession?.(sessionId, effectiveMachineId, isAssistant)) {
+    verified = true
+  } else {
+    const fetchActive = options.fetchActive || fetchRawPersonaSessions
+    const fetchArchived = options.fetchArchived || fetchArchivedPersonaSessions
+    if (archived) {
+      const activeRes = await fetchActive()
+      const rawList = Array.isArray(activeRes?.rawList) ? activeRes.rawList : []
+      if (tracker && rawList.length > 0) tracker.ingestRawSessions(rawList)
+      verified = rawList.some(item => item?.archived !== true && matchSessionIdentity(item, effectiveMachineId, sessionId, isAssistant))
+    } else {
+      const archivedList = await fetchArchived(cfg)
+      verified = Array.isArray(archivedList) && archivedList.some(item => matchSessionIdentity(item, effectiveMachineId, sessionId, isAssistant))
+    }
+  }
+  if (!verified) {
+    return { ok: false, status: 404, error: '目标会话不存在或不在当前可见会话列表中' }
+  }
+
   const action = archived ? 'archive' : 'unarchive'
   const url = isAssistant
     ? `${cfg.baseUrl}/api/v1/assistant/conversations/${encodeURIComponent(sessionId)}/${action}`
-    : `${cfg.baseUrl}/api/v1/sessions/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}/${action}`
+    : `${cfg.baseUrl}/api/v1/sessions/${encodeURIComponent(effectiveMachineId)}/${encodeURIComponent(sessionId)}/${action}`
+  const fetchImpl = options.fetchImpl || fetch
   try {
-    const res = await fetch(url, {
+    const res = await fetchImpl(url, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${cfg.token}`,
@@ -999,15 +1239,96 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
   }
 }
 
-function startGlassProxy(tracker = null) {
+function isAllowedProxyHost(hostHeader, listenPort) {
+  if (typeof hostHeader !== 'string' || !listenPort) return false
+  const normalized = hostHeader.trim().toLowerCase()
+  return (
+    normalized === `127.0.0.1:${listenPort}` ||
+    normalized === `localhost:${listenPort}` ||
+    normalized === `[::1]:${listenPort}`
+  )
+}
+
+function isAllowedUpgradeOrigin(originHeader, listenPort, allowedParentOrigins) {
+  const origin = normalizeHttpOrigin(originHeader)
+  if (!origin || !listenPort) return false
+  if (
+    origin === `http://127.0.0.1:${listenPort}` ||
+    origin === `http://localhost:${listenPort}` ||
+    origin === `http://[::1]:${listenPort}`
+  ) {
+    return true
+  }
+  return allowedParentOrigins.has(origin)
+}
+
+function buildFrameAncestorsCsp(existingCsp, allowedParentOrigins) {
+  const ancestors = ["'self'", ...Array.from(allowedParentOrigins)].join(' ')
+  const directive = `frame-ancestors ${ancestors}`
+  if (typeof existingCsp !== 'string' || !existingCsp.trim()) {
+    return directive
+  }
+  if (/frame-ancestors\b/i.test(existingCsp)) {
+    return existingCsp.replace(/frame-ancestors[^;]*/i, directive)
+  }
+  return `${existingCsp.trim().replace(/;+$/, '')}; ${directive}`
+}
+
+export function startGlassProxy(tracker = null, options = {}) {
+  const readConfig = options.readConfig || readLocalPersonaConfig
+  const allowedParentOrigins = new Set()
+  let lastParentOrigin = ''
+  if (Array.isArray(options.parentOrigins)) {
+    for (const origin of options.parentOrigins) {
+      const norm = normalizeHttpOrigin(origin)
+      if (norm) {
+        allowedParentOrigins.add(norm)
+        lastParentOrigin = norm
+      }
+    }
+  }
+
   let port = null
+
+  function registerParentOrigin(origin) {
+    const norm = normalizeHttpOrigin(origin)
+    if (!norm) return ''
+    allowedParentOrigins.add(norm)
+    lastParentOrigin = norm
+    return norm
+  }
+
+  function resolveParentOriginForRequest(req) {
+    const refOrigin = normalizeHttpOrigin(req.headers.referer || req.headers.origin || '')
+    if (refOrigin && allowedParentOrigins.has(refOrigin)) {
+      return refOrigin
+    }
+    return lastParentOrigin || Array.from(allowedParentOrigins)[0] || ''
+  }
+
   const server = http.createServer(async (req, res) => {
+    if (!isAllowedProxyHost(req.headers.host, port)) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+      res.end('Forbidden host')
+      return
+    }
     if (tracker) {
       const sendTarget = extractSendTarget(req.method, req.url)
       if (sendTarget) tracker.noteSend(sendTarget)
     }
-    const cfg = await readLocalPersonaConfig()
-    const reqHeaders = { ...req.headers, host: `${cfg.host}:${cfg.port}` }
+    const cfg = await readConfig()
+    if (cfg.remoteBlocked) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+      res.end('Remote Persona upstream is disabled')
+      return
+    }
+
+    const upstreamHostHeader = formatHostHeader(cfg.host, cfg.port, cfg.protocol)
+    const reqHeaders = { ...req.headers, host: upstreamHostHeader }
+    delete reqHeaders.authorization
+    if (cfg.token) {
+      reqHeaders.authorization = `Bearer ${cfg.token}`
+    }
     const accept = String(req.headers.accept ?? '')
     const isHtmlCandidate = req.method === 'GET' && accept.includes('text/html')
     if (isHtmlCandidate) {
@@ -1016,14 +1337,20 @@ function startGlassProxy(tracker = null) {
       delete reqHeaders['if-none-match']
     }
 
-    const proxyReq = http.request(
-      {
-        hostname: cfg.host,
-        port: cfg.port,
-        method: req.method,
-        path: req.url,
-        headers: reqHeaders,
-      },
+    const requestFn = cfg.protocol === 'https:' ? https.request : http.request
+    const reqOptions = {
+      hostname: cfg.host,
+      port: cfg.port,
+      method: req.method,
+      path: req.url,
+      headers: reqHeaders,
+    }
+    if (cfg.protocol === 'https:' && options.tlsOptions) {
+      Object.assign(reqOptions, options.tlsOptions)
+    }
+
+    const proxyReq = requestFn(
+      reqOptions,
       (proxyRes) => {
         const contentType = String(proxyRes.headers['content-type'] ?? '')
         const isHtml = isHtmlCandidate && contentType.includes('text/html')
@@ -1035,26 +1362,33 @@ function startGlassProxy(tracker = null) {
         const chunks = []
         proxyRes.on('data', chunk => chunks.push(chunk))
         proxyRes.on('end', () => {
+          const parentOrigin = resolveParentOriginForRequest(req)
+          const darkBootScript = buildDarkBootScript(parentOrigin)
           let html = Buffer.concat(chunks).toString('utf8')
           html = html.replace(
             /<meta\s+name="color-scheme"\s+content="[^"]*"\s*\/?>/i,
             '<meta name="color-scheme" content="dark" />',
           )
           if (html.includes('<head>')) {
-            html = html.replace('<head>', `<head>\n${DARK_BOOT_SCRIPT}`)
+            html = html.replace('<head>', `<head>\n${darkBootScript}`)
           }
           if (html.includes('</head>')) {
             html = html.replace('</head>', `${GLASS_THEME_INJECT}\n</head>`)
           } else {
-            html = `${DARK_BOOT_SCRIPT}\n${GLASS_THEME_INJECT}\n${html}`
+            html = `${darkBootScript}\n${GLASS_THEME_INJECT}\n${html}`
           }
           const body = Buffer.from(html, 'utf8')
           const outHeaders = { ...proxyRes.headers }
           delete outHeaders['content-encoding']
           delete outHeaders['content-length']
+          delete outHeaders['transfer-encoding']
           delete outHeaders['x-frame-options']
           delete outHeaders['etag']
           delete outHeaders['last-modified']
+          outHeaders['content-security-policy'] = buildFrameAncestorsCsp(
+            proxyRes.headers['content-security-policy'],
+            allowedParentOrigins,
+          )
           outHeaders['cache-control'] = 'no-store'
           outHeaders['content-length'] = String(body.length)
           res.writeHead(proxyRes.statusCode ?? 200, outHeaders)
@@ -1067,27 +1401,57 @@ function startGlassProxy(tracker = null) {
       if (!res.headersSent) {
         res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
       }
-      res.end(`Persona service is offline (${cfg.host}:${cfg.port})`)
+      res.end(`Persona service is offline (${upstreamHostHeader})`)
     })
 
     req.pipe(proxyReq)
   })
 
   server.on('upgrade', async (req, socket, head) => {
-    const cfg = await readLocalPersonaConfig()
-    const upstream = net.connect(cfg.port, cfg.host, () => {
+    if (
+      !isAllowedProxyHost(req.headers.host, port) ||
+      !isAllowedUpgradeOrigin(req.headers.origin, port, allowedParentOrigins)
+    ) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      socket.destroy()
+      return
+    }
+    const cfg = await readConfig()
+    if (cfg.remoteBlocked) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      socket.destroy()
+      return
+    }
+    const upstreamHostHeader = formatHostHeader(cfg.host, cfg.port, cfg.protocol)
+    const onConnect = () => {
       const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`]
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
         const key = req.rawHeaders[i]
-        const val = key.toLowerCase() === 'host' ? `${cfg.host}:${cfg.port}` : req.rawHeaders[i + 1]
+        const lower = key.toLowerCase()
+        if (lower === 'authorization') continue
+        const val = lower === 'host' ? upstreamHostHeader : req.rawHeaders[i + 1]
         lines.push(`${key}: ${val}`)
+      }
+      if (cfg.token) {
+        lines.push(`Authorization: Bearer ${cfg.token}`)
       }
       lines.push('', '')
       upstream.write(lines.join('\r\n'))
       if (head && head.length > 0) upstream.write(head)
       upstream.pipe(socket)
       socket.pipe(upstream)
-    })
+    }
+    const upstream = cfg.protocol === 'https:'
+      ? tls.connect(
+          {
+            host: cfg.host,
+            port: cfg.port,
+            servername: net.isIP(cfg.host) ? undefined : cfg.host,
+            ...(options.tlsOptions || {}),
+          },
+          onConnect,
+        )
+      : net.connect(cfg.port, cfg.host, onConnect)
     upstream.on('error', () => socket.destroy())
     socket.on('error', () => upstream.destroy())
   })
@@ -1103,65 +1467,206 @@ function startGlassProxy(tracker = null) {
 
   return {
     getPort: async () => (port !== null ? port : ready),
+    registerParentOrigin,
     close: () => {
       try {
+        server.closeAllConnections?.()
         server.close()
       } catch {}
     },
   }
 }
 
-async function findRelativeMatches(baseDir, relPath) {
+const DEFAULT_CASE_INSENSITIVE = process.platform === 'darwin' || process.platform === 'win32'
+
+function normalizePathForCompare(targetPath, caseInsensitive = DEFAULT_CASE_INSENSITIVE) {
+  const resolved = path.resolve(targetPath)
+  const trimmed = resolved.length > 1 ? resolved.replace(/[\\/]+$/, '') : resolved
+  return caseInsensitive ? trimmed.toLowerCase() : trimmed
+}
+
+function getHomeVariants(homeDirOverride = null) {
+  const base = homeDirOverride || homedir()
+  const out = [path.resolve(base)]
+  try {
+    const real = realpathSync(base)
+    if (real && !out.includes(real)) out.push(real)
+  } catch {}
+  return out
+}
+
+function isRootOrHomeDir(targetPath, options = {}) {
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
+  const resolved = path.resolve(targetPath)
+  if (path.parse(resolved).root === resolved) return true
+  const targetNorm = normalizePathForCompare(resolved, caseInsensitive)
+  for (const h of getHomeVariants(options.homeDir)) {
+    if (targetNorm === normalizePathForCompare(h, caseInsensitive)) return true
+  }
+  return false
+}
+
+const SENSITIVE_HOME_DIRS = [
+  ['.ssh'],
+  ['.aws'],
+  ['.gnupg'],
+  ['.kube'],
+  ['.claude'],
+  ['.gemini'],
+  ['.config', 'gcloud'],
+  ['Library', 'Keychains'],
+]
+const SENSITIVE_HOME_FILES = [
+  ['.persona', 'hub.json'],
+  ['.dsh', '.credentials.yaml'],
+  ['.dsh', '.env'],
+  ['.npmrc'],
+  ['.netrc'],
+  ['.config', 'gh', 'hosts.yml'],
+  ['.docker', 'config.json'],
+  ['.git-credentials'],
+  ['.codex', 'auth.json'],
+  ['.zsh_history'],
+  ['.bash_history'],
+]
+const SENSITIVE_BASENAME_RE = /^(?:\.env(?:\..+)?|\.envrc|\.zsh_history|\.bash_history|\.git-credentials|id_rsa(?:\.pub)?|id_ecdsa(?:\.pub)?|id_ed25519(?:\.pub)?|id_dsa(?:\.pub)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i
+
+export function isSensitivePath(targetPath, options = {}) {
+  if (typeof targetPath !== 'string' || !targetPath) return true
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
+  const resolved = path.resolve(targetPath)
+  const normalized = normalizePathForCompare(resolved, caseInsensitive)
+  const homes = getHomeVariants(options.homeDir)
+  for (const h of homes) {
+    for (const parts of SENSITIVE_HOME_FILES) {
+      const exact = normalizePathForCompare(path.join(h, ...parts), caseInsensitive)
+      if (normalized === exact) return true
+    }
+    for (const parts of SENSITIVE_HOME_DIRS) {
+      const dir = normalizePathForCompare(path.join(h, ...parts), caseInsensitive)
+      if (normalized === dir || normalized.startsWith(`${dir}${path.sep}`)) return true
+    }
+  }
+  const base = path.basename(resolved)
+  if (SENSITIVE_BASENAME_RE.test(base)) return true
+  return false
+}
+
+function hasParentTraversal(rawRelPath) {
+  if (typeof rawRelPath !== 'string') return true
+  const segments = rawRelPath.split(/[\\/]+/)
+  return segments.some(seg => seg === '..')
+}
+
+async function canonicalizePathForCheck(targetPath) {
+  const resolved = path.resolve(targetPath)
+  try {
+    return await realpath(resolved)
+  } catch {}
+  const remainder = []
+  let current = resolved
+  while (true) {
+    const parent = path.dirname(current)
+    if (parent === current) {
+      return resolved
+    }
+    remainder.unshift(path.basename(current))
+    current = parent
+    try {
+      const realAncestor = await realpath(current)
+      return path.join(realAncestor, ...remainder)
+    } catch {}
+  }
+}
+
+function isPathWithinAnyRoot(targetReal, allowedRoots, caseInsensitive = DEFAULT_CASE_INSENSITIVE) {
+  if (!Array.isArray(allowedRoots) || allowedRoots.length === 0) return false
+  const targetNorm = normalizePathForCompare(targetReal, caseInsensitive)
+  for (const root of allowedRoots) {
+    const rootNorm = normalizePathForCompare(root, caseInsensitive)
+    if (targetNorm === rootNorm || targetNorm.startsWith(`${rootNorm}${path.sep}`)) {
+      return true
+    }
+  }
+  return false
+}
+
+export async function resolveAllowedRoots(rawRoots, options = {}) {
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
+  const seen = new Set()
+  const roots = []
+  for (const candidate of rawRoots || []) {
+    if (typeof candidate !== 'string' || !candidate.trim()) continue
+    let expanded = candidate.trim()
+    if (expanded.startsWith('~/') || expanded.startsWith('~\\')) {
+      expanded = path.join(options.homeDir || homedir(), expanded.slice(2))
+    }
+    if (!path.isAbsolute(expanded)) continue
+    let realRoot
+    try {
+      realRoot = await realpath(expanded)
+    } catch {
+      continue
+    }
+    if (isRootOrHomeDir(realRoot, options)) continue
+    if (isSensitivePath(realRoot, options)) continue
+    const key = normalizePathForCompare(realRoot, caseInsensitive)
+    if (!seen.has(key)) {
+      seen.add(key)
+      roots.push(realRoot)
+    }
+  }
+  return roots
+}
+
+function parseConfiguredAllowedRoots(env = process.env) {
+  const raw = typeof env?.DSH_PERSONA_ALLOWED_ROOTS === 'string' ? env.DSH_PERSONA_ALLOWED_ROOTS.trim() : ''
+  if (!raw) return []
+  return raw.split(path.delimiter).map(s => s.trim()).filter(Boolean)
+}
+
+async function readDshLedgerCwds(ledgerFile = DSH_LEDGER_FILE) {
+  const cwds = []
+  try {
+    const raw = await readFile(ledgerFile, 'utf8')
+    const ledger = JSON.parse(raw)
+    const sessionsObj = ledger?.sessions && typeof ledger.sessions === 'object' ? ledger.sessions : {}
+    for (const sess of Object.values(sessionsObj)) {
+      const cwd = typeof sess?.cwd === 'string' ? sess.cwd.trim() : (typeof sess?.workspaceCwd === 'string' ? sess.workspaceCwd.trim() : '')
+      if (cwd && path.isAbsolute(cwd)) cwds.push(cwd)
+    }
+  } catch {}
+  return cwds
+}
+
+async function findRelativeMatches(baseDir, relPath, allowedRoots, options = {}) {
+  if (hasParentTraversal(relPath)) return []
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
   const matches = []
   const skip = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.cache'])
   try {
     const top = await readdir(baseDir, { withFileTypes: true })
     for (const d of top) {
       if (!d.isDirectory() || skip.has(d.name) || d.name.startsWith('.')) continue
-      const candidate1 = path.join(baseDir, d.name, relPath)
-      try {
-        const s1 = await stat(candidate1)
-        if (s1.isFile()) matches.push({ name: `${d.name}/${relPath}`, path: candidate1, isDir: false, mtime: s1.mtimeMs })
-      } catch {}
-      const candidate2 = path.join(baseDir, d.name, 'src', relPath)
-      try {
-        const s2 = await stat(candidate2)
-        if (s2.isFile()) matches.push({ name: `${d.name}/src/${relPath}`, path: candidate2, isDir: false, mtime: s2.mtimeMs })
-      } catch {}
+      for (const sub of [[d.name, relPath], [d.name, 'src', relPath]]) {
+        const candidate = path.join(baseDir, ...sub)
+        try {
+          const realCandidate = await realpath(candidate)
+          if (!isPathWithinAnyRoot(realCandidate, allowedRoots, caseInsensitive)) continue
+          if (isSensitivePath(realCandidate, options)) continue
+          const s = await stat(realCandidate)
+          if (s.isFile()) {
+            matches.push({ name: sub.join('/'), path: realCandidate, isDir: false, mtime: s.mtimeMs })
+          }
+        } catch {}
+      }
     }
   } catch {}
   matches.sort((a, b) => b.mtime - a.mtime)
   return matches
 }
 
-const SENSITIVE_DIR_PREFIXES = [
-  path.join(homedir(), '.ssh'),
-  path.join(homedir(), '.aws'),
-  path.join(homedir(), '.gnupg'),
-  path.join(homedir(), '.kube'),
-]
-const SENSITIVE_EXACT_FILES = new Set([
-  path.join(homedir(), '.persona', 'hub.json'),
-  path.join(homedir(), '.dsh', '.credentials.yaml'),
-  path.join(homedir(), '.dsh', '.env'),
-  path.join(homedir(), '.npmrc'),
-  path.join(homedir(), '.netrc'),
-])
-const SENSITIVE_BASENAME_RE = /^(?:\.env(?:\..+)?|id_rsa(?:\.pub)?|id_ed25519(?:\.pub)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i
-
-export function isSensitivePath(targetPath) {
-  if (typeof targetPath !== 'string' || !targetPath) return true
-  const normalized = path.resolve(targetPath)
-  if (SENSITIVE_EXACT_FILES.has(normalized)) return true
-  for (const dir of SENSITIVE_DIR_PREFIXES) {
-    if (normalized === dir || normalized.startsWith(`${dir}${path.sep}`)) return true
-  }
-  const base = path.basename(normalized)
-  if (SENSITIVE_BASENAME_RE.test(base)) return true
-  return false
-}
-
-async function serveLocalFile(request) {
+export async function serveLocalFile(request, options = {}) {
   const url = new URL(request.url)
   const rawPath = (url.searchParams.get('path') ?? '').trim()
   const rawCwd = (url.searchParams.get('cwd') ?? '').trim()
@@ -1170,40 +1675,89 @@ async function serveLocalFile(request) {
     return Response.json({ ok: false, error: '无效的文件路径' }, { status: 400 })
   }
 
-  const baseDir = rawCwd && path.isAbsolute(rawCwd) ? rawCwd : homedir()
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
+  const homeDir = options.homeDir || homedir()
+  const checkOpts = { caseInsensitive, homeDir }
+
+  const rawRoots = []
+  if (Array.isArray(options.allowedRoots)) {
+    rawRoots.push(...options.allowedRoots)
+  } else {
+    if (typeof options.getAllowedRoots === 'function') {
+      const dynamicRoots = await options.getAllowedRoots()
+      if (Array.isArray(dynamicRoots)) rawRoots.push(...dynamicRoots)
+    }
+    rawRoots.push(...parseConfiguredAllowedRoots(options.env || process.env))
+  }
+  const allowedRoots = await resolveAllowedRoots(rawRoots, checkOpts)
+
   let resolved = rawPath
   let isRelative = false
+  let validBaseDir = ''
+
+  if (rawCwd) {
+    let expandedCwd = rawCwd
+    if (expandedCwd.startsWith('~/') || expandedCwd.startsWith('~\\')) {
+      expandedCwd = path.join(homeDir, expandedCwd.slice(2))
+    }
+    if (path.isAbsolute(expandedCwd)) {
+      const realCwd = await canonicalizePathForCheck(expandedCwd)
+      if (
+        !isRootOrHomeDir(realCwd, checkOpts) &&
+        isPathWithinAnyRoot(realCwd, allowedRoots, caseInsensitive) &&
+        !isSensitivePath(realCwd, checkOpts)
+      ) {
+        validBaseDir = realCwd
+      }
+    }
+  }
+
   if (resolved.startsWith('~/') || resolved.startsWith('~\\')) {
-    resolved = path.join(homedir(), resolved.slice(2))
+    resolved = path.join(homeDir, resolved.slice(2))
   } else if (!path.isAbsolute(resolved) && !/^[A-Za-z]:[\\/]/.test(resolved)) {
+    if (hasParentTraversal(resolved)) {
+      return Response.json({ ok: false, error: '相对路径不允许包含 .. 越级访问' }, { status: 403 })
+    }
+    if (!validBaseDir) {
+      return Response.json({ ok: false, error: '相对路径缺少有效的白名单工作目录' }, { status: 403 })
+    }
     isRelative = true
-    resolved = path.resolve(baseDir, resolved)
+    resolved = path.resolve(validBaseDir, resolved)
   } else {
     resolved = path.normalize(resolved)
   }
 
-  if (isSensitivePath(resolved)) {
-    return Response.json({ ok: false, path: resolved, error: '出于安全限制，该敏感路径不支持预览' }, { status: 403 })
+  let realTarget = await canonicalizePathForCheck(resolved)
+  if (
+    isRootOrHomeDir(realTarget, checkOpts) ||
+    !isPathWithinAnyRoot(realTarget, allowedRoots, caseInsensitive) ||
+    isSensitivePath(realTarget, checkOpts)
+  ) {
+    return Response.json({ ok: false, path: resolved, error: '出于安全限制，该路径不在允许预览的工作目录范围内或属于敏感路径' }, { status: 403 })
   }
 
   let info
   try {
-    info = await stat(resolved)
+    info = await stat(realTarget)
   } catch {
-    if (isRelative) {
-      const found = await findRelativeMatches(baseDir, rawPath)
+    if (isRelative && validBaseDir) {
+      const found = await findRelativeMatches(validBaseDir, rawPath, allowedRoots, checkOpts)
       if (found.length === 1) {
-        resolved = found[0].path
-        if (isSensitivePath(resolved)) {
-          return Response.json({ ok: false, path: resolved, error: '出于安全限制，该敏感路径不支持预览' }, { status: 403 })
+        realTarget = found[0].path
+        if (
+          isRootOrHomeDir(realTarget, checkOpts) ||
+          !isPathWithinAnyRoot(realTarget, allowedRoots, caseInsensitive) ||
+          isSensitivePath(realTarget, checkOpts)
+        ) {
+          return Response.json({ ok: false, path: realTarget, error: '出于安全限制，该敏感路径不支持预览' }, { status: 403 })
         }
-        info = await stat(resolved)
+        info = await stat(realTarget)
       } else if (found.length > 1) {
         return Response.json(
           {
             ok: true,
             kind: 'dir',
-            path: baseDir,
+            path: validBaseDir,
             name: `找到 ${found.length} 个 ${rawPath}`,
             entries: found.map(({ name, path: p, isDir }) => ({ name, path: p, isDir })),
           },
@@ -1212,88 +1766,121 @@ async function serveLocalFile(request) {
       }
     }
     if (!info) {
-      return Response.json({ ok: false, path: resolved, error: '文件不存在或无权限访问' }, { status: 404 })
+      return Response.json({ ok: false, path: realTarget, error: '文件不存在或无权限访问' }, { status: 404 })
     }
   }
+
   if (info.isDirectory()) {
+    if (isRootOrHomeDir(realTarget, checkOpts)) {
+      return Response.json({ ok: false, path: realTarget, error: '出于安全限制，不允许列举根目录或用户主目录' }, { status: 403 })
+    }
     try {
-      const dirents = await readdir(resolved, { withFileTypes: true })
-      const entries = dirents
-        .filter(d => d.name !== '.git' && d.name !== 'node_modules' && !isSensitivePath(path.join(resolved, d.name)))
-        .map(d => ({
+      const dirents = await readdir(realTarget, { withFileTypes: true })
+      const entries = []
+      for (const d of dirents) {
+        if (d.name === '.git' || d.name === 'node_modules') continue
+        const full = path.join(realTarget, d.name)
+        let entryReal
+        try {
+          entryReal = await realpath(full)
+        } catch {
+          continue
+        }
+        if (
+          isRootOrHomeDir(entryReal, checkOpts) ||
+          !isPathWithinAnyRoot(entryReal, allowedRoots, caseInsensitive) ||
+          isSensitivePath(entryReal, checkOpts)
+        ) {
+          continue
+        }
+        let isDir = d.isDirectory()
+        if (d.isSymbolicLink()) {
+          try {
+            const st = await stat(entryReal)
+            isDir = st.isDirectory()
+          } catch {
+            continue
+          }
+        }
+        entries.push({
           name: d.name,
-          isDir: d.isDirectory(),
-          path: path.join(resolved, d.name),
-        }))
-        .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name))
-        .slice(0, 200)
+          isDir,
+          path: entryReal,
+        })
+      }
+      entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name))
       return Response.json(
         {
           ok: true,
           kind: 'dir',
-          path: resolved,
-          name: path.basename(resolved) || resolved,
-          entries,
+          path: realTarget,
+          name: path.basename(realTarget) || realTarget,
+          entries: entries.slice(0, 200),
         },
         { headers: { 'cache-control': 'no-store' } },
       )
     } catch {
-      return Response.json({ ok: false, path: resolved, error: '无法读取目录内容' }, { status: 403 })
+      return Response.json({ ok: false, path: realTarget, error: '无法读取目录内容' }, { status: 403 })
     }
   }
   if (!info.isFile()) {
-    return Response.json({ ok: false, path: resolved, error: '目标不是普通文件或目录' }, { status: 400 })
+    return Response.json({ ok: false, path: realTarget, error: '目标不是普通文件或目录' }, { status: 400 })
   }
 
-  const ext = path.extname(resolved).toLowerCase()
+  const ext = path.extname(realTarget).toLowerCase()
   const imageMime = IMAGE_MIME.get(ext)
   if (imageMime) {
     if (info.size > MAX_IMAGE_BYTES) {
-      return Response.json({ ok: false, path: resolved, error: '图片超过 10 MB 预览上限' }, { status: 413 })
+      return Response.json({ ok: false, path: realTarget, error: '图片超过 10 MB 预览上限' }, { status: 413 })
     }
     if (wantRaw) {
-      const bytes = await readFile(resolved)
+      const bytes = await readFile(realTarget)
+      const headers = {
+        'content-type': imageMime,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      }
+      if (ext === '.svg') {
+        headers['content-security-policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+        headers['content-disposition'] = 'inline'
+      }
       return new Response(bytes, {
         status: 200,
-        headers: {
-          'content-type': imageMime,
-          'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff',
-        },
+        headers,
       })
     }
     return Response.json(
       {
         ok: true,
         kind: 'image',
-        path: resolved,
-        name: path.basename(resolved),
+        path: realTarget,
+        name: path.basename(realTarget),
         ext,
         size: info.size,
         mtime: info.mtimeMs,
-        rawUrl: `${FILE_PATH}?path=${encodeURIComponent(resolved)}&raw=1`,
+        rawUrl: `${FILE_PATH}?path=${encodeURIComponent(realTarget)}&raw=1`,
       },
       { headers: { 'cache-control': 'no-store' } },
     )
   }
 
   if (info.size > MAX_TEXT_BYTES) {
-    return Response.json({ ok: false, path: resolved, error: '文本文件超过 1 MB 预览上限' }, { status: 413 })
+    return Response.json({ ok: false, path: realTarget, error: '文本文件超过 1 MB 预览上限' }, { status: 413 })
   }
-  const bytes = await readFile(resolved)
+  const bytes = await readFile(realTarget)
   // Reject binary files containing NUL bytes
   const probeLen = Math.min(bytes.length, 4096)
   for (let i = 0; i < probeLen; i++) {
     if (bytes[i] === 0) {
-      return Response.json({ ok: false, path: resolved, error: '二进制文件暂不支持文本预览' }, { status: 415 })
+      return Response.json({ ok: false, path: realTarget, error: '二进制文件暂不支持文本预览' }, { status: 415 })
     }
   }
   return Response.json(
     {
       ok: true,
       kind: ext === '.md' || ext === '.mdx' ? 'markdown' : 'code',
-      path: resolved,
-      name: path.basename(resolved),
+      path: realTarget,
+      name: path.basename(realTarget),
       ext,
       size: info.size,
       mtime: info.mtimeMs,
@@ -1311,6 +1898,16 @@ export function apply(ctx) {
     proxy.close()
   }, 'dsh-persona-panel: glass proxy and telemetry')
 
+  const getAllowedRoots = async () => {
+    let cwds = tracker.getKnownCwds()
+    if (cwds.length === 0) {
+      await tracker.pollNow()
+      cwds = tracker.getKnownCwds()
+    }
+    const ledgerCwds = await readDshLedgerCwds()
+    return [...cwds, ...ledgerCwds]
+  }
+
   ctx.inject(['connection'], (scoped) => {
     const connection = scoped.get('connection')
     const register = connection?.fetch?.register ?? connection?.fetch?.add
@@ -1323,36 +1920,55 @@ export function apply(ctx) {
           methods: ['POST'],
           requestBody: 'buffered',
           fetch: async (request) => {
+            const writeCheck = validateWriteRequest(request)
+            if (!writeCheck.ok) {
+              return Response.json(
+                { ok: false, error: writeCheck.error },
+                { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
             const cfg = await readLocalPersonaConfig()
             let targetPath = '/a'
-            let externalBase = cfg.baseUrl
+            let rawExternalBase = ''
             try {
               const body = await request.json()
               if (typeof body?.path === 'string' && body.path.startsWith('/') && !body.path.startsWith('//')) {
                 targetPath = body.path
               }
-              if (typeof body?.externalBase === 'string') {
-                const parsed = new URL(body.externalBase.trim())
-                if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-                  externalBase = parsed.toString().replace(/\/+$/, '')
-                }
+              if (body?.externalBase !== undefined) {
+                rawExternalBase = body.externalBase
               }
             } catch {}
 
+            const extCheck = validateExternalBase(rawExternalBase, cfg.baseUrl)
+            if (!extCheck.ok) {
+              return Response.json(
+                { ok: false, error: extCheck.error },
+                { status: extCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+            const externalBase = extCheck.baseUrl
+
+            const reqOrigin = normalizeHttpOrigin(request.headers.get('origin') || '') || normalizeHttpOrigin(request.url)
+            if (reqOrigin) {
+              proxy.registerParentOrigin(reqOrigin)
+            }
+
             const token = cfg.token
             const online = await probePersonaHealth(cfg)
-            const hash = token !== null ? `#token=${encodeURIComponent(token)}` : ''
             const proxyPort = await proxy.getPort()
             const embedBase = proxyPort !== null ? `http://127.0.0.1:${proxyPort}` : externalBase
             const suffix = targetPath === '/' ? '' : targetPath
 
             return Response.json(
               {
-                url: `${embedBase}${suffix}${hash}`,
-                externalUrl: `${externalBase}${suffix}${hash}`,
+                url: `${embedBase}${suffix}`,
+                externalUrl: `${externalBase}${suffix}`,
                 authenticated: token !== null,
                 online,
+                baseUrl: cfg.baseUrl,
                 upstreamBase: cfg.baseUrl,
+                machineId: DEFAULT_MACHINE_ID,
               },
               { headers: { 'cache-control': 'no-store' } },
             )
@@ -1395,15 +2011,27 @@ export function apply(ctx) {
           methods: ['POST'],
           requestBody: 'buffered',
           fetch: async (request) => {
+            const writeCheck = validateWriteRequest(request)
+            if (!writeCheck.ok) {
+              return Response.json(
+                { ok: false, error: writeCheck.error },
+                { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
             let body = null
             try {
               body = await request.json()
-            } catch {}
+            } catch {
+              return Response.json(
+                { ok: false, error: '无效的 JSON 请求体' },
+                { status: 400, headers: { 'cache-control': 'no-store' } },
+              )
+            }
             const machineId = typeof body?.machineId === 'string' ? body.machineId.trim() : ''
             const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
             const archived = body?.archived !== false
             const isAssistant = body?.assistant === true
-            const result = await togglePersonaArchive(machineId, sessionId, archived, isAssistant)
+            const result = await togglePersonaArchive(machineId, sessionId, archived, isAssistant, { tracker })
             return Response.json(result, {
               status: result.status || (result.ok ? 200 : 500),
               headers: { 'cache-control': 'no-store' },
@@ -1435,7 +2063,7 @@ export function apply(ctx) {
           path: FILE_PATH,
           methods: ['GET'],
           requestBody: 'buffered',
-          fetch: async (request) => serveLocalFile(request),
+          fetch: async (request) => serveLocalFile(request, { getAllowedRoots }),
         }),
       'dsh-persona-panel: file preview route',
     )

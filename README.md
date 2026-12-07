@@ -114,8 +114,13 @@ pnpm --dir ~/.dsh/profiles/desktop add "$(pwd)/dsh-persona-panel-0.8.3.tgz"
 
 ## 安全说明
 
-- 本插件仅面向本机 DeepSeek Harness 桌面端使用，内置代理固定监听 `127.0.0.1`，请勿将 DSH 服务暴露至公网。
-- 右侧文件预览接口默认拦截常见敏感目录与凭据文件（包括 `~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.persona/hub.json`、`~/.dsh/.credentials.yaml`、`.env*`、`*.pem`、`*.key` 等）。
+- **本机代理与鉴权隔离**：本插件仅面向本机 DeepSeek Harness 桌面端使用，内置代理固定监听 `127.0.0.1`，由服务端自动向上游 Persona HTTP/WebSocket 请求注入 `Authorization: Bearer <token>`，不再向 iframe URL 或外部链接暴露长效 Token。代理严格校验请求 `Host` 与 WebSocket `Origin`（防 DNS rebinding 与跨站劫持），并在注入 HTML 时附带 `Content-Security-Policy: frame-ancestors 'self' <dsh-origin>`。
+- **上游地址保护**：默认仅允许连接本机 loopback（`127.0.0.1`、`localhost`、`[::1]`）Persona 上游并完整保留 `http:` / `https:` 协议；如需显式连接非本机上游，必须主动设置 `DSH_PERSONA_ALLOW_REMOTE=1`。请勿将 DSH 服务暴露至公网。
+- **白名单根目录与防符号链接文件预览**：右侧文件预览接口采用「**白名单根目录 + 敏感路径二次兜底**」模型：
+  - 仅允许访问服务端当前活跃/已知 DSH 与 Persona 会话的 `cwd`，以及环境变量 `DSH_PERSONA_ALLOWED_ROOTS`（按系统路径分隔符 `:` / `;` 分隔）显式配置的根目录；禁止列举 `/` 与 `$HOME` 根目录，禁止相对路径使用 `..` 越级访问。
+  - 所有目标路径、相对路径候选与目录项均先经 `fs.realpath()` 解析真实路径，再进行白名单前缀校验与敏感路径二次过滤（在 macOS/Windows 下统一大小写归一），防止软链接与大小写绕过。
+  - 默认拦截的高敏路径与文件名包括：`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.claude`、`~/.gemini`、`~/.config/gcloud`、`~/Library/Keychains`、`~/.persona/hub.json`、`~/.dsh/.credentials.yaml`、`~/.dsh/.env`、`~/.config/gh/hosts.yml`、`~/.docker/config.json`、`~/.git-credentials`、`~/.codex/auth.json`、`~/.npmrc`、`~/.netrc`、`.zsh_history`、`.bash_history`、`.env*`、`.envrc`、`id_rsa` / `id_ecdsa` / `id_ed25519`、`*.pem`、`*.key`、`*.p12`、`*.pfx` 等。
+- **SVG 与跨窗口通信防护**：`?raw=1` 返回 `.svg` 时强制附带 `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'`、`X-Content-Type-Options: nosniff` 与 `Content-Disposition: inline`；iframe 与宿主之间的 `postMessage` 双向校验 `origin`、`source` 与消息结构；写入接口校验 `Content-Type: application/json`、同源 `Origin` / `Sec-Fetch-Site` 及服务端会话存在性。
 
 ## License
 

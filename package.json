@@ -18,6 +18,9 @@
   "type": "module",
   "main": "./index.mjs",
   "icon": "./icon.svg",
+  "scripts": {
+    "test": "node --test"
+  },
   "engines": {
     "dsh": ">=0.2.1-rc.5"
   },
