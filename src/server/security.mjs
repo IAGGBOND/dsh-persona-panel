@@ -1,9 +1,33 @@
+const DESKTOP_PARENT_PROTOCOLS = new Set(['dsh-app:', 'dsh:', 'app:', 'electron:', 'file:'])
+
 export function normalizeHttpOrigin(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return ''
   try {
     const u = new URL(raw.trim())
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
     return u.origin
+  } catch {
+    return ''
+  }
+}
+
+export function normalizeParentOrigin(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  const trimmed = raw.trim()
+  if (DESKTOP_PARENT_PROTOCOLS.has(trimmed.toLowerCase())) {
+    return trimmed.toLowerCase()
+  }
+  try {
+    const u = new URL(trimmed)
+    if (u.protocol === 'http:' || u.protocol === 'https:') {
+      return u.origin
+    }
+    if (DESKTOP_PARENT_PROTOCOLS.has(u.protocol)) {
+      if (u.origin && u.origin !== 'null') return u.origin
+      if (u.host) return `${u.protocol}//${u.host}`
+      return u.protocol
+    }
+    return ''
   } catch {
     return ''
   }
@@ -167,8 +191,33 @@ export function isAllowedUpgradeOrigin(originHeader, listenPort, allowedParentOr
 }
 
 export function buildFrameAncestorsCsp(existingCsp, allowedParentOrigins) {
-  const ancestors = ["'self'", ...Array.from(allowedParentOrigins)].join(' ')
-  const directive = `frame-ancestors ${ancestors}`
+  const list = ["'self'"]
+  const seen = new Set(list)
+  let hasDshInternal = false
+  for (const origin of allowedParentOrigins) {
+    if (!origin || seen.has(origin)) continue
+    seen.add(origin)
+    list.push(origin)
+    if (origin === 'http://dsh.internal' || origin === 'https://dsh.internal') {
+      hasDshInternal = true
+    }
+    try {
+      const u = new URL(origin)
+      if (DESKTOP_PARENT_PROTOCOLS.has(u.protocol) && !seen.has(u.protocol)) {
+        seen.add(u.protocol)
+        list.push(u.protocol)
+      }
+    } catch {}
+  }
+  if (hasDshInternal) {
+    for (const scheme of ['dsh-app:', 'dsh:', 'app:', 'file:']) {
+      if (!seen.has(scheme)) {
+        seen.add(scheme)
+        list.push(scheme)
+      }
+    }
+  }
+  const directive = `frame-ancestors ${list.join(' ')}`
   if (typeof existingCsp !== 'string' || !existingCsp.trim()) {
     return directive
   }

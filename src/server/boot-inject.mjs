@@ -1,4 +1,4 @@
-import { normalizeHttpOrigin } from './security.mjs'
+import { normalizeParentOrigin } from './security.mjs'
 import { PROXY_AUTH_PLACEHOLDER_TOKEN } from './constants.mjs'
 
 // Single source of truth for L0/L1 glass theme variables shared by both boot script and injected stylesheet
@@ -157,7 +157,7 @@ html[data-dsh-hide-sidebar="1"] header button[aria-label*="sidebar" i] {
 </style>`
 
 export function buildDarkBootScript(parentOrigin = '') {
-  const safeOrigin = normalizeHttpOrigin(parentOrigin)
+  const safeOrigin = normalizeParentOrigin(parentOrigin)
   const serializedVars = JSON.stringify(BOOT_STYLE_VARS)
   const serializedPlaceholder = JSON.stringify(PROXY_AUTH_PLACEHOLDER_TOKEN)
   const scriptBody = `(function(){try{

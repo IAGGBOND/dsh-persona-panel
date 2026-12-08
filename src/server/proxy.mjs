@@ -16,7 +16,7 @@ import {
   formatHostHeader,
   isAllowedProxyHost,
   isAllowedUpgradeOrigin,
-  normalizeHttpOrigin,
+  normalizeParentOrigin,
 } from './security.mjs'
 import { readLocalPersonaConfig } from './config.mjs'
 import { injectGlassThemeHtml } from './boot-inject.mjs'
@@ -66,7 +66,7 @@ export function startGlassProxy(tracker = null, options = {}) {
   let lastParentOrigin = ''
   if (Array.isArray(options.parentOrigins)) {
     for (const origin of options.parentOrigins) {
-      const norm = normalizeHttpOrigin(origin)
+      const norm = normalizeParentOrigin(origin)
       if (norm) {
         allowedParentOrigins.add(norm)
         lastParentOrigin = norm
@@ -77,7 +77,7 @@ export function startGlassProxy(tracker = null, options = {}) {
   let port = null
 
   function registerParentOrigin(origin) {
-    const norm = normalizeHttpOrigin(origin)
+    const norm = normalizeParentOrigin(origin)
     if (!norm) return ''
     allowedParentOrigins.add(norm)
     lastParentOrigin = norm
@@ -85,7 +85,7 @@ export function startGlassProxy(tracker = null, options = {}) {
   }
 
   function resolveParentOriginForRequest(req) {
-    const refOrigin = normalizeHttpOrigin(req.headers.referer || req.headers.origin || '')
+    const refOrigin = normalizeParentOrigin(req.headers.referer || req.headers.origin || '')
     if (refOrigin && allowedParentOrigins.has(refOrigin)) {
       return refOrigin
     }

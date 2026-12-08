@@ -1,6 +1,6 @@
 {
   "name": "dsh-persona-panel",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "DeepSeek Harness 桌面端 Persona 集成插件：支持统一侧栏与归档、可选接入 Antigravity / Codex / Claude、透明毛玻璃主题、右侧文件预览、单轮性能条与跨引擎统计看板。",
   "repository": {
     "type": "git",

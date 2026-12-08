@@ -4051,11 +4051,17 @@ window.__ModuleLoader__.load({
             frameReadyRef.current = false
             const load = async () => {
               try {
+                const parentOrigin =
+                  typeof window !== 'undefined' && window.location
+                    ? (window.location.origin && window.location.origin !== 'null'
+                        ? window.location.origin
+                        : window.location.protocol || '')
+                    : ''
                 const res = await fetch(LAUNCH_PATH, {
                   method: 'POST',
                   credentials: 'same-origin',
                   headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ path: initialPath }),
+                  body: JSON.stringify({ path: initialPath, parentOrigin }),
                   signal: controller?.signal,
                 })
                 if (!res.ok) throw new Error(`HTTP ${res.status}`)

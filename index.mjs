@@ -18,6 +18,7 @@ import {
   formatHostHeader,
   isLoopbackHost,
   normalizeHttpOrigin,
+  normalizeParentOrigin,
   parsePersonaUrl,
   validateExternalBase,
   validateReadRequest,
@@ -161,6 +162,7 @@ export function apply(ctx) {
             const cfg = await readLocalPersonaConfig()
             let targetPath = '/a'
             let rawExternalBase = ''
+            let rawParentOrigin = ''
             try {
               const body = await request.json()
               if (typeof body?.path === 'string' && body.path.startsWith('/') && !body.path.startsWith('//')) {
@@ -168,6 +170,9 @@ export function apply(ctx) {
               }
               if (body?.externalBase !== undefined) {
                 rawExternalBase = body.externalBase
+              }
+              if (typeof body?.parentOrigin === 'string') {
+                rawParentOrigin = body.parentOrigin
               }
             } catch (err) {
               logWarn('route.launch', 'Ignored malformed JSON body on launch route', {
@@ -185,9 +190,13 @@ export function apply(ctx) {
             }
             const externalBase = extCheck.baseUrl
 
-            const reqOrigin = normalizeHttpOrigin(request.headers.get('origin') || '') || normalizeHttpOrigin(request.url)
+            const reqOrigin = normalizeParentOrigin(request.headers.get('origin') || '') || normalizeParentOrigin(request.url)
             if (reqOrigin) {
               proxy.registerParentOrigin(reqOrigin)
+            }
+            const clientParentOrigin = normalizeParentOrigin(rawParentOrigin)
+            if (clientParentOrigin) {
+              proxy.registerParentOrigin(clientParentOrigin)
             }
 
             const token = cfg.token
