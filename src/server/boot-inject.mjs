@@ -1,0 +1,135 @@
+import { normalizeHttpOrigin } from './security.mjs'
+
+// Single source of truth for L0/L1 glass theme variables shared by both boot script and injected stylesheet
+export const GLASS_THEME_VARS = Object.freeze([
+  ['color-scheme', 'dark'],
+  ['--page', 'transparent'],
+  ['--canvas', 'transparent'],
+  ['--tone-page', 'transparent'],
+  ['--tone-canvas', 'transparent'],
+  ['--startup-light-canvas', 'transparent'],
+  ['--startup-dark-canvas', 'transparent'],
+  ['--surface', 'rgba(18, 20, 26, 0.36)'],
+  ['--inset', 'rgba(14, 16, 22, 0.28)'],
+  ['--field', 'rgba(18, 20, 26, 0.56)'],
+  ['--hover', 'rgba(255, 255, 255, 0.08)'],
+  ['--hover-2', 'rgba(255, 255, 255, 0.13)'],
+  ['--line', 'rgba(255, 255, 255, 0.11)'],
+  ['--line-strong', 'rgba(255, 255, 255, 0.18)'],
+  ['--sidebar-group-bg', 'rgba(16, 18, 24, 0.3)'],
+  ['--stripe-bg', 'rgba(18, 20, 26, 0.34)'],
+  ['--ink', 'rgba(241, 243, 247, 0.94)'],
+  ['--ink-2', 'rgba(224, 229, 238, 0.78)'],
+  ['--ink-3', 'rgba(206, 213, 226, 0.6)'],
+])
+
+const BOOT_STYLE_VARS = [
+  ['background', 'transparent'],
+  ['background-color', 'transparent'],
+  ...GLASS_THEME_VARS,
+]
+
+const GLASS_ROOT_DECLS = GLASS_THEME_VARS
+  .map(([prop, value]) => `  ${prop}: ${value} !important;`)
+  .join('\n')
+
+export const GLASS_THEME_INJECT = `<style id="dsh-persona-glass-theme">
+:root,
+:root.dark,
+html.dark,
+:root.dark[data-surface-style="liquid-glass"] {
+${GLASS_ROOT_DECLS}
+}
+/* L0: pure transparent canvas */
+html,
+body,
+#root,
+[data-app-shell],
+main,
+.bg-page,
+.bg-canvas,
+.bg-page\\/50,
+.bg-page\\/80,
+.bg-page\\/85,
+.bg-page\\/95,
+.bg-canvas\\/90 {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+/* L1: frosted glass only on top-level surfaces */
+aside,
+nav,
+[data-surface],
+[data-sidebar-column],
+.bg-surface,
+[class*="bg-[var(--surface)]"],
+[class*="bg-[var(--sidebar-group-bg)]"] {
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+}
+/* Anti-double-blur: nested cards inside a frosted container drop inner blur to prevent double-glass seams */
+:is(aside, .bg-surface, [role="dialog"], [role="menu"], [role="listbox"], .shadow-overlay, .p-frosted-panel) :is(.bg-surface, [data-surface], [class*="bg-[var(--surface)]"]) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: rgba(255, 255, 255, 0.045) !important;
+}
+/* L2: sticky headers, composer dock & code blocks — higher opacity so scrolling text/wallpaper never bleeds through */
+header,
+[data-chat-dock],
+.prose-j pre,
+.code-block,
+[data-code-block] {
+  background-color: rgba(15, 17, 23, 0.74) !important;
+  backdrop-filter: blur(20px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(140%) !important;
+}
+/* L3: dialogs, task detail modals, model pickers, dropdowns & context menus — solid high-opacity frosted glass */
+[role="dialog"],
+[role="menu"],
+[role="listbox"],
+.shadow-overlay,
+.p-frosted-panel {
+  --surface: rgba(20, 22, 29, 0.92) !important;
+  --inset: rgba(28, 31, 40, 0.88) !important;
+  --field: rgba(28, 31, 40, 0.92) !important;
+  background-color: rgba(20, 22, 29, 0.92) !important;
+  backdrop-filter: blur(24px) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(150%) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 48px rgba(0, 0, 0, 0.56) !important;
+}
+html[data-dsh-hide-sidebar="1"] [data-sidebar-column],
+html[data-dsh-hide-sidebar="1"] [data-sidebar-root],
+html[data-dsh-hide-sidebar="1"] [class*="--sidebar-w"] {
+  display: none !important;
+  width: 0 !important;
+}
+</style>`
+
+export function buildDarkBootScript(parentOrigin = '') {
+  const safeOrigin = normalizeHttpOrigin(parentOrigin)
+  const serializedVars = JSON.stringify(BOOT_STYLE_VARS)
+  return `<script>(function(){try{var TARGET_ORIGIN=${JSON.stringify(safeOrigin)};function postToParent(msg){if(!TARGET_ORIGIN||!window.parent||window.parent===window)return false;try{window.parent.postMessage(msg,TARGET_ORIGIN);return true;}catch{return false;}}localStorage.setItem("persona.theme","dark");localStorage.removeItem("persona.surface-style");var d=document.documentElement;d.classList.add("dark");delete d.dataset.surfaceStyle;delete d.dataset.desktopGlass;function applyGlassVars(){var s=d.style;var vars=${serializedVars};for(var i=0;i<vars.length;i++)s.setProperty(vars[i][0],vars[i][1],"important");}applyGlassVars();function syncSidebar(){var p=location.pathname||"/";var hide=p.startsWith("/s/")||p.startsWith("/t/");d.dataset.dshHideSidebar=hide?"1":"0";postToParent({type:"dsh-persona-route",pathname:p});}syncSidebar();["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(){var r=orig.apply(this,arguments);syncSidebar();applyGlassVars();return r;};}});addEventListener("popstate",function(){syncSidebar();applyGlassVars();});addEventListener("DOMContentLoaded",applyGlassVars);var FILE_EXT_RE=/\\.(md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|json|jsonc|yml|yaml|toml|ini|conf|cfg|css|scss|less|html|htm|xml|svg|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|sh|zsh|bash|fish|sql|graphql|proto|tf|vue|svelte|csv|log|png|jpg|jpeg|webp|gif|avif)$/i;var NAMED_FILE_RE=/^(?:Makefile|Dockerfile|Containerfile|Jenkinsfile|Procfile|README|LICENSE|CHANGELOG|AGENTS\\.md|CLAUDE\\.md|\\.[A-Za-z0-9_.-]+)$/i;var PERSONA_ROUTE_RE=/^\\/(?:$|a(?:\\/|$)|s\\/|t\\/|j\\/|inbox(?:\\/|$)|todos?(?:\\/|$)|persona(?:\\/|$)|settings?(?:\\/|$)|terminal(?:\\/|$)|api\\/|assets\\/|static\\/|login(?:\\/|$)|auth(?:\\/|$)|__analytics__(?:\\/|$))/i;var LOCAL_ABS_PREFIX_RE=/^\\/(?:Users|home|tmp|var|opt|etc|Volumes|private|mnt|srv|workspace|workspaces|root|Applications|Library)\\//;function stripLineRange(text){var line=null,endLine=null;var hm=text.match(/^(.*?)#L(\\d+)(?:-L?(\\d+))?$/i);if(hm){text=hm[1];line=Number(hm[2]);endLine=hm[3]?Number(hm[3]):line;}else{var cm=text.match(/^(.*?):(\\d+)(?:-(\\d+))?(?::\\d+)?$/);if(cm){text=cm[1];line=Number(cm[2]);endLine=cm[3]?Number(cm[3]):line;}}return{text:text,line:line,endLine:endLine};}function hasFileShape(p){var base=p.split(/[\\/]/).pop()||p;return FILE_EXT_RE.test(base)||NAMED_FILE_RE.test(base);}function parseHref(href,labelText){if(!href||typeof href!=="string")return null;var raw=href.trim();if(!raw||raw.startsWith("#")||/^(?:javascript|mailto|tel|data|blob):/i.test(raw))return null;if(/^file:\\/\\//i.test(raw)){try{var fu=new URL(raw);var fp=decodeURIComponent(fu.pathname);if(/^\\/[A-Za-z]:\\//.test(fp))fp=fp.slice(1);var hm=(fu.hash||"").match(/^#L(\\d+)(?:-L?(\\d+))?$/i);var l=hm?Number(hm[1]):null,el=hm?(hm[2]?Number(hm[2]):l):null;return fp?{path:fp,line:l,endLine:el,cwd:""}:null;}catch{return null;}}try{var u=new URL(raw,location.origin);if(u.pathname.indexOf("/file/download")>=0||u.pathname.indexOf("/file/raw")>=0){var qp=u.searchParams.get("path")||"";var qcwd=u.searchParams.get("cwd")||"";if(qp){var fromLbl=stripLineRange(String(labelText||"").trim());return{path:qp,cwd:qcwd,line:fromLbl.line,endLine:fromLbl.endLine};}}if(/^https?:\\/\\//i.test(raw))return null;if(raw.startsWith("/")){if(PERSONA_ROUTE_RE.test(u.pathname))return null;var stripped=stripLineRange(raw);var pathOnly=stripped.text.split("?")[0];if(!hasFileShape(pathOnly)&&!LOCAL_ABS_PREFIX_RE.test(pathOnly))return null;if(!hasFileShape(pathOnly))return null;return{path:pathOnly,cwd:"",line:stripped.line,endLine:stripped.endLine};}}catch{}if(/^https?:\\/\\//i.test(raw))return null;return parseTextPath(raw);}function parseTextPath(raw){if(!raw||typeof raw!=="string")return null;var text=raw.trim().replace(/^["'\`(\\[<]+|["'\`)\\]>,.;:]+$/g,"");if(!text||text.length>512||/[\\r\\n]/.test(text))return null;if(text.startsWith("#")||/^(?:https?:|mailto:|tel:|javascript:|data:|blob:)/i.test(text))return null;var parsed=stripLineRange(text);text=parsed.text;if(!text)return null;if(text.startsWith("/")&&PERSONA_ROUTE_RE.test(text))return null;var looksLikePath=text.startsWith("/")||text.startsWith("~/")||text.startsWith("./")||text.startsWith("../")||/^[A-Za-z]:[\\/]/.test(text)||(/[\\/]/.test(text)&&!/\\s{2,}/.test(text));var looksLikeFile=hasFileShape(text);if(!looksLikeFile&&!(text.startsWith("/")&&LOCAL_ABS_PREFIX_RE.test(text)))return null;if(!looksLikePath&&/\\s/.test(text))return null;return{path:text,cwd:"",line:parsed.line,endLine:parsed.endLine};}function emitPreview(spec){if(!spec||!spec.path)return false;return postToParent({type:"dsh-persona-preview",path:spec.path,cwd:spec.cwd||"",line:spec.line||null,endLine:spec.endLine||null});}document.addEventListener("click",function(ev){if(ev.defaultPrevented||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button!==0)return;var target=ev.target&&ev.target.nodeType===1?ev.target:ev.target&&ev.target.parentElement;if(!target)return;if(target.closest("input,textarea,select,[contenteditable=true]"))return;var link=target.closest("a");if(link){var href=link.getAttribute("href")||"";var hint=link.getAttribute("title")||link.getAttribute("aria-label")||link.textContent||"";var spec=parseHref(href,hint)||(!href?parseTextPath(hint)||parseTextPath(link.textContent||""):null);if(spec&&emitPreview(spec)){ev.preventDefault();ev.stopPropagation();return;}}var refBtn=target.closest("button.inline-reference,.inline-reference");if(refBtn){var rHint=refBtn.getAttribute("data-path")||refBtn.getAttribute("title")||refBtn.getAttribute("aria-label")||refBtn.textContent||"";var rSpec=parseTextPath(rHint);if(rSpec&&emitPreview(rSpec)){ev.preventDefault();ev.stopPropagation();return;}}var code=target.closest("code");if(code&&!code.closest("pre")){var cSpec=parseTextPath(code.textContent||"");if(cSpec&&emitPreview(cSpec)){ev.preventDefault();ev.stopPropagation();return;}}},true);}catch{}})();</script>`
+}
+
+export function injectGlassThemeHtml(rawHtml, parentOrigin = '') {
+  const darkBootScript = buildDarkBootScript(parentOrigin)
+  let html = String(rawHtml ?? '')
+  html = html.replace(
+    /<meta\s+name="color-scheme"\s+content="[^"]*"\s*\/?>/i,
+    () => '<meta name="color-scheme" content="dark" />',
+  )
+  let injectedBoot = false
+  if (/<head\b[^>]*>/i.test(html)) {
+    injectedBoot = true
+    html = html.replace(/<head\b[^>]*>/i, (match) => `${match}\n${darkBootScript}`)
+  }
+  if (/<\/head>/i.test(html)) {
+    html = html.replace(
+      /<\/head>/i,
+      (match) => `${injectedBoot ? '' : `${darkBootScript}\n`}${GLASS_THEME_INJECT}\n${match}`,
+    )
+  } else {
+    html = `${injectedBoot ? '' : `${darkBootScript}\n`}${GLASS_THEME_INJECT}\n${html}`
+  }
+  return html
+}

@@ -1,0 +1,67 @@
+import path from 'node:path'
+import { homedir, hostname } from 'node:os'
+
+export const PLUGIN_NAME = 'dsh-persona-panel-host'
+export const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
+export const SESSIONS_PATH = '/api/dsh-persona-panel/sessions'
+export const FILE_PATH = '/api/dsh-persona-panel/file'
+export const TELEMETRY_PATH = '/api/dsh-persona-panel/telemetry'
+export const ARCHIVE_PATH = '/api/dsh-persona-panel/archive'
+export const ANALYTICS_PATH = '/api/dsh-persona-panel/analytics'
+
+export const DEFAULT_UPSTREAM_HOST = '127.0.0.1'
+export const DEFAULT_UPSTREAM_PORT = 18660
+export const DEFAULT_PROXY_PORT = 18661
+export const DEFAULT_PROXY_PORT_MAX = 18680
+export const DEFAULT_MACHINE_ID = hostname() || 'local'
+
+export const PERSONA_HUB_CONFIG = path.join(homedir(), '.persona', 'hub.json')
+export const TELEMETRY_DIR = path.join(homedir(), '.dsh', 'data', 'dsh-persona-panel')
+export const TELEMETRY_FILE = path.join(TELEMETRY_DIR, 'telemetry.jsonl')
+export const DSH_LEDGER_FILE = path.join(homedir(), '.dsh', 'data', 'dsh-home', 'ledger.json')
+
+export const MAX_TEXT_BYTES = 1024 * 1024
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+export const DEFAULT_GHOST_GRACE_MS = 30_000
+export const DEFAULT_MAX_SNAPSHOTS = 500
+export const DEFAULT_MAX_LAST_TURNS = 500
+export const DEFAULT_SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000
+export const DEFAULT_MAX_TELEMETRY_BYTES = 5 * 1024 * 1024
+export const DEFAULT_MAX_PROXY_HTML_BYTES = 5 * 1024 * 1024
+export const DEFAULT_PROXY_HTTP_TIMEOUT_MS = 30_000
+export const DEFAULT_PROXY_WS_CONNECT_TIMEOUT_MS = 15_000
+export const DEFAULT_PROXY_WS_IDLE_TIMEOUT_MS = 300_000
+export const DEFAULT_HUB_CONFIG_CACHE_TTL_MS = 2_000
+export const MAX_PARSE_CACHE_ENTRIES = 32
+
+export const IMAGE_MIME = new Map([
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.webp', 'image/webp'],
+  ['.gif', 'image/gif'],
+  ['.svg', 'image/svg+xml'],
+  ['.avif', 'image/avif'],
+])
+
+export function toPositiveInt(v) {
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0
+}
+
+export function classifySource(item, options = {}) {
+  const includePersona = options.includePersona !== false
+  const agent = String(item?.agent ?? item?.source_instance_id ?? '').toLowerCase()
+  if (agent === 'codex' || agent.startsWith('codex-')) return 'codex'
+  if (agent === 'antigravity-desktop' || agent === 'agy' || agent.includes('antigravity')) return 'agy'
+  if (agent === 'claude' || agent.startsWith('claude-')) return 'claude'
+  if (includePersona && item?.assistant === true) return 'persona'
+  return null
+}
+
+export function folderName(cwd, fallback = '未分组') {
+  if (typeof cwd !== 'string' || cwd.trim() === '') return fallback
+  const cleaned = cwd.replace(/[\\/]+$/, '')
+  const parts = cleaned.split(/[\\/]/).filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : cleaned
+}

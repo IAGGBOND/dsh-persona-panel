@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
 
+    // === 1. Constants & Storage ===
     const NS = 'personaPanel'
     const PANEL_ID = 'persona'
     const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
@@ -16,6 +17,8 @@ window.__ModuleLoader__.load({
     const ROUTE_STORAGE_KEY = 'dsh-persona-panel:route'
     const SOURCE_STORAGE_KEY = 'dsh-persona-panel:source'
     const PREVIEW_WIDTH_KEY = 'dsh-persona-panel:preview-width'
+    const AUTO_LANDING_KEY = 'dsh-persona-panel:auto-landing'
+    const SIDEBAR_PAGE_SIZE = 80
     const STYLE_ID = 'dsh-persona-panel-styles'
 
     const ROUTES = [
@@ -35,6 +38,7 @@ window.__ModuleLoader__.load({
       { id: 'claude', labelKey: 'source.claude' },
     ]
 
+    // === 2. i18n Dictionaries ===
     const dictionaries = {
       zh: {
         'panel.title': 'Persona',
@@ -70,6 +74,20 @@ window.__ModuleLoader__.load({
         'ws.searchPlaceholder': '搜索会话或目录…',
         'ws.empty': '暂无匹配会话',
         'ws.offline': 'Persona 未连接（仅显示 DSH）',
+        'ws.ungrouped': '未分组',
+        'ws.sourceFilter': '来源筛选',
+        'ws.loadMore': '加载更多（还有 {remaining} 条）',
+        'ws.archiveUnsupported': '当前环境不支持归档',
+        'ws.unarchiveUnsupported': '当前环境不支持取消归档',
+        'ws.archiveFailed': '归档失败（可能仍在运行）',
+        'ws.unarchiveFailed': '取消归档失败',
+        'ws.actionFailed': '操作失败',
+        'ws.archiveHttpError': '归档失败 (HTTP {status})',
+        'ws.archiveRequestFailed': '归档请求失败',
+        'time.justNow': '刚刚',
+        'time.minutes': '{n}分',
+        'time.hours': '{n}时',
+        'time.days': '{n}天',
         'preview.rendered': '预览',
         'preview.source': '源码',
         'preview.copyPath': '复制路径',
@@ -77,6 +95,8 @@ window.__ModuleLoader__.load({
         'preview.copied': '已复制',
         'preview.close': '关闭',
         'preview.loading': '正在读取文件…',
+        'preview.readError': '无法读取文件',
+        'preview.resizeHandle': '拖动调整宽度',
         'preview.truncated': '已显示前 {shown} / {total} 行',
         'preview.loadMore': '加载更多 (+2000 行)',
         'preview.showAll': '展开全部',
@@ -145,6 +165,20 @@ window.__ModuleLoader__.load({
         'ws.searchPlaceholder': 'Search sessions or folders…',
         'ws.empty': 'No matching sessions',
         'ws.offline': 'Persona offline (showing DSH only)',
+        'ws.ungrouped': 'Ungrouped',
+        'ws.sourceFilter': 'Source filter',
+        'ws.loadMore': 'Load more ({remaining} more)',
+        'ws.archiveUnsupported': 'Archiving is not supported in this environment',
+        'ws.unarchiveUnsupported': 'Unarchiving is not supported in this environment',
+        'ws.archiveFailed': 'Archive failed (session may still be running)',
+        'ws.unarchiveFailed': 'Unarchive failed',
+        'ws.actionFailed': 'Operation failed',
+        'ws.archiveHttpError': 'Archive failed (HTTP {status})',
+        'ws.archiveRequestFailed': 'Archive request failed',
+        'time.justNow': 'Just now',
+        'time.minutes': '{n}m',
+        'time.hours': '{n}h',
+        'time.days': '{n}d',
         'preview.rendered': 'Preview',
         'preview.source': 'Source',
         'preview.copyPath': 'Copy path',
@@ -152,6 +186,8 @@ window.__ModuleLoader__.load({
         'preview.copied': 'Copied',
         'preview.close': 'Close',
         'preview.loading': 'Loading file…',
+        'preview.readError': 'Unable to read file',
+        'preview.resizeHandle': 'Drag to resize preview width',
         'preview.truncated': 'Showing {shown} of {total} lines',
         'preview.loadMore': 'Load more (+2000 lines)',
         'preview.showAll': 'Show all',
@@ -188,6 +224,7 @@ window.__ModuleLoader__.load({
       },
     }
 
+    // === 3. Styles ===
     const CSS = `
 .dsh-persona-panel {
   display: flex;
@@ -1200,8 +1237,24 @@ window.__ModuleLoader__.load({
   align-items: center;
   gap: 6px;
 }
+.dsh-unified-ws-loadmore {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(226, 232, 240, 0.85);
+  font-size: 11px;
+  cursor: pointer;
+  text-align: center;
+}
+.dsh-unified-ws-loadmore:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
 `
 
+    // === 4. Pure Utilities ===
     function ensureStyles() {
       if (typeof document === 'undefined') return () => {}
       let el = document.getElementById(STYLE_ID)
@@ -1245,22 +1298,53 @@ window.__ModuleLoader__.load({
       } catch {}
     }
 
-    function folderName(cwd) {
-      if (typeof cwd !== 'string' || cwd.trim() === '') return '未分组'
+    function isAutoLandingEnabled() {
+      try {
+        const raw = window.localStorage.getItem(AUTO_LANDING_KEY)
+        if (raw === '0' || raw === 'false') return false
+      } catch {}
+      return true
+    }
+
+    function formatSourceLabel(src) {
+      if (src === 'dsh') return 'DSH'
+      if (src === 'agy') return 'AGY'
+      if (src === 'codex') return 'Codex'
+      if (src === 'claude') return 'Claude'
+      return 'Persona'
+    }
+
+    function parseFileUri(href) {
+      if (typeof href !== 'string' || !/^file:\/\//i.test(href.trim())) return null
+      try {
+        const u = new URL(href.trim())
+        let filePath = decodeURIComponent(u.pathname)
+        if (/^\/[A-Za-z]:\//.test(filePath)) filePath = filePath.slice(1)
+        const hm = (u.hash || '').match(/^#L(\d+)(?:-L?(\d+))?$/i)
+        const line = hm ? Number(hm[1]) : null
+        const endLine = hm ? (hm[2] ? Number(hm[2]) : line) : null
+        return { path: filePath, line, endLine }
+      } catch {
+        return null
+      }
+    }
+
+    function folderName(cwd, fallback = '') {
+      if (typeof cwd !== 'string' || cwd.trim() === '') return fallback
       const parts = cwd.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean)
       return parts.length > 0 ? parts[parts.length - 1] : cwd
     }
 
-    function formatRelative(ms) {
+    function formatRelative(ms, t) {
       if (!ms || !Number.isFinite(ms)) return ''
       const diff = Math.max(0, Date.now() - ms)
       const mins = Math.floor(diff / 60_000)
-      if (mins < 1) return '刚刚'
-      if (mins < 60) return `${mins}分`
+      if (mins < 1) return t('time.justNow')
+      if (mins < 60) return t('time.minutes').replace('{n}', String(mins))
       const hours = Math.floor(mins / 60)
-      if (hours < 24) return `${hours}时`
+      if (hours < 24) return t('time.hours').replace('{n}', String(hours))
       const days = Math.floor(hours / 24)
-      return `${days}天`
+      return t('time.days').replace('{n}', String(days))
     }
 
     function formatMs(ms) {
@@ -1317,6 +1401,7 @@ window.__ModuleLoader__.load({
       } catch {}
     }
 
+    // === 5. Markdown Renderer ===
     function renderInlineMd(text, onFileLink) {
       const nodes = []
       const re = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\(([^)]+)\)/g
@@ -1467,12 +1552,14 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // === 6. Plugin Registration & Components ===
     return {
       name: 'dsh-persona-panel',
       inject: ['slots', 'locale', 'layout'],
       apply(ctx) {
         ctx.effect(() => ensureStyles(), 'dsh-persona-panel: styles')
         ctx.effect(() => ctx.locale.register(NS, dictionaries), 'dsh-persona-panel: locale')
+        const getT = () => ctx.locale.bind(NS)
 
         // Live DSH sessions, archive set & navigation wired via official optional injects
         let dshSessions = []
@@ -1509,7 +1596,7 @@ window.__ModuleLoader__.load({
               source: 'dsh',
               title,
               cwd,
-              workspace: folderName(cwd),
+              workspace: folderName(cwd, getT()('ws.ungrouped')),
               status: raw.running === true ? 'working' : 'done',
               updatedAt,
               archived: raw.archived === true || dshArchivedIds.has(id),
@@ -1523,50 +1610,52 @@ window.__ModuleLoader__.load({
         const nav = {
           openDshSession: () => {},
           startDshSession: () => {},
-          archiveDshSession: async () => ({ ok: false, error: '当前环境不支持归档' }),
-          unarchiveDshSession: async () => ({ ok: false, error: '当前环境不支持取消归档' }),
+          archiveDshSession: async () => ({ ok: false, error: getT()('ws.archiveUnsupported') }),
+          unarchiveDshSession: async () => ({ ok: false, error: getT()('ws.unarchiveUnsupported') }),
         }
 
         ctx.inject(['uiWorkspace'], (scoped) => {
           const ws = scoped.get('uiWorkspace')
           if (!ws) return
           nav.openDshSession = (id) => {
+            userNavigated = true
             try {
               ws.openSession(id)
             } catch {}
           }
           nav.startDshSession = () => {
+            userNavigated = true
             try {
               ws.startSession()
             } catch {}
           }
           nav.archiveDshSession = async (id, stopActivity = false) => {
-            if (typeof ws.archiveSession !== 'function') return { ok: false, error: '当前版本不支持归档' }
+            if (typeof ws.archiveSession !== 'function') return { ok: false, error: getT()('ws.archiveUnsupported') }
             try {
               await ws.archiveSession(id, stopActivity ? { stopActivity: true } : {})
               dshArchivedIds.add(id)
               rebuildDshSessions()
               return { ok: true }
             } catch (err) {
-              return { ok: false, error: err?.message || '归档失败（可能仍在运行）' }
+              return { ok: false, error: err?.message || getT()('ws.archiveFailed') }
             }
           }
           nav.unarchiveDshSession = async (id) => {
-            if (typeof ws.unarchiveSession !== 'function') return { ok: false, error: '当前版本不支持取消归档' }
+            if (typeof ws.unarchiveSession !== 'function') return { ok: false, error: getT()('ws.unarchiveUnsupported') }
             try {
               await ws.unarchiveSession(id)
               dshArchivedIds.delete(id)
               rebuildDshSessions()
               return { ok: true }
             } catch (err) {
-              return { ok: false, error: err?.message || '取消归档失败' }
+              return { ok: false, error: err?.message || getT()('ws.unarchiveFailed') }
             }
           }
           scoped.effect(() => () => {
             nav.openDshSession = () => {}
             nav.startDshSession = () => {}
-            nav.archiveDshSession = async () => ({ ok: false, error: '当前环境不支持归档' })
-            nav.unarchiveDshSession = async () => ({ ok: false, error: '当前环境不支持取消归档' })
+            nav.archiveDshSession = async () => ({ ok: false, error: getT()('ws.archiveUnsupported') })
+            nav.unarchiveDshSession = async () => ({ ok: false, error: getT()('ws.unarchiveUnsupported') })
           })
         })
 
@@ -1604,16 +1693,18 @@ window.__ModuleLoader__.load({
         let activeRoute = readSavedRoute()
         let activeKey = ''
         let activeCwd = ''
+        let userNavigated = false
         const routeListeners = new Set()
-        const setSharedRoute = (nextPath, nextKey = '', nextCwd = '') => {
+        const setSharedRoute = (nextPath, nextKey = '', nextCwd = '', opts = {}) => {
+          if (opts?.userInitiated !== false) userNavigated = true
           activeRoute = nextPath
           activeKey = nextKey
           activeCwd = typeof nextCwd === 'string' ? nextCwd.trim() : ''
           saveRoute(nextPath)
           for (const listener of routeListeners) listener(nextPath, nextKey)
         }
-        const openExternalSession = (routePath, key = '', cwd = '') => {
-          setSharedRoute(routePath, key, cwd)
+        const openExternalSession = (routePath, key = '', cwd = '', opts = {}) => {
+          setSharedRoute(routePath, key, cwd, opts)
           try {
             ctx.layout.selectPanel(PANEL_ID)
           } catch {}
@@ -1721,13 +1812,7 @@ window.__ModuleLoader__.load({
           const recent = Array.isArray(data?.recentTurns) ? data.recentTurns : []
           const maxDayTokens = Math.max(1, ...visibleDaily.map(d => d.totalTokens || 0))
           const maxTps = Math.max(1, ...models.map(m => m.avgTokPerSec || 0))
-          const srcLabel = (s) => (
-            s === 'dsh' ? 'DSH'
-              : s === 'agy' ? 'AGY'
-                : s === 'codex' ? 'Codex'
-                  : s === 'claude' ? 'Claude'
-                    : 'Persona'
-          )
+          const srcLabel = formatSourceLabel
 
           const activeTurnParts = []
           const activeOutParts = []
@@ -2001,7 +2086,7 @@ window.__ModuleLoader__.load({
 
           if (!telemetry || !telemetry.hasSession) return null
           const src = ['agy', 'codex', 'claude', 'persona'].includes(telemetry.source) ? telemetry.source : 'persona'
-          const srcLabel = src === 'agy' ? 'AGY' : src === 'codex' ? 'Codex' : src === 'claude' ? 'Claude' : 'Persona'
+          const srcLabel = formatSourceLabel(src)
           const liveElapsedMs = live && turn?.ts ? Math.max(turn.elapsedMs || 0, nowTick - turn.ts) : turn?.totalMs ?? null
           const ctxPct = typeof telemetry.contextPercent === 'number' ? telemetry.contextPercent : null
           const ctxLevel = ctxPct !== null && ctxPct >= 85 ? 'high' : ctxPct !== null && ctxPct >= 70 ? 'warn' : 'ok'
@@ -2213,17 +2298,18 @@ window.__ModuleLoader__.load({
 
         function PersonaPage({ t }) {
           const [route, setRoute] = React.useState(() => activeRoute)
+          const [iframeRoute, setIframeRoute] = React.useState(() => (activeRoute === ANALYTICS_ROUTE ? '/' : activeRoute))
           const [observedRoute, setObservedRoute] = React.useState(() => activeRoute)
           const [telemetry, setTelemetry] = React.useState(null)
           const [nonce, setNonce] = React.useState(0)
           const [target, setTarget] = React.useState(null)
           const [tabs, setTabs] = React.useState([])
           const [activeTabId, setActiveTabId] = React.useState(null)
-          const [mdMode, setMdMode] = React.useState('rendered')
           const [copiedTag, setCopiedTag] = React.useState('')
           const [previewPct, setPreviewPct] = React.useState(readPreviewWidth)
           const [dragging, setDragging] = React.useState(false)
           const splitRef = React.useRef(null)
+          const previewPanelRef = React.useRef(null)
           const codeBodyRef = React.useRef(null)
           const iframeRef = React.useRef(null)
           const mountedRef = React.useRef(true)
@@ -2265,7 +2351,10 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             const onChange = (nextPath) => {
               setRoute(nextPath)
-              setObservedRoute(nextPath)
+              if (nextPath !== ANALYTICS_ROUTE) {
+                setIframeRoute(nextPath)
+                setObservedRoute(nextPath)
+              }
             }
             routeListeners.add(onChange)
             return () => {
@@ -2310,16 +2399,19 @@ window.__ModuleLoader__.load({
               }
               const realId = data.path
               setTabs((prev) => {
+                const existing = prev.find(x => x.id === realId || x.id === tempKey)
+                const nextMdMode = data.kind === 'markdown'
+                  ? (line ? 'source' : (existing?.mdMode || 'rendered'))
+                  : undefined
                 const deduped = prev.filter(x => x.id !== realId && x.id !== tempKey)
-                return [...deduped, { id: realId, ...data, loading: false, error: null, line, endLine }]
+                return [...deduped, { id: realId, ...data, loading: false, error: null, line, endLine, ...(nextMdMode ? { mdMode: nextMdMode } : {}) }]
               })
               setActiveTabId(realId)
-              if (data.kind === 'markdown') setMdMode(line ? 'source' : 'rendered')
             } catch (err) {
               if (err?.name === 'AbortError' || !mountedRef.current || seq !== previewReqSeqRef.current) return
-              setTabs((prev) => prev.map(x => (x.id === tempKey ? { ...x, loading: false, error: '无法读取文件' } : x)))
+              setTabs((prev) => prev.map(x => (x.id === tempKey ? { ...x, loading: false, error: t('preview.readError') } : x)))
             }
-          }, [])
+          }, [t])
 
           React.useEffect(() => {
             const isValidLine = (v) => v === null || v === undefined || (typeof v === 'number' && Number.isInteger(v) && v > 0)
@@ -2425,18 +2517,49 @@ window.__ModuleLoader__.load({
             }
           }, [observedRoute, isTelemetryLive, isAnalyticsRoute])
 
+          const activeTab = tabs.find(x => x.id === activeTabId) || tabs[tabs.length - 1] || null
+          const activeMdMode = activeTab?.mdMode || 'rendered'
+
+          const closeTab = React.useCallback((id) => {
+            setTabs((prev) => {
+              const next = prev.filter(x => x.id !== id)
+              setActiveTabId((cur) => (cur === id ? (next.length > 0 ? next[next.length - 1].id : null) : cur))
+              return next
+            })
+          }, [])
+
+          const toggleActiveMdMode = React.useCallback(() => {
+            if (!activeTab) return
+            const targetId = activeTab.id
+            setTabs((prev) =>
+              prev.map((tab) =>
+                tab.id === targetId
+                  ? { ...tab, mdMode: (tab.mdMode || 'rendered') === 'rendered' ? 'source' : 'rendered' }
+                  : tab,
+              ),
+            )
+          }, [activeTab?.id])
+
           React.useEffect(() => {
             const onKeyDown = (ev) => {
-              if (ev.key === 'Escape' && tabs.length > 0) {
-                setTabs([])
-                setActiveTabId(null)
+              if (ev.key !== 'Escape' || ev.defaultPrevented || !activeTab) return
+              const previewEl = previewPanelRef.current
+              if (!previewEl) return
+              const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+              const inPreview = Boolean(activeEl && previewEl.contains(activeEl))
+              if (!inPreview) return
+              if (typeof document !== 'undefined') {
+                const modals = document.querySelectorAll('[role="dialog"], [aria-modal="true"]')
+                for (const modal of modals) {
+                  if (!previewEl.contains(modal)) return
+                }
               }
+              ev.preventDefault()
+              closeTab(activeTab.id)
             }
             window.addEventListener('keydown', onKeyDown)
             return () => window.removeEventListener('keydown', onKeyDown)
-          }, [tabs.length])
-
-          const activeTab = tabs.find(x => x.id === activeTabId) || tabs[tabs.length - 1] || null
+          }, [activeTab?.id, closeTab])
 
           React.useEffect(() => {
             if (!activeTab || !activeTab.line || !codeBodyRef.current) return
@@ -2444,7 +2567,7 @@ window.__ModuleLoader__.load({
             if (targetRow && typeof targetRow.scrollIntoView === 'function') {
               targetRow.scrollIntoView({ block: 'center' })
             }
-          }, [activeTab?.id, activeTab?.line, activeTab?.loading, mdMode])
+          }, [activeTab?.id, activeTab?.line, activeTab?.loading, activeMdMode])
 
           const startDrag = (ev) => {
             ev.preventDefault()
@@ -2476,14 +2599,6 @@ window.__ModuleLoader__.load({
             window.addEventListener('mouseup', onUp)
           }
 
-          const closeTab = (id) => {
-            setTabs((prev) => {
-              const next = prev.filter(x => x.id !== id)
-              if (activeTabId === id) setActiveTabId(next.length > 0 ? next[next.length - 1].id : null)
-              return next
-            })
-          }
-
           const copyText = (text, tag) => {
             try {
               void navigator.clipboard.writeText(text)
@@ -2497,7 +2612,6 @@ window.__ModuleLoader__.load({
           }
 
           React.useEffect(() => {
-            if (isAnalyticsRoute) return
             let active = true
             const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
             const load = async () => {
@@ -2506,7 +2620,7 @@ window.__ModuleLoader__.load({
                   method: 'POST',
                   credentials: 'same-origin',
                   headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ path: route }),
+                  body: JSON.stringify({ path: iframeRoute }),
                   signal: controller?.signal,
                 })
                 if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -2536,7 +2650,22 @@ window.__ModuleLoader__.load({
                 } catch {}
               }
             }
-          }, [route, nonce, isAnalyticsRoute])
+          }, [iframeRoute, nonce])
+
+          const handleReload = () => {
+            if (
+              !isAnalyticsRoute &&
+              observedRoute &&
+              observedRoute.startsWith('/') &&
+              observedRoute !== ANALYTICS_ROUTE &&
+              observedRoute !== iframeRoute
+            ) {
+              setRoute(observedRoute)
+              setIframeRoute(observedRoute)
+              saveRoute(observedRoute)
+            }
+            setNonce(n => n + 1)
+          }
 
           const activeTabPath = activeTab?.path || ''
           const handlePreviewMdLink = React.useCallback((href) => {
@@ -2544,16 +2673,11 @@ window.__ModuleLoader__.load({
             let clean = href
             let line = null
             let endLine = null
-            if (clean.startsWith('file://')) {
-              try {
-                const u = new URL(clean)
-                clean = decodeURIComponent(u.pathname)
-                const hm = (u.hash || '').match(/^#L(\d+)(?:-L?(\d+))?$/i)
-                if (hm) {
-                  line = Number(hm[1])
-                  endLine = hm[2] ? Number(hm[2]) : line
-                }
-              } catch {}
+            const parsedFile = parseFileUri(clean)
+            if (parsedFile) {
+              clean = parsedFile.path
+              line = parsedFile.line
+              endLine = parsedFile.endLine
             }
             const dir = activeTabPath ? activeTabPath.replace(/[\\/][^\\/]+$/, '') : activeCwd
             void openPreviewFile(clean, line, endLine, dir)
@@ -2586,7 +2710,7 @@ window.__ModuleLoader__.load({
                 ),
               )
             }
-            if (activeTab.kind === 'markdown' && mdMode === 'rendered') {
+            if (activeTab.kind === 'markdown' && activeMdMode === 'rendered') {
               return h(PreviewMarkdownView, {
                 tabId: activeTab.id,
                 content: activeTab.content || '',
@@ -2635,7 +2759,7 @@ window.__ModuleLoader__.load({
                   {
                     type: 'button',
                     className: 'dsh-persona-panel-btn',
-                    onClick: () => setNonce(n => n + 1),
+                    onClick: handleReload,
                   },
                   t('action.reload'),
                 ),
@@ -2660,61 +2784,69 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'dsh-persona-panel-stage' },
-                isAnalyticsRoute
-                  ? h(AnalyticsDashboard, { key: `an-${nonce}`, t, compact: false })
-                  : target && target.online === false
-                    ? h(
+                isAnalyticsRoute && h(AnalyticsDashboard, { key: `an-${nonce}`, t, compact: false }),
+                !isAnalyticsRoute &&
+                  target &&
+                  target.online === false &&
+                  h(
+                    'div',
+                    { className: 'dsh-persona-offline' },
+                    h(
+                      'div',
+                      { className: 'dsh-persona-offline-card' },
+                      h('div', { className: 'dsh-persona-offline-title' }, t('offline.title')),
+                      h('div', { className: 'dsh-persona-offline-desc' }, t('offline.desc')),
+                      target.upstreamBase &&
+                        h('div', { className: 'dsh-persona-offline-meta' }, `${t('offline.endpoint')}: ${target.upstreamBase}`),
+                      h(
                         'div',
-                        { className: 'dsh-persona-offline' },
+                        { className: 'dsh-persona-offline-actions' },
                         h(
-                          'div',
-                          { className: 'dsh-persona-offline-card' },
-                          h('div', { className: 'dsh-persona-offline-title' }, t('offline.title')),
-                          h('div', { className: 'dsh-persona-offline-desc' }, t('offline.desc')),
-                          target.upstreamBase &&
-                            h('div', { className: 'dsh-persona-offline-meta' }, `${t('offline.endpoint')}: ${target.upstreamBase}`),
-                          h(
-                            'div',
-                            { className: 'dsh-persona-offline-actions' },
-                            h(
-                              'button',
-                              {
-                                type: 'button',
-                                className: 'dsh-persona-offline-btn',
-                                'data-primary': 'true',
-                                onClick: () => setNonce(n => n + 1),
-                              },
-                              t('offline.retry'),
-                            ),
-                            h(
-                              'button',
-                              {
-                                type: 'button',
-                                className: 'dsh-persona-offline-btn',
-                                onClick: () => setSharedRoute(ANALYTICS_ROUTE, 'persona:analytics'),
-                              },
-                              t('offline.openStats'),
-                            ),
-                          ),
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-persona-offline-btn',
+                            'data-primary': 'true',
+                            onClick: () => setNonce(n => n + 1),
+                          },
+                          t('offline.retry'),
                         ),
-                      )
-                    : target && target.url
-                      ? h('iframe', {
-                          ref: iframeRef,
-                          key: `${target.url}#${nonce}`,
-                          className: 'dsh-persona-panel-frame',
-                          'data-dragging': dragging ? 'true' : 'false',
-                          src: target.url,
-                          title: t('panel.title'),
-                          allow: 'clipboard-read; clipboard-write; fullscreen',
-                        })
-                      : h('div', { className: 'dsh-persona-panel-loading', role: 'status' }, t('status.loading')),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-persona-offline-btn',
+                            onClick: () => setSharedRoute(ANALYTICS_ROUTE, 'persona:analytics'),
+                          },
+                          t('offline.openStats'),
+                        ),
+                      ),
+                    ),
+                  ),
+                target &&
+                  target.online !== false &&
+                  target.url &&
+                  h('iframe', {
+                    ref: iframeRef,
+                    key: `${target.url}#${nonce}`,
+                    className: 'dsh-persona-panel-frame',
+                    'data-dragging': dragging ? 'true' : 'false',
+                    'aria-hidden': isAnalyticsRoute ? 'true' : undefined,
+                    style: { display: isAnalyticsRoute ? 'none' : undefined },
+                    src: target.url,
+                    title: t('panel.title'),
+                    referrerPolicy: 'no-referrer',
+                    allow: 'clipboard-read; clipboard-write; fullscreen',
+                  }),
+                !isAnalyticsRoute &&
+                  (!target || (!target.url && target.online !== false)) &&
+                  h('div', { className: 'dsh-persona-panel-loading', role: 'status' }, t('status.loading')),
               ),
-              activeTab && h('div', { className: 'dsh-persona-splitter', onMouseDown: startDrag, title: '拖动调整宽度' }),
+              activeTab && h('div', { className: 'dsh-persona-splitter', onMouseDown: startDrag, title: t('preview.resizeHandle') }),
               activeTab &&
                 h(
                   'div',
-                  { className: 'dsh-persona-preview', style: { width: `${previewPct}%` } },
+                  { className: 'dsh-persona-preview', ref: previewPanelRef, tabIndex: -1, style: { width: `${previewPct}%` } },
                   tabs.length > 1 &&
                     h(
                       'div',
@@ -2763,10 +2895,10 @@ window.__ModuleLoader__.load({
                           {
                             type: 'button',
                             className: 'dsh-persona-preview-btn',
-                            'aria-pressed': mdMode === 'rendered',
-                            onClick: () => setMdMode(m => (m === 'rendered' ? 'source' : 'rendered')),
+                            'aria-pressed': activeMdMode === 'rendered',
+                            onClick: toggleActiveMdMode,
                           },
-                          mdMode === 'rendered' ? t('preview.source') : t('preview.rendered'),
+                          activeMdMode === 'rendered' ? t('preview.source') : t('preview.rendered'),
                         ),
                       h(
                         'button',
@@ -2818,6 +2950,7 @@ window.__ModuleLoader__.load({
           const [selectedKey, setSelectedKey] = React.useState(() => activeKey)
           const [busyKey, setBusyKey] = React.useState('')
           const [toastMsg, setToastMsg] = React.useState('')
+          const [visibleCount, setVisibleCount] = React.useState(SIDEBAR_PAGE_SIZE)
           const toastTimerRef = React.useRef(null)
           const mountedRef = React.useRef(true)
           const sessionsReqSeqRef = React.useRef(0)
@@ -2883,7 +3016,7 @@ window.__ModuleLoader__.load({
               assistant: Boolean(s.assistant),
               title: s.title,
               cwd: s.cwd || '',
-              workspace: s.workspace || folderName(s.cwd || ''),
+              workspace: s.workspace || folderName(s.cwd || '', t('ws.ungrouped')),
               status: s.status || 'done',
               updatedAt: Number(s.updatedAt) || 0,
               route: s.route,
@@ -3028,8 +3161,18 @@ window.__ModuleLoader__.load({
               }
               return (b.updatedAt || 0) - (a.updatedAt || 0)
             })
-            return filtered.slice(0, 80)
+            return filtered
           }, [dshList, extList, extArchived, effectiveSource, query, showArchived])
+
+          React.useEffect(() => {
+            setVisibleCount(SIDEBAR_PAGE_SIZE)
+          }, [effectiveSource, query, showArchived])
+
+          const visibleItems = React.useMemo(
+            () => merged.slice(0, visibleCount),
+            [merged, visibleCount],
+          )
+          const remainingCount = Math.max(0, merged.length - visibleItems.length)
 
           const handleOpen = (item) => {
             if (item.source === 'dsh') {
@@ -3052,7 +3195,7 @@ window.__ModuleLoader__.load({
                 const res = nextArchived
                   ? await nav.archiveDshSession(item.id, false)
                   : await nav.unarchiveDshSession(item.id)
-                if (!res?.ok) showToast(res?.error || '操作失败')
+                if (!res?.ok) showToast(res?.error || t('ws.actionFailed'))
               } else {
                 const res = await fetch(ARCHIVE_PATH, {
                   method: 'POST',
@@ -3067,13 +3210,13 @@ window.__ModuleLoader__.load({
                 })
                 const data = await res.json().catch(() => ({}))
                 if (!res.ok || !data?.ok) {
-                  showToast(data?.error || `归档失败 (HTTP ${res.status})`)
+                  showToast(data?.error || t('ws.archiveHttpError').replace('{status}', String(res.status)))
                 } else {
                   await loadExternal({ includeArchived: true })
                 }
               }
             } catch {
-              showToast('归档请求失败')
+              showToast(t('ws.archiveRequestFailed'))
             } finally {
               setBusyKey('')
             }
@@ -3087,8 +3230,6 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const badgeLabel = (src) => (src === 'dsh' ? 'DSH' : src === 'agy' ? 'AGY' : src === 'claude' ? 'Claude' : 'Codex')
-
           return h(
             'div',
             { className: 'dsh-unified-ws' },
@@ -3098,7 +3239,7 @@ window.__ModuleLoader__.load({
                 {
                   className: 'dsh-unified-ws-filter',
                   role: 'group',
-                  'aria-label': 'Source filter',
+                  'aria-label': t('ws.sourceFilter'),
                   style: { gridTemplateColumns: `repeat(${visibleSources.length}, minmax(0, 1fr))` },
                 },
                 visibleSources.map(item =>
@@ -3186,44 +3327,58 @@ window.__ModuleLoader__.load({
               offline && source !== 'dsh' && h('div', { className: 'dsh-unified-ws-notice' }, t('ws.offline')),
               merged.length === 0
                 ? h('div', { className: 'dsh-unified-ws-empty' }, showArchived ? t('ws.emptyArchived') : t('ws.empty'))
-                : merged.map((item) =>
-                    h(
-                      'div',
-                      { key: item.key, className: 'dsh-unified-ws-row-wrap' },
+                : h(
+                    React.Fragment,
+                    null,
+                    visibleItems.map((item) =>
                       h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dsh-unified-ws-row',
-                          'data-active': selectedKey === item.key ? 'true' : 'false',
-                          'data-offline': item.status === 'offline' ? 'true' : 'false',
-                          title: `${item.title}\n${item.cwd || item.workspace}`,
-                          onClick: () => handleOpen(item),
-                        },
-                        item.status === 'working' && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
-                        h('span', { className: 'dsh-unified-ws-badge', 'data-source': item.source }, badgeLabel(item.source)),
-                        h(
-                          'div',
-                          { className: 'dsh-unified-ws-row-main' },
-                          h('span', { className: 'dsh-unified-ws-row-title' }, item.title),
-                          h('span', { className: 'dsh-unified-ws-row-sub' }, item.workspace),
-                        ),
-                        h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(item.updatedAt)),
-                      ),
-                      item.canArchive &&
+                        'div',
+                        { key: item.key, className: 'dsh-unified-ws-row-wrap' },
                         h(
                           'button',
                           {
                             type: 'button',
-                            className: 'dsh-unified-ws-row-arch',
-                            disabled: busyKey === item.key,
-                            title: item.archived ? t('ws.unarchive') : t('ws.archive'),
-                            'aria-label': item.archived ? t('ws.unarchive') : t('ws.archive'),
-                            onClick: (ev) => void handleToggleArchive(ev, item),
+                            className: 'dsh-unified-ws-row',
+                            'data-active': selectedKey === item.key ? 'true' : 'false',
+                            'data-offline': item.status === 'offline' ? 'true' : 'false',
+                            title: `${item.title}\n${item.cwd || item.workspace}`,
+                            onClick: () => handleOpen(item),
                           },
-                          item.archived ? '↩' : '▤',
+                          item.status === 'working' && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                          h('span', { className: 'dsh-unified-ws-badge', 'data-source': item.source }, formatSourceLabel(item.source)),
+                          h(
+                            'div',
+                            { className: 'dsh-unified-ws-row-main' },
+                            h('span', { className: 'dsh-unified-ws-row-title' }, item.title),
+                            h('span', { className: 'dsh-unified-ws-row-sub' }, item.workspace),
+                          ),
+                          h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(item.updatedAt, t)),
                         ),
+                        item.canArchive &&
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'dsh-unified-ws-row-arch',
+                              disabled: busyKey === item.key,
+                              title: item.archived ? t('ws.unarchive') : t('ws.archive'),
+                              'aria-label': item.archived ? t('ws.unarchive') : t('ws.archive'),
+                              onClick: (ev) => void handleToggleArchive(ev, item),
+                            },
+                            item.archived ? '↩' : '▤',
+                          ),
+                      ),
                     ),
+                    remainingCount > 0 &&
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-unified-ws-loadmore',
+                          onClick: () => setVisibleCount(c => c + SIDEBAR_PAGE_SIZE),
+                        },
+                        t('ws.loadMore').replace('{remaining}', String(remainingCount)),
+                      ),
                   ),
             ),
           )
@@ -3298,16 +3453,18 @@ window.__ModuleLoader__.load({
           ),
         )
 
-        // Default landing on startup: open Persona Main Session only when local Persona is online
+        // Default landing on startup: open Persona Main Session only when enabled, online, and user has not navigated
         ctx.effect(() => {
+          if (!isAutoLandingEnabled() || userNavigated) return () => {}
           let cancelled = false
           const timer = window.setTimeout(async () => {
+            if (cancelled || userNavigated || !isAutoLandingEnabled()) return
             try {
               const res = await fetch(SESSIONS_PATH, { credentials: 'same-origin', cache: 'no-store' })
               if (!res.ok) return
               const data = await res.json()
-              if (!cancelled && data?.online === true) {
-                openExternalSession('/', 'persona:main')
+              if (!cancelled && !userNavigated && isAutoLandingEnabled() && data?.online === true) {
+                openExternalSession('/', 'persona:main', '', { userInitiated: false })
               }
             } catch {}
           }, 0)
