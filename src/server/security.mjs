@@ -99,6 +99,26 @@ export function validateExternalBase(rawExternalBase, cfgBaseUrl) {
   return { ok: true, baseUrl: parsed.origin }
 }
 
+export function validateReadRequest(request) {
+  const secFetchSite = String(request?.headers?.get?.('sec-fetch-site') || '').trim().toLowerCase()
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return { ok: false, status: 403, error: '拒绝跨站读取请求' }
+  }
+  const originHeader = String(request?.headers?.get?.('origin') || '').trim()
+  if (originHeader) {
+    let requestOrigin = ''
+    try {
+      requestOrigin = new URL(request.url).origin
+    } catch {
+      requestOrigin = ''
+    }
+    if (!requestOrigin || originHeader !== requestOrigin) {
+      return { ok: false, status: 403, error: '拒绝非同源读取请求' }
+    }
+  }
+  return { ok: true }
+}
+
 export function validateWriteRequest(request) {
   const contentType = String(request.headers.get('content-type') || '').toLowerCase()
   if (!contentType.includes('application/json')) {

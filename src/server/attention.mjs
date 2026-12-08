@@ -1,0 +1,666 @@
+import {
+  DEFAULT_ATTENTION_CACHE_TTL_MS,
+  DEFAULT_MACHINE_ID,
+  classifySource,
+  folderName,
+} from './constants.mjs'
+import { readLocalPersonaConfig } from './config.mjs'
+import { extractErrorCode, logWarn } from './logger.mjs'
+
+const STAGE_PROGRESS = {
+  plan: 15,
+  develop: 45,
+  review: 70,
+  merge: 82,
+  deploy: 92,
+  verify: 96,
+}
+
+const attentionCache = new Map()
+
+export function clearAttentionCache() {
+  attentionCache.clear()
+}
+
+function parseTimestamp(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    const ms = Date.parse(value)
+    if (Number.isFinite(ms)) return ms
+  }
+  return 0
+}
+
+function clipText(value, maxLen = 200) {
+  if (typeof value !== 'string') return ''
+  const compact = value.replace(/\s+/g, ' ').trim()
+  if (!compact) return ''
+  return compact.length > maxLen ? `${compact.slice(0, maxLen - 1)}…` : compact
+}
+
+function computeTodoProgress(todo) {
+  if (todo?.done_at) return 100
+  const child = todo?.child_summary
+  if (child && typeof child.total === 'number' && child.total > 0) {
+    const done = typeof child.done === 'number' ? child.done : 0
+    return Math.max(0, Math.min(100, Math.round((done / child.total) * 100)))
+  }
+  const stage = typeof todo?.stage === 'string' ? todo.stage.trim().toLowerCase() : ''
+  if (stage && stage in STAGE_PROGRESS) {
+    return todo?.stage_done ? 100 : STAGE_PROGRESS[stage]
+  }
+  return null
+}
+
+function todoNeedsAttention(todo) {
+  if (!todo || todo.done_at || todo.cancelled_at) return null
+  if (todo.ask) {
+    const reason = clipText(todo.ask.question || todo.ask.summary || todo.ask.reason || '', 140)
+    return { kind: 'todo-ask', reason }
+  }
+  if (todo.decision_review && !todo.decision_review.dismissal_id) {
+    return { kind: 'todo-review', reason: clipText(todo.notes_preview || '', 140) }
+  }
+  const primaryWait = todo.primary_wait || todo.wait
+  if (primaryWait && (primaryWait.owner === true || primaryWait.who === 'owner' || primaryWait.kind === 'owner' || primaryWait.kind === 'approval' || primaryWait.kind === 'decision')) {
+    return { kind: 'todo-wait', reason: clipText(primaryWait.reason || primaryWait.summary || primaryWait.label || '', 140) }
+  }
+  if (todo.orphaned || todo.start_error) {
+    return { kind: 'todo-blocked', reason: clipText(todo.start_error || todo.orphaned?.reason || '', 140) }
+  }
+  return null
+}
+
+function pickTodoRoute(todo) {
+  const id = typeof todo?.id === 'string' ? todo.id.trim() : ''
+  const todoRoute = id ? `/todos/${encodeURIComponent(id)}` : '/todos'
+  const agents = Array.isArray(todo?.agents) ? todo.agents : []
+  const activeAgent = agents.find(a => a && !a.released_at && !a.dismissed_at && a.session_id)
+  const sessionRoute = activeAgent
+    ? `/s/${encodeURIComponent(activeAgent.machine_id || DEFAULT_MACHINE_ID)}/${encodeURIComponent(activeAgent.session_id)}`
+    : ''
+  return { todoRoute, sessionRoute, activeAgent }
+}
+
+async function fetchJsonSafe(fetchImpl, url, headers, timeoutMs, stage, route, options) {
+  const startedAt = Date.now()
+  try {
+    const res = await fetchImpl(url, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    const latencyMs = Math.max(0, Date.now() - startedAt)
+    if (!res.ok) {
+      logWarn(stage, `Upstream ${route} returned non-OK status`, { route, status: res.status }, options)
+      return { ok: false, status: res.status, latencyMs, data: null, error: `http-${res.status}` }
+    }
+    const data = await res.json().catch(() => null)
+    return { ok: true, status: res.status, latencyMs, data }
+  } catch (err) {
+    const latencyMs = Math.max(0, Date.now() - startedAt)
+    const code = extractErrorCode(err)
+    logWarn(stage, `Failed to fetch ${route}`, { route, code }, options)
+    return {
+      ok: false,
+      status: 0,
+      latencyMs,
+      data: null,
+      error: err?.name === 'TimeoutError' ? 'timeout' : 'offline',
+    }
+  }
+}
+
+function normalizeAttentionPayload({
+  cfg,
+  now,
+  healthRes,
+  machinesRes,
+  interactionsRes,
+  todosRes,
+  inboxRes,
+  sessionsRes,
+  proxyOnline,
+  tracker,
+}) {
+  const needsYou = []
+  const activeTasks = []
+  const recentDeliveries = []
+  const seenSessionRoutes = new Set()
+
+  // 1. Pending Interactions (approvals / permissions / questions / plans)
+  const rawInteractions = Array.isArray(interactionsRes?.data?.interactions)
+    ? interactionsRes.data.interactions
+    : []
+  for (const ix of rawInteractions) {
+    if (!ix || !ix.id || ix.mirror_of) continue
+    const title = clipText(ix.task_title || ix.session_title || ix.tool_name || ix.id, 120)
+    const summary = clipText(
+      ix.summary ||
+        (Array.isArray(ix.questions) && ix.questions[0]?.question) ||
+        ix.tool_name ||
+        '',
+      160,
+    )
+    const route = `/requests/${encodeURIComponent(ix.id)}`
+    needsYou.push({
+      id: `ix:${ix.id}`,
+      rawId: ix.id,
+      kind: 'interaction',
+      subkind: typeof ix.kind === 'string' ? ix.kind : 'permission',
+      urgent: ix.kind === 'permission' || ix.outward_write === true,
+      title,
+      summary,
+      project: folderName(ix.cwd || '', ''),
+      source: typeof ix.agent === 'string' && ix.agent ? ix.agent : 'persona',
+      route,
+      updatedAt: parseTimestamp(ix.created_at),
+    })
+  }
+
+  // 2. Todos -> NeedsYou / ActiveTasks / RecentDeliveries
+  const rawTodos = Array.isArray(todosRes?.data?.todos) ? todosRes.data.todos : []
+  for (const todo of rawTodos) {
+    if (!todo || !todo.id) continue
+    const title = clipText(todo.title || todo.id, 120)
+    const project = clipText(todo.project || todo.effective_direction_name || '', 48)
+    const { todoRoute, sessionRoute, activeAgent } = pickTodoRoute(todo)
+    const updatedAt = parseTimestamp(todo.updated_at || todo.created_at)
+
+    if (todo.cancelled_at) continue
+
+    if (todo.done_at) {
+      const doneAt = parseTimestamp(todo.done_at) || updatedAt
+      const summary = clipText(
+        todo.done_reason ||
+          todo.result_report?.summary ||
+          todo.notes_preview ||
+          '',
+        180,
+      )
+      recentDeliveries.push({
+        id: `todo:${todo.id}`,
+        rawId: todo.id,
+        title,
+        project,
+        summary,
+        prUrl: typeof todo.pr_url === 'string' ? todo.pr_url : '',
+        doneBy: typeof todo.done_by === 'string' ? todo.done_by : '',
+        route: todoRoute,
+        doneAt,
+      })
+      continue
+    }
+
+    const attn = todoNeedsAttention(todo)
+    if (attn) {
+      needsYou.push({
+        id: `todo-attn:${todo.id}`,
+        rawId: todo.id,
+        kind: 'todo',
+        subkind: attn.kind,
+        urgent: todo.priority === 'high' || attn.kind === 'todo-ask',
+        title,
+        summary: attn.reason || clipText(todo.notes_preview || '', 140),
+        project,
+        source: 'persona',
+        route: todoRoute,
+        updatedAt,
+      })
+    }
+
+    const progress = computeTodoProgress(todo)
+    const hasLiveAgent = Boolean(activeAgent)
+    const status = attn
+      ? 'waiting'
+      : hasLiveAgent || todo.stage
+        ? 'working'
+        : 'open'
+
+    if (sessionRoute) seenSessionRoutes.add(sessionRoute)
+
+    activeTasks.push({
+      id: `todo:${todo.id}`,
+      rawId: todo.id,
+      kind: 'todo',
+      title,
+      project: project || (activeAgent?.cwd ? folderName(activeAgent.cwd, '') : ''),
+      status,
+      stage: typeof todo.stage === 'string' ? todo.stage : '',
+      progress,
+      priority: typeof todo.priority === 'string' ? todo.priority : '',
+      source: activeAgent?.agent ? (classifySource({ agent: activeAgent.agent }, { includePersona: false }) || 'persona') : 'persona',
+      cwd: activeAgent?.cwd || '',
+      route: todoRoute,
+      sessionRoute,
+      updatedAt,
+    })
+  }
+
+  // 3. Inbox -> Actionable / Urgent items into NeedsYou
+  const rawInbox = Array.isArray(inboxRes?.data?.items) ? inboxRes.data.items : []
+  for (const item of rawInbox) {
+    if (!item || !item.id || item.done_at) continue
+    const isAction = item.status === 'action' || item.tier === 'action' || item.urgent === true
+    if (!isAction) continue
+    const title = clipText(item.title || item.where || item.sender || item.id, 120)
+    const summary = clipText(item.summary || item.recap || item.preview || '', 160)
+    const route = `/inbox/${encodeURIComponent(item.id)}${item.manager ? `?manager=${encodeURIComponent(item.manager)}` : ''}`
+    needsYou.push({
+      id: `inbox:${item.id}`,
+      rawId: item.id,
+      kind: 'inbox',
+      subkind: typeof item.kind === 'string' ? item.kind : 'message',
+      urgent: Boolean(item.urgent),
+      title,
+      summary,
+      project: clipText(item.where || item.account_name || '', 48),
+      source: typeof item.source === 'string' ? item.source : 'inbox',
+      route,
+      updatedAt: parseTimestamp(item.updated_at || item.started_at),
+    })
+  }
+
+  // 4. Sessions -> mainWorking + active external agent sessions not already linked to a todo
+  const rawSessions = Array.isArray(sessionsRes?.data?.sessions) ? sessionsRes.data.sessions : []
+  if (tracker && rawSessions.length > 0) {
+    tracker.ingestRawSessions(rawSessions)
+  }
+  let mainWorking = false
+  const engineCounts = { persona: 0, agy: 0, codex: 0, claude: 0 }
+  for (const s of rawSessions) {
+    if (!s || !s.session_id || s.archived === true) continue
+    const rawTitle = typeof s.title === 'string' ? s.title.trim() : ''
+    if (s.assistant === true && rawTitle === 'Persona') {
+      if (s.status === 'working') mainWorking = true
+      engineCounts.persona += 1
+      continue
+    }
+    const src = classifySource(s, { includePersona: true })
+    if (src && src in engineCounts) engineCounts[src] += 1
+    const isActive = s.status === 'working' || s.status === 'waiting'
+    if (!isActive) continue
+    const machineId = typeof s.machine_id === 'string' && s.machine_id ? s.machine_id : DEFAULT_MACHINE_ID
+    const route = s.assistant === true
+      ? `/persona/${encodeURIComponent(s.session_id)}`
+      : `/s/${encodeURIComponent(machineId)}/${encodeURIComponent(s.session_id)}`
+    if (seenSessionRoutes.has(route)) continue
+    const cwd = typeof s.workspace_cwd === 'string' && s.workspace_cwd
+      ? s.workspace_cwd
+      : (typeof s.cwd === 'string' ? s.cwd : '')
+    activeTasks.push({
+      id: `session:${machineId}:${s.session_id}`,
+      rawId: s.session_id,
+      kind: 'session',
+      title: clipText(rawTitle || s.session_id.slice(0, 20), 120),
+      project: folderName(cwd, ''),
+      status: s.status === 'waiting' ? 'waiting' : 'working',
+      stage: '',
+      progress: null,
+      priority: '',
+      source: src || 'persona',
+      cwd,
+      route,
+      sessionRoute: route,
+      updatedAt: parseTimestamp(s.updated_at || s.seen_at),
+    })
+  }
+
+  // Sort lists
+  needsYou.sort((a, b) => {
+    const au = a.urgent ? 1 : 0
+    const bu = b.urgent ? 1 : 0
+    if (au !== bu) return bu - au
+    const ak = a.kind === 'interaction' ? 2 : a.kind === 'todo' ? 1 : 0
+    const bk = b.kind === 'interaction' ? 2 : b.kind === 'todo' ? 1 : 0
+    if (ak !== bk) return bk - ak
+    return (b.updatedAt || 0) - (a.updatedAt || 0)
+  })
+
+  activeTasks.sort((a, b) => {
+    const rank = (st) => (st === 'working' ? 2 : st === 'waiting' ? 1 : 0)
+    const diff = rank(b.status) - rank(a.status)
+    if (diff !== 0) return diff
+    return (b.updatedAt || 0) - (a.updatedAt || 0)
+  })
+
+  recentDeliveries.sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0))
+
+  // 5. Health & Machines summary
+  const rawMachines = Array.isArray(machinesRes?.data?.machines) ? machinesRes.data.machines : []
+  const onlineMachines = rawMachines.filter(m => m && m.online === true)
+  const detectedEngines = new Set()
+  let minRttMs = null
+  for (const m of onlineMachines) {
+    if (typeof m.route?.rtt_ms === 'number' && Number.isFinite(m.route.rtt_ms)) {
+      minRttMs = minRttMs === null ? m.route.rtt_ms : Math.min(minRttMs, m.route.rtt_ms)
+    }
+    if (Array.isArray(m.engines)) {
+      for (const eng of m.engines) {
+        if (eng?.available && eng?.id) detectedEngines.add(String(eng.id))
+      }
+    }
+  }
+  const hubOnline = Boolean(healthRes?.ok || sessionsRes?.ok || todosRes?.ok)
+  const health = {
+    online: hubOnline,
+    authenticated: cfg.token !== null,
+    status: hubOnline ? 'online' : 'offline',
+    hubName: typeof healthRes?.data?.hub_name === 'string' ? healthRes.data.hub_name : '',
+    hubVersion: typeof healthRes?.data?.version === 'string' ? healthRes.data.version : '',
+    latencyMs: healthRes?.ok ? healthRes.latencyMs : (sessionsRes?.ok ? sessionsRes.latencyMs : null),
+    rttMs: minRttMs,
+    proxyOnline: proxyOnline !== false,
+    onlineMachines: onlineMachines.length,
+    totalMachines: rawMachines.length,
+    detectedEngines: Array.from(detectedEngines),
+    activeEngines: engineCounts,
+    mainWorking,
+    baseUrl: cfg.baseUrl,
+  }
+
+  return {
+    ok: true,
+    stale: false,
+    updatedAt: now,
+    cachedAt: now,
+    mainWorking,
+    counts: {
+      needsYou: needsYou.length,
+      activeTasks: activeTasks.length,
+      recentDeliveries: Math.min(recentDeliveries.length, 15),
+    },
+    needsYou: needsYou.slice(0, 30),
+    activeTasks: activeTasks.slice(0, 30),
+    recentDeliveries: recentDeliveries.slice(0, 15),
+    health,
+  }
+}
+
+export async function getAttentionSnapshot(options = {}) {
+  const cfg = options.config || await readLocalPersonaConfig()
+  const now = typeof options.now === 'number' ? options.now : Date.now()
+  const cacheTtlMs = typeof options.cacheTtlMs === 'number' && options.cacheTtlMs >= 0
+    ? options.cacheTtlMs
+    : DEFAULT_ATTENTION_CACHE_TTL_MS
+  const bypassCache = options.bypassCache === true
+  const cacheKey = cfg.baseUrl || 'default'
+
+  if (cfg.remoteBlocked) {
+    return {
+      ok: true,
+      stale: false,
+      updatedAt: now,
+      cachedAt: null,
+      mainWorking: false,
+      counts: { needsYou: 0, activeTasks: 0, recentDeliveries: 0 },
+      needsYou: [],
+      activeTasks: [],
+      recentDeliveries: [],
+      health: {
+        online: false,
+        authenticated: false,
+        status: 'blocked',
+        hubName: '',
+        hubVersion: '',
+        latencyMs: null,
+        rttMs: null,
+        proxyOnline: options.proxyOnline !== false,
+        onlineMachines: 0,
+        totalMachines: 0,
+        detectedEngines: [],
+        activeEngines: { persona: 0, agy: 0, codex: 0, claude: 0 },
+        mainWorking: false,
+        baseUrl: cfg.baseUrl,
+        error: 'remote-upstream-blocked',
+      },
+    }
+  }
+
+  if (cfg.token === null) {
+    return {
+      ok: true,
+      stale: false,
+      updatedAt: now,
+      cachedAt: null,
+      mainWorking: false,
+      counts: { needsYou: 0, activeTasks: 0, recentDeliveries: 0 },
+      needsYou: [],
+      activeTasks: [],
+      recentDeliveries: [],
+      health: {
+        online: false,
+        authenticated: false,
+        status: 'unauthenticated',
+        hubName: '',
+        hubVersion: '',
+        latencyMs: null,
+        rttMs: null,
+        proxyOnline: options.proxyOnline !== false,
+        onlineMachines: 0,
+        totalMachines: 0,
+        detectedEngines: [],
+        activeEngines: { persona: 0, agy: 0, codex: 0, claude: 0 },
+        mainWorking: false,
+        baseUrl: cfg.baseUrl,
+        error: 'unauthenticated',
+      },
+    }
+  }
+
+  const cached = attentionCache.get(cacheKey)
+  if (!bypassCache && cached && cacheTtlMs > 0 && now - cached.fetchedAt < cacheTtlMs) {
+    return cached.snapshot
+  }
+
+  const fetchImpl = options.fetchImpl || fetch
+  const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : 4_000
+  const authHeaders = { authorization: `Bearer ${cfg.token}`, accept: 'application/json' }
+  const plainHeaders = { accept: 'application/json' }
+
+  const [healthRes, machinesRes, interactionsRes, todosRes, inboxRes, sessionsRes] = await Promise.all([
+    fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/health`, plainHeaders, Math.min(timeoutMs, 2_000), 'attention.health', '/api/v1/health', options),
+    fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/machines`, authHeaders, timeoutMs, 'attention.machines', '/api/v1/machines', options),
+    fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/interactions`, authHeaders, timeoutMs, 'attention.interactions', '/api/v1/interactions', options),
+    fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/todos?closed_limit=50&fields=list`, authHeaders, timeoutMs, 'attention.todos', '/api/v1/todos', options),
+    fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/inbox?sources=all&folded=omit`, authHeaders, timeoutMs, 'attention.inbox', '/api/v1/inbox', options),
+    fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/sessions`, authHeaders, timeoutMs, 'attention.sessions', '/api/v1/sessions', options),
+  ])
+
+  const anyOnline = Boolean(healthRes.ok || sessionsRes.ok || todosRes.ok || machinesRes.ok)
+
+  if (!anyOnline) {
+    const errorCode = healthRes.error || sessionsRes.error || 'offline'
+    if (cached?.snapshot) {
+      return {
+        ...cached.snapshot,
+        stale: true,
+        updatedAt: now,
+        cachedAt: cached.snapshot.cachedAt || cached.fetchedAt,
+        health: {
+          ...cached.snapshot.health,
+          online: false,
+          status: 'offline',
+          latencyMs: null,
+          proxyOnline: options.proxyOnline !== false,
+          error: errorCode,
+        },
+      }
+    }
+    return {
+      ok: true,
+      stale: false,
+      updatedAt: now,
+      cachedAt: null,
+      mainWorking: false,
+      counts: { needsYou: 0, activeTasks: 0, recentDeliveries: 0 },
+      needsYou: [],
+      activeTasks: [],
+      recentDeliveries: [],
+      health: {
+        online: false,
+        authenticated: true,
+        status: 'offline',
+        hubName: '',
+        hubVersion: '',
+        latencyMs: null,
+        rttMs: null,
+        proxyOnline: options.proxyOnline !== false,
+        onlineMachines: 0,
+        totalMachines: 0,
+        detectedEngines: [],
+        activeEngines: { persona: 0, agy: 0, codex: 0, claude: 0 },
+        mainWorking: false,
+        baseUrl: cfg.baseUrl,
+        error: errorCode,
+      },
+    }
+  }
+
+  const snapshot = normalizeAttentionPayload({
+    cfg,
+    now,
+    healthRes,
+    machinesRes,
+    interactionsRes,
+    todosRes,
+    inboxRes,
+    sessionsRes,
+    proxyOnline: options.proxyOnline,
+    tracker: options.tracker || null,
+  })
+
+  attentionCache.set(cacheKey, { fetchedAt: now, snapshot })
+  return snapshot
+}
+
+export function buildPromoteDraft(payload = {}) {
+  const title = clipText(payload?.title || '', 160) || 'DSH Promoted Task'
+  const cwd = typeof payload?.cwd === 'string' ? payload.cwd.trim().slice(0, 512) : ''
+  const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim().slice(0, 128) : ''
+  const summary = typeof payload?.summary === 'string' ? payload.summary.trim().slice(0, 2_000) : ''
+  const rawMessages = Array.isArray(payload?.messages) ? payload.messages.slice(-6) : []
+
+  const lines = [
+    `# ${title}`,
+    '',
+    '- Source: DSH Quick Chat',
+  ]
+  if (cwd) lines.push(`- Working Directory: \`${cwd}\``)
+  if (sessionId) lines.push(`- DSH Session ID: \`${sessionId}\``)
+  if (summary) {
+    lines.push('', '## Context Summary', summary)
+  }
+  const cleanMsgs = []
+  for (const m of rawMessages) {
+    if (!m || typeof m !== 'object') continue
+    const role = typeof m.role === 'string' && m.role.trim() ? m.role.trim().slice(0, 24) : 'note'
+    const text = clipText(typeof m.text === 'string' ? m.text : (typeof m.content === 'string' ? m.content : ''), 400)
+    if (text) cleanMsgs.push(`- **${role}**: ${text}`)
+  }
+  if (cleanMsgs.length > 0) {
+    lines.push('', '## Recent Turns', ...cleanMsgs)
+  }
+  return {
+    title,
+    cwd,
+    sessionId,
+    draftPrompt: lines.join('\n'),
+  }
+}
+
+export async function promoteDshSession(payload = {}, options = {}) {
+  const { title, cwd, sessionId, draftPrompt } = buildPromoteDraft(payload)
+  const requestedMode = payload?.mode === 'chat' ? 'chat' : 'todo'
+  const cfg = options.config || await readLocalPersonaConfig()
+
+  if (cfg.remoteBlocked) {
+    return {
+      ok: false,
+      status: 403,
+      error: '已阻止非本机 Persona 上游地址',
+      draftPrompt,
+    }
+  }
+
+  if (requestedMode === 'chat' || cfg.token === null) {
+    return {
+      ok: true,
+      status: 200,
+      mode: 'draft',
+      route: '/persona/new',
+      title,
+      cwd,
+      sessionId,
+      draftPrompt,
+      fallbackReason: cfg.token === null ? 'unauthenticated' : 'chat-mode',
+    }
+  }
+
+  const fetchImpl = options.fetchImpl || fetch
+  const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : 5_000
+  try {
+    const res = await fetchImpl(`${cfg.baseUrl}/api/v1/todos`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${cfg.token}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({
+        title,
+        notes: draftPrompt,
+        plan: { item_type: 'task' },
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (res.ok) {
+      const data = await res.json().catch(() => null)
+      const todoId = typeof data?.todo?.id === 'string'
+        ? data.todo.id
+        : (typeof data?.id === 'string' ? data.id : '')
+      clearAttentionCache()
+      return {
+        ok: true,
+        status: 200,
+        mode: 'todo',
+        todoId,
+        route: todoId ? `/todos/${encodeURIComponent(todoId)}` : '/todos',
+        title,
+        cwd,
+        sessionId,
+        draftPrompt,
+      }
+    }
+    logWarn('attention.promote', 'Upstream POST /api/v1/todos returned non-OK status, falling back to draft', {
+      route: '/api/v1/todos',
+      status: res.status,
+    }, options)
+    return {
+      ok: true,
+      status: 200,
+      mode: 'draft',
+      route: '/persona/new',
+      title,
+      cwd,
+      sessionId,
+      draftPrompt,
+      fallbackReason: `http-${res.status}`,
+    }
+  } catch (err) {
+    logWarn('attention.promote', 'POST /api/v1/todos failed, falling back to draft', {
+      route: '/api/v1/todos',
+      code: extractErrorCode(err),
+    }, options)
+    return {
+      ok: true,
+      status: 200,
+      mode: 'draft',
+      route: '/persona/new',
+      title,
+      cwd,
+      sessionId,
+      draftPrompt,
+      fallbackReason: err?.name === 'TimeoutError' ? 'timeout' : 'offline',
+    }
+  }
+}

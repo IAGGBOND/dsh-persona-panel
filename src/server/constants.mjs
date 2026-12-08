@@ -8,6 +8,8 @@ export const FILE_PATH = '/api/dsh-persona-panel/file'
 export const TELEMETRY_PATH = '/api/dsh-persona-panel/telemetry'
 export const ARCHIVE_PATH = '/api/dsh-persona-panel/archive'
 export const ANALYTICS_PATH = '/api/dsh-persona-panel/analytics'
+export const ATTENTION_PATH = '/api/dsh-persona-panel/attention'
+export const PROMOTE_PATH = '/api/dsh-persona-panel/promote'
 
 export const DEFAULT_UPSTREAM_HOST = '127.0.0.1'
 export const DEFAULT_UPSTREAM_PORT = 18660
@@ -33,6 +35,7 @@ export const DEFAULT_PROXY_HTTP_TIMEOUT_MS = 30_000
 export const DEFAULT_PROXY_WS_CONNECT_TIMEOUT_MS = 15_000
 export const DEFAULT_PROXY_WS_IDLE_TIMEOUT_MS = 300_000
 export const DEFAULT_HUB_CONFIG_CACHE_TTL_MS = 2_000
+export const DEFAULT_ATTENTION_CACHE_TTL_MS = 5_000
 export const MAX_PARSE_CACHE_ENTRIES = 32
 
 export const IMAGE_MIME = new Map([

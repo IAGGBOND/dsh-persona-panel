@@ -1,10 +1,12 @@
 import {
   ANALYTICS_PATH,
   ARCHIVE_PATH,
+  ATTENTION_PATH,
   DEFAULT_MACHINE_ID,
   FILE_PATH,
   LAUNCH_PATH,
   PLUGIN_NAME,
+  PROMOTE_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
   SESSIONS_PATH,
   TELEMETRY_PATH,
@@ -17,6 +19,7 @@ import {
   normalizeHttpOrigin,
   parsePersonaUrl,
   validateExternalBase,
+  validateReadRequest,
   validateWriteRequest,
 } from './src/server/security.mjs'
 import {
@@ -44,6 +47,12 @@ import {
   buildCrossEngineAnalytics,
   clearAnalyticsCache,
 } from './src/server/analytics.mjs'
+import {
+  buildPromoteDraft,
+  clearAttentionCache,
+  getAttentionSnapshot,
+  promoteDshSession,
+} from './src/server/attention.mjs'
 import { startGlassProxy } from './src/server/proxy.mjs'
 import {
   isSensitivePath,
@@ -61,6 +70,8 @@ export {
   TELEMETRY_PATH,
   ARCHIVE_PATH,
   ANALYTICS_PATH,
+  ATTENTION_PATH,
+  PROMOTE_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
   classifySource,
   folderName,
@@ -69,6 +80,7 @@ export {
   formatHostHeader,
   parsePersonaUrl,
   validateExternalBase,
+  validateReadRequest,
   validateWriteRequest,
   clearPersonaConfigCache,
   readLocalPersonaConfig,
@@ -83,6 +95,10 @@ export {
   togglePersonaArchive,
   clearAnalyticsCache,
   buildCrossEngineAnalytics,
+  clearAttentionCache,
+  getAttentionSnapshot,
+  buildPromoteDraft,
+  promoteDshSession,
   startGlassProxy,
   isSensitivePath,
   resolveAllowedRoots,
@@ -270,6 +286,71 @@ export function apply(ctx) {
           },
         }),
       'dsh-persona-panel: analytics route',
+    )
+
+    scoped.effect(
+      () =>
+        register.call(connection.fetch, {
+          path: ATTENTION_PATH,
+          methods: ['GET'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            const readCheck = validateReadRequest(request)
+            if (!readCheck.ok) {
+              return Response.json(
+                { ok: false, error: readCheck.error },
+                { status: readCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+            const url = new URL(request.url)
+            const bypassCache = url.searchParams.get('fresh') === '1'
+            const proxyPort = await proxy.getPort()
+            const data = await getAttentionSnapshot({
+              bypassCache,
+              proxyOnline: proxyPort !== null,
+              tracker,
+            })
+            return Response.json(data, { headers: { 'cache-control': 'no-store' } })
+          },
+        }),
+      'dsh-persona-panel: attention route',
+    )
+
+    scoped.effect(
+      () =>
+        register.call(connection.fetch, {
+          path: PROMOTE_PATH,
+          methods: ['POST'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            const writeCheck = validateWriteRequest(request)
+            if (!writeCheck.ok) {
+              return Response.json(
+                { ok: false, error: writeCheck.error },
+                { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+            let body = null
+            try {
+              body = await request.json()
+            } catch (err) {
+              logWarn('route.promote', 'Rejected malformed JSON body on promote route', {
+                route: PROMOTE_PATH,
+                code: extractErrorCode(err),
+              })
+              return Response.json(
+                { ok: false, error: '无效的 JSON 请求体' },
+                { status: 400, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+            const result = await promoteDshSession(body || {})
+            return Response.json(result, {
+              status: result.status || (result.ok ? 200 : 500),
+              headers: { 'cache-control': 'no-store' },
+            })
+          },
+        }),
+      'dsh-persona-panel: promote route',
     )
 
     scoped.effect(

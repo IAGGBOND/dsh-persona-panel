@@ -13,9 +13,12 @@ window.__ModuleLoader__.load({
     const TELEMETRY_PATH = '/api/dsh-persona-panel/telemetry'
     const ARCHIVE_PATH = '/api/dsh-persona-panel/archive'
     const ANALYTICS_PATH = '/api/dsh-persona-panel/analytics'
+    const ATTENTION_PATH = '/api/dsh-persona-panel/attention'
+    const PROMOTE_PATH = '/api/dsh-persona-panel/promote'
     const ANALYTICS_ROUTE = '/__analytics__'
     const ROUTE_STORAGE_KEY = 'dsh-persona-panel:route'
     const SOURCE_STORAGE_KEY = 'dsh-persona-panel:source'
+    const SIDEBAR_MODE_KEY = 'dsh-persona-panel:sidebar-mode'
     const PREVIEW_WIDTH_KEY = 'dsh-persona-panel:preview-width'
     const AUTO_LANDING_KEY = 'dsh-persona-panel:auto-landing'
     const SIDEBAR_PAGE_SIZE = 80
@@ -132,6 +135,60 @@ window.__ModuleLoader__.load({
         'an.colTps': '平均 tok/s',
         'an.colOut': '总产出',
         'an.colCtx': '平均上下文',
+        'att.modeDispatch': '注意力调度',
+        'att.modeWorkspaces': '工作区',
+        'att.heroTitle': 'Persona 指挥台',
+        'att.heroOnline': '在线',
+        'att.heroStale': '离线缓存',
+        'att.heroOffline': '未连接',
+        'att.heroActive': '进行中 {n}',
+        'att.heroNeeds': '需要你 {n}',
+        'att.heroEnterMain': '进入主对话',
+        'att.secNeeds': '需要你',
+        'att.secTasks': '长任务 · 进行中',
+        'att.secQuick': '快问 · 今天',
+        'att.secDeliveries': '最近完成',
+        'att.emptyNeeds': '当前无待确认项',
+        'att.emptyTasks': '暂无进行中的长任务',
+        'att.emptyQuick': '今天暂无本地快问',
+        'att.emptyDeliveries': '暂无近期已完成交付',
+        'att.kindInteraction': '审批',
+        'att.kindInbox': '收件箱',
+        'att.kindTodo': '待拍板',
+        'att.statusWorking': '运行中',
+        'att.statusWaiting': '等你',
+        'att.statusOpen': '排队',
+        'att.promote': '升级为 Persona 长任务',
+        'att.promoteBusy': '正在升级…',
+        'att.promoteTodoOk': '已创建 Persona 长任务并跳转',
+        'att.promoteDraftOk': '已生成任务草稿并复制到剪贴板',
+        'att.promoteFailed': '升级为长任务失败',
+        'att.insertToDsh': '引用结论到 DSH 对话',
+        'att.insertedToDsh': '已插入结论到当前 DSH 输入框',
+        'att.copiedDelivery': '已复制交付摘要与链接',
+        'att.workspacesEmpty': '暂无本地工作区会话',
+        'home.title': '行动指挥台',
+        'home.needsTitle': '需要你拍板',
+        'home.tasksTitle': '长任务实时看板',
+        'home.launchTitle': '双轨快速发起',
+        'home.launchDsh': '开 DSH 快问',
+        'home.launchPersona': '派发 Persona 长任务',
+        'home.launchPlaceholder': '输入长任务目标，回车直接派发给 Persona…',
+        'home.launchSubmit': '派发',
+        'home.deliveriesTitle': '最近交付回流',
+        'home.healthHub': 'Persona Hub',
+        'home.healthProxy': '本地代理',
+        'home.healthMachines': '在线机器',
+        'home.healthEngines': '活跃引擎',
+        'home.healthLatency': '{ms}ms',
+        'home.healthOk': '正常',
+        'home.healthDown': '离线',
+        'home.healthStale': '缓存降级',
+        'home.telemetryToggle': '跨引擎 Token / TPS / 性能统计',
+        'home.telemetryExpand': '展开第二屏统计',
+        'home.telemetryCollapse': '收起统计',
+        'home.widgetCommandTitle': 'Persona 行动指挥台',
+        'home.widgetCommandDesc': '第一屏：需要你拍板、长任务实时看板、双轨快速发起与系统健康；第二屏：可折叠跨引擎统计。',
       },
       en: {
         'panel.title': 'Persona',
@@ -225,6 +282,60 @@ window.__ModuleLoader__.load({
         'an.colTps': 'Avg tok/s',
         'an.colOut': 'Output',
         'an.colCtx': 'Avg Context',
+        'att.modeDispatch': 'Attention',
+        'att.modeWorkspaces': 'Workspaces',
+        'att.heroTitle': 'Persona Command',
+        'att.heroOnline': 'Online',
+        'att.heroStale': 'Cached',
+        'att.heroOffline': 'Offline',
+        'att.heroActive': 'Active {n}',
+        'att.heroNeeds': 'Needs you {n}',
+        'att.heroEnterMain': 'Main Chat',
+        'att.secNeeds': 'Needs You',
+        'att.secTasks': 'Long Tasks · Active',
+        'att.secQuick': 'Quick Chat · Today',
+        'att.secDeliveries': 'Recent Deliveries',
+        'att.emptyNeeds': 'No pending decisions',
+        'att.emptyTasks': 'No active long tasks',
+        'att.emptyQuick': 'No local quick chats yet',
+        'att.emptyDeliveries': 'No recent completed deliveries',
+        'att.kindInteraction': 'Approval',
+        'att.kindInbox': 'Inbox',
+        'att.kindTodo': 'Decision',
+        'att.statusWorking': 'Running',
+        'att.statusWaiting': 'Waiting',
+        'att.statusOpen': 'Open',
+        'att.promote': 'Promote to Persona long task',
+        'att.promoteBusy': 'Promoting…',
+        'att.promoteTodoOk': 'Created Persona long task',
+        'att.promoteDraftOk': 'Task brief copied and opened in Persona',
+        'att.promoteFailed': 'Failed to promote to long task',
+        'att.insertToDsh': 'Quote delivery into DSH chat',
+        'att.insertedToDsh': 'Inserted summary into DSH composer',
+        'att.copiedDelivery': 'Copied delivery summary & link',
+        'att.workspacesEmpty': 'No workspace sessions yet',
+        'home.title': 'Action Command Center',
+        'home.needsTitle': 'Needs Your Decision',
+        'home.tasksTitle': 'Live Long-Task Board',
+        'home.launchTitle': 'Dual-Track Quick Launch',
+        'home.launchDsh': 'New DSH Quick Chat',
+        'home.launchPersona': 'Dispatch Persona Task',
+        'home.launchPlaceholder': 'Describe a long task and press Enter to dispatch…',
+        'home.launchSubmit': 'Dispatch',
+        'home.deliveriesTitle': 'Recent Deliveries',
+        'home.healthHub': 'Persona Hub',
+        'home.healthProxy': 'Local Proxy',
+        'home.healthMachines': 'Machines',
+        'home.healthEngines': 'Engines',
+        'home.healthLatency': '{ms}ms',
+        'home.healthOk': 'OK',
+        'home.healthDown': 'Offline',
+        'home.healthStale': 'Stale Cache',
+        'home.telemetryToggle': 'Cross-Engine Token / TPS / Telemetry',
+        'home.telemetryExpand': 'Show Telemetry',
+        'home.telemetryCollapse': 'Hide Telemetry',
+        'home.widgetCommandTitle': 'Persona Action Command',
+        'home.widgetCommandDesc': 'First screen: decisions, live long tasks, dual-track launch & health; second screen: collapsible cross-engine telemetry.',
       },
     }
 
@@ -1034,6 +1145,441 @@ window.__ModuleLoader__.load({
   background: rgba(126, 192, 255, 0.24);
   color: rgba(245, 248, 255, 0.98);
 }
+.dsh-unified-ws-row-actions {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.dsh-unified-ws-row-wrap:hover .dsh-unified-ws-row-actions,
+.dsh-unified-ws-row-actions:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+.dsh-unified-ws-row-actbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(20, 22, 29, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  color: rgba(226, 232, 242, 0.88);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.dsh-unified-ws-row-actbtn:hover {
+  background: rgba(126, 192, 255, 0.26);
+  color: rgba(245, 248, 255, 0.98);
+}
+.dsh-unified-ws-row-actbtn[data-tone="promote"]:hover {
+  background: rgba(168, 130, 255, 0.28);
+  color: rgba(235, 222, 255, 0.98);
+}
+
+/* Attention Dispatch Console (v0.10.0) */
+.dsh-att-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(16, 18, 24, 0.44);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  flex: none;
+}
+.dsh-att-mode-btn {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(226, 232, 242, 0.72);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 6px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.dsh-att-mode-btn[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(246, 248, 252, 0.96);
+}
+.dsh-att-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(126, 192, 255, 0.12), rgba(168, 130, 255, 0.1));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  flex: none;
+}
+.dsh-att-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dsh-att-hero-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(244, 247, 252, 0.95);
+  min-width: 0;
+}
+.dsh-att-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: rgba(154, 166, 184, 0.7);
+}
+.dsh-att-dot[data-state="online"] {
+  background: #4ade80;
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.55);
+}
+.dsh-att-dot[data-state="stale"] {
+  background: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.45);
+}
+.dsh-att-dot[data-state="offline"] {
+  background: #f87171;
+}
+.dsh-att-hero-status {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(226, 232, 242, 0.8);
+}
+.dsh-att-hero-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dsh-att-hero-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.dsh-att-chip {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(16, 18, 24, 0.48);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color: rgba(226, 232, 242, 0.85);
+}
+.dsh-att-chip[data-alert="true"] {
+  background: rgba(248, 113, 113, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+  font-weight: 600;
+}
+.dsh-att-hero-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 8px;
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(248, 250, 255, 0.96);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 120ms ease;
+}
+.dsh-att-hero-btn:hover {
+  background: rgba(126, 192, 255, 0.28);
+}
+.dsh-att-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.dsh-att-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(214, 222, 236, 0.78);
+  letter-spacing: 0.01em;
+}
+.dsh-att-sec-head-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(214, 222, 236, 0.78);
+  cursor: pointer;
+}
+.dsh-att-sec-head-btn:hover {
+  color: rgba(244, 247, 252, 0.96);
+}
+.dsh-att-sec-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(226, 232, 242, 0.85);
+}
+.dsh-att-sec-badge[data-alert="true"] {
+  background: rgba(239, 68, 68, 0.88);
+  color: #fff;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.45);
+}
+.dsh-att-needs-row {
+  border-left: 2px solid rgba(248, 113, 113, 0.82);
+  background: rgba(248, 113, 113, 0.08);
+}
+.dsh-att-needs-row:hover {
+  background: rgba(248, 113, 113, 0.16);
+}
+.dsh-att-progress {
+  width: 100%;
+  height: 3px;
+  margin-top: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+.dsh-att-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(126, 192, 255, 0.9), rgba(168, 130, 255, 0.9));
+}
+.dsh-att-ws-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.dsh-att-ws-folder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(196, 212, 236, 0.82);
+}
+
+/* Home First-Screen Action Command Center (v0.10.0) */
+.dsh-home-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px;
+  box-sizing: border-box;
+  border-radius: 16px;
+  background: rgba(16, 18, 24, 0.62);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color: rgba(241, 243, 247, 0.92);
+  font-variant-numeric: tabular-nums;
+}
+.dsh-home-cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dsh-home-cmd-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(246, 248, 252, 0.96);
+}
+.dsh-home-health-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+}
+.dsh-home-health-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: rgba(226, 232, 242, 0.86);
+}
+.dsh-home-cmd-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.dsh-home-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+.dsh-home-card[data-alert="true"] {
+  background: rgba(248, 113, 113, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.28);
+}
+.dsh-home-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(241, 245, 252, 0.94);
+}
+.dsh-home-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 210px;
+  overflow: auto;
+}
+.dsh-home-item-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  text-align: left;
+  background: rgba(16, 18, 24, 0.42);
+  color: rgba(238, 242, 248, 0.92);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.dsh-home-item-btn:hover {
+  background: rgba(126, 192, 255, 0.16);
+}
+.dsh-home-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.dsh-home-item-title {
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-home-item-sub {
+  font-size: 11px;
+  color: rgba(196, 206, 222, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-home-launch-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dsh-home-launch-btn {
+  flex: 1 1 120px;
+  border: 0;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(244, 247, 252, 0.95);
+  transition: background-color 120ms ease;
+}
+.dsh-home-launch-btn:hover {
+  background: rgba(126, 192, 255, 0.24);
+}
+.dsh-home-launch-btn[data-primary="true"] {
+  background: linear-gradient(135deg, rgba(126, 192, 255, 0.34), rgba(168, 130, 255, 0.34));
+  box-shadow: inset 0 0 0 1px rgba(186, 214, 255, 0.35);
+}
+.dsh-home-launch-form {
+  display: flex;
+  gap: 6px;
+}
+.dsh-home-launch-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: rgba(12, 14, 20, 0.56);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  color: rgba(244, 247, 252, 0.94);
+  font-size: 12px;
+}
+.dsh-home-telemetry-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.dsh-home-telemetry-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(226, 232, 242, 0.88);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.dsh-home-telemetry-toggle:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
 
 /* Phase 2: Cross-engine analytics dashboard & dsh-home widget */
 .dsh-an-root {
@@ -1307,6 +1853,58 @@ window.__ModuleLoader__.load({
       try {
         window.localStorage.setItem(SOURCE_STORAGE_KEY, source)
       } catch {}
+    }
+
+    function readSavedSidebarMode() {
+      try {
+        const saved = window.localStorage.getItem(SIDEBAR_MODE_KEY)
+        if (saved === 'dispatch' || saved === 'workspaces') return saved
+      } catch {}
+      return 'dispatch'
+    }
+
+    function saveSidebarMode(mode) {
+      try {
+        window.localStorage.setItem(SIDEBAR_MODE_KEY, mode)
+      } catch {}
+    }
+
+    function formatDeliveryQuote(delivery, baseUrl = '') {
+      const title = String(delivery?.title || '').trim()
+      const summary = String(delivery?.summary || '').trim()
+      const prUrl = String(delivery?.prUrl || '').trim()
+      const route = String(delivery?.route || '').trim()
+      const link = prUrl || (baseUrl && route ? `${baseUrl.replace(/\/+$/, '')}${route}` : route)
+      const lines = []
+      if (title) lines.push(`> **${title}**`)
+      if (summary) lines.push(`> ${summary}`)
+      if (link) lines.push(`> ${link}`)
+      return lines.join('\n')
+    }
+
+    function insertTextIntoDshComposer(text) {
+      if (typeof document === 'undefined' || !text) return false
+      const candidates = Array.from(document.querySelectorAll('textarea'))
+      const target = candidates.find((el) => {
+        if (!el || el.disabled || el.readOnly) return false
+        if (el.closest('.dsh-persona-panel') || el.closest('.dsh-home-cmd') || el.closest('.dsh-unified-ws')) return false
+        const rect = el.getBoundingClientRect?.()
+        return Boolean(rect && rect.width > 40 && rect.height > 16)
+      })
+      if (!target) return false
+      try {
+        const prev = target.value || ''
+        const nextVal = prev ? `${prev.replace(/\s*$/, '')}\n\n${text}\n` : `${text}\n`
+        const proto = window.HTMLTextAreaElement?.prototype
+        const setter = proto && Object.getOwnPropertyDescriptor(proto, 'value')?.set
+        if (setter) setter.call(target, nextVal)
+        else target.value = nextVal
+        target.dispatchEvent(new Event('input', { bubbles: true }))
+        target.focus()
+        return true
+      } catch {
+        return false
+      }
     }
 
     function isAutoLandingEnabled() {
@@ -1726,6 +2324,163 @@ window.__ModuleLoader__.load({
           try {
             ctx.layout.selectPanel(PANEL_ID)
           } catch {}
+        }
+
+        // Shared Attention Dispatch Store (/api/dsh-persona-panel/attention)
+        let attentionSnapshot = null
+        const attentionListeners = new Set()
+        let attentionReqSeq = 0
+        let attentionAbort = null
+        const notifyAttention = () => {
+          for (const fn of attentionListeners) fn(attentionSnapshot)
+        }
+        const refreshAttention = async (opts = {}) => {
+          const seq = ++attentionReqSeq
+          if (attentionAbort) {
+            try {
+              attentionAbort.abort()
+            } catch {}
+          }
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+          attentionAbort = controller
+          try {
+            const url = opts?.fresh ? `${ATTENTION_PATH}?fresh=1` : ATTENTION_PATH
+            const res = await fetch(url, {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              signal: controller?.signal,
+            })
+            if (!res.ok) return attentionSnapshot
+            const data = await res.json()
+            if (seq !== attentionReqSeq || !data || typeof data !== 'object') return attentionSnapshot
+            attentionSnapshot = data
+            notifyAttention()
+            return data
+          } catch {
+            return attentionSnapshot
+          }
+        }
+
+        function useAttention(disabled = false) {
+          const [snap, setSnap] = React.useState(() => attentionSnapshot)
+          React.useEffect(() => {
+            if (disabled) return () => {}
+            const onUpdate = (next) => setSnap(next)
+            attentionListeners.add(onUpdate)
+            if (attentionSnapshot) setSnap(attentionSnapshot)
+            let timer = null
+            const startPolling = () => {
+              if (timer !== null) return
+              timer = window.setInterval(() => {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+                void refreshAttention()
+              }, 10_000)
+            }
+            const stopPolling = () => {
+              if (timer !== null) {
+                window.clearInterval(timer)
+                timer = null
+              }
+            }
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                stopPolling()
+              } else {
+                void refreshAttention()
+                startPolling()
+              }
+            }
+            const onOnline = () => {
+              void refreshAttention({ fresh: true })
+              startPolling()
+            }
+            if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+              void refreshAttention()
+              startPolling()
+            }
+            window.addEventListener('online', onOnline)
+            if (typeof document !== 'undefined') {
+              document.addEventListener('visibilitychange', onVisibility)
+            }
+            return () => {
+              attentionListeners.delete(onUpdate)
+              stopPolling()
+              window.removeEventListener('online', onOnline)
+              if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibility)
+              }
+            }
+          }, [disabled])
+          return snap
+        }
+
+        const extractDshSessionSummary = (sessionId) => {
+          const raw = sessionId ? latestRawDshById?.[sessionId] : null
+          if (!raw || typeof raw !== 'object') return { summary: '', messages: [] }
+          const summary = typeof raw.summary === 'string'
+            ? raw.summary
+            : (typeof raw.lastMessage === 'string' ? raw.lastMessage : (typeof raw.preview === 'string' ? raw.preview : ''))
+          const rawMsgs = Array.isArray(raw.messages) ? raw.messages : (Array.isArray(raw.recentMessages) ? raw.recentMessages : [])
+          const messages = rawMsgs.slice(-6).map((m) => ({
+            role: typeof m?.role === 'string' ? m.role : 'user',
+            text: typeof m?.text === 'string' ? m.text : (typeof m?.content === 'string' ? m.content : ''),
+          })).filter(m => m.text)
+          return { summary, messages }
+        }
+
+        const promoteToPersonaTask = async (payload, t) => {
+          try {
+            const extra = payload?.sessionId ? extractDshSessionSummary(payload.sessionId) : { summary: '', messages: [] }
+            const res = await fetch(PROMOTE_PATH, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                title: payload?.title || '',
+                cwd: payload?.cwd || '',
+                sessionId: payload?.sessionId || '',
+                summary: payload?.summary || extra.summary || '',
+                messages: Array.isArray(payload?.messages) && payload.messages.length > 0 ? payload.messages : extra.messages,
+                mode: payload?.mode || 'todo',
+              }),
+            })
+            const data = await res.json().catch(() => ({}))
+            if (!res.ok || !data?.ok) {
+              return { ok: false, message: data?.error || t('att.promoteFailed') }
+            }
+            if (data.draftPrompt && navigator?.clipboard?.writeText) {
+              try {
+                await navigator.clipboard.writeText(data.draftPrompt)
+              } catch {}
+            }
+            const nextRoute = typeof data.route === 'string' && data.route.startsWith('/') ? data.route : '/persona/new'
+            openExternalSession(nextRoute, data.todoId ? `todo:${data.todoId}` : 'persona:new', payload?.cwd || '')
+            void refreshAttention({ fresh: true })
+            return {
+              ok: true,
+              mode: data.mode,
+              message: data.mode === 'todo' ? t('att.promoteTodoOk') : t('att.promoteDraftOk'),
+            }
+          } catch {
+            return { ok: false, message: t('att.promoteFailed') }
+          }
+        }
+
+        const quoteDeliveryToDsh = async (delivery, t) => {
+          const baseUrl = attentionSnapshot?.health?.baseUrl || ''
+          const text = formatDeliveryQuote(delivery, baseUrl)
+          if (!text) return { ok: false, message: t('ws.actionFailed') }
+          const inserted = insertTextIntoDshComposer(text)
+          if (navigator?.clipboard?.writeText) {
+            try {
+              await navigator.clipboard.writeText(text)
+            } catch {}
+          }
+          return {
+            ok: true,
+            inserted,
+            message: inserted ? t('att.insertedToDsh') : t('att.copiedDelivery'),
+          }
         }
 
         const ANALYTICS_RANGES = [
@@ -3185,9 +3940,11 @@ window.__ModuleLoader__.load({
 
         function UnifiedWorkspaces() {
           const t = ctx.locale.bind(NS)
+          const [sidebarMode, setSidebarMode] = React.useState(readSavedSidebarMode)
           const [source, setSource] = React.useState(readSavedSource)
           const [query, setQuery] = React.useState('')
           const [showArchived, setShowArchived] = React.useState(false)
+          const [deliveriesOpen, setDeliveriesOpen] = React.useState(false)
           const [dshList, setDshList] = React.useState(() => dshSessions)
           const [extList, setExtList] = React.useState([])
           const [extArchived, setExtArchived] = React.useState([])
@@ -3201,6 +3958,12 @@ window.__ModuleLoader__.load({
           const mountedRef = React.useRef(true)
           const sessionsReqSeqRef = React.useRef(0)
           const sessionsAbortRef = React.useRef(null)
+          const attention = useAttention(false)
+
+          const changeSidebarMode = (next) => {
+            setSidebarMode(next)
+            saveSidebarMode(next)
+          }
 
           React.useEffect(() => {
             mountedRef.current = true
@@ -3516,32 +4279,202 @@ window.__ModuleLoader__.load({
             openExternalSession('/j/new', 'persona:new')
           }
 
+          const handlePromoteDsh = async (ev, item) => {
+            ev.stopPropagation()
+            ev.preventDefault()
+            if (busyKey) return
+            setBusyKey(`promote:${item.key}`)
+            try {
+              const res = await promoteToPersonaTask({
+                sessionId: item.id,
+                title: item.title,
+                cwd: item.cwd || '',
+              }, t)
+              showToast(res.message)
+            } finally {
+              setBusyKey('')
+            }
+          }
+
+          const handleQuoteDelivery = async (ev, item) => {
+            ev.stopPropagation()
+            ev.preventDefault()
+            const res = await quoteDeliveryToDsh(item, t)
+            showToast(res.message)
+          }
+
+          const qLower = query.trim().toLowerCase()
+          const matchesQuery = (titleStr, subStr = '') => {
+            if (!qLower) return true
+            return String(titleStr || '').toLowerCase().includes(qLower) || String(subStr || '').toLowerCase().includes(qLower)
+          }
+
+          const attHealth = attention?.health || null
+          const attNeedsYou = React.useMemo(() => {
+            const list = Array.isArray(attention?.needsYou) ? attention.needsYou : []
+            return list.filter(it => matchesQuery(it.title, `${it.project || ''} ${it.summary || ''}`))
+          }, [attention?.needsYou, qLower])
+
+          const attActiveTasks = React.useMemo(() => {
+            const seenRoutes = new Set()
+            const list = []
+            const fromAtt = Array.isArray(attention?.activeTasks) ? attention.activeTasks : []
+            for (const item of fromAtt) {
+              if (!matchesQuery(item.title, item.project || '')) continue
+              if (item.route) seenRoutes.add(item.route)
+              if (item.sessionRoute) seenRoutes.add(item.sessionRoute)
+              list.push(item)
+            }
+            for (const s of extList) {
+              if (seenRoutes.has(s.route)) continue
+              if (!matchesQuery(s.title, s.workspace || '')) continue
+              list.push({
+                id: s.key,
+                kind: 'session',
+                title: s.title,
+                project: s.workspace,
+                status: s.status === 'working' ? 'working' : 'open',
+                stage: '',
+                progress: null,
+                source: s.source,
+                cwd: s.cwd,
+                route: s.route,
+                updatedAt: s.updatedAt,
+              })
+            }
+            return list
+          }, [attention?.activeTasks, extList, qLower])
+
+          const attDeliveries = React.useMemo(() => {
+            const list = Array.isArray(attention?.recentDeliveries) ? attention.recentDeliveries : []
+            return list.filter(it => matchesQuery(it.title, `${it.project || ''} ${it.summary || ''}`))
+          }, [attention?.recentDeliveries, qLower])
+
+          const activeDshQuick = React.useMemo(() => {
+            return dshList.filter(item => item.archived !== true && matchesQuery(item.title, item.workspace))
+          }, [dshList, qLower])
+
+          const visibleQuickDsh = React.useMemo(
+            () => activeDshQuick.slice(0, visibleCount),
+            [activeDshQuick, visibleCount],
+          )
+          const remainingQuickCount = Math.max(0, activeDshQuick.length - visibleQuickDsh.length)
+
+          const workspaceGroups = React.useMemo(() => {
+            const map = new Map()
+            for (const item of merged) {
+              const folder = item.workspace || t('ws.ungrouped')
+              if (!map.has(folder)) map.set(folder, [])
+              map.get(folder).push(item)
+            }
+            return Array.from(map.entries())
+          }, [merged, t])
+
+          const heroState = attHealth?.online
+            ? 'online'
+            : (attention?.stale ? 'stale' : (offline ? 'offline' : 'online'))
+          const heroStatusText = heroState === 'online'
+            ? t('att.heroOnline')
+            : (heroState === 'stale' ? t('att.heroStale') : t('att.heroOffline'))
+          const effectiveMainWorking = Boolean(mainWorking || attention?.mainWorking)
+
+          const kindLabel = (kind) => {
+            if (kind === 'interaction') return t('att.kindInteraction')
+            if (kind === 'inbox') return t('att.kindInbox')
+            return t('att.kindTodo')
+          }
+
+          const taskStatusLabel = (st) => {
+            if (st === 'working') return t('att.statusWorking')
+            if (st === 'waiting') return t('att.statusWaiting')
+            return t('att.statusOpen')
+          }
+
+          const renderSessionRow = (item, showPromote = false) =>
+            h(
+              'div',
+              { key: item.key, className: 'dsh-unified-ws-row-wrap' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-unified-ws-row',
+                  'data-active': selectedKey === item.key ? 'true' : 'false',
+                  'data-offline': item.status === 'offline' ? 'true' : 'false',
+                  title: `${item.title}\n${item.cwd || item.workspace}`,
+                  onClick: () => handleOpen(item),
+                },
+                item.status === 'working' && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                h('span', { className: 'dsh-unified-ws-badge', 'data-source': item.source }, formatSourceLabel(item.source)),
+                h(
+                  'div',
+                  { className: 'dsh-unified-ws-row-main' },
+                  h('span', { className: 'dsh-unified-ws-row-title' }, item.title),
+                  h('span', { className: 'dsh-unified-ws-row-sub' }, item.workspace),
+                ),
+                h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(item.updatedAt, t)),
+              ),
+              (showPromote || item.canArchive) &&
+                h(
+                  'div',
+                  { className: 'dsh-unified-ws-row-actions' },
+                  showPromote &&
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-unified-ws-row-actbtn',
+                        'data-tone': 'promote',
+                        disabled: busyKey === `promote:${item.key}`,
+                        title: t('att.promote'),
+                        'aria-label': t('att.promote'),
+                        onClick: (ev) => void handlePromoteDsh(ev, item),
+                      },
+                      '↗',
+                    ),
+                  item.canArchive &&
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-unified-ws-row-actbtn',
+                        disabled: busyKey === item.key,
+                        title: item.archived ? t('ws.unarchive') : t('ws.archive'),
+                        'aria-label': item.archived ? t('ws.unarchive') : t('ws.archive'),
+                        onClick: (ev) => void handleToggleArchive(ev, item),
+                      },
+                      item.archived ? '↩' : '▤',
+                    ),
+                ),
+            )
+
           return h(
             'div',
             { className: 'dsh-unified-ws' },
-            visibleSources.length > 2 &&
+            h(
+              'div',
+              { className: 'dsh-att-mode-tabs', role: 'tablist' },
               h(
-                'div',
+                'button',
                 {
-                  className: 'dsh-unified-ws-filter',
-                  role: 'group',
-                  'aria-label': t('ws.sourceFilter'),
-                  style: { gridTemplateColumns: `repeat(${visibleSources.length}, minmax(0, 1fr))` },
+                  type: 'button',
+                  className: 'dsh-att-mode-btn',
+                  'aria-pressed': sidebarMode === 'dispatch',
+                  onClick: () => changeSidebarMode('dispatch'),
                 },
-                visibleSources.map(item =>
-                  h(
-                    'button',
-                    {
-                      key: item.id,
-                      type: 'button',
-                      className: 'dsh-unified-ws-pill',
-                      'aria-pressed': effectiveSource === item.id,
-                      onClick: () => changeSource(item.id),
-                    },
-                    t(item.labelKey),
-                  ),
-                ),
+                t('att.modeDispatch'),
               ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-att-mode-btn',
+                  'aria-pressed': sidebarMode === 'workspaces',
+                  onClick: () => changeSidebarMode('workspaces'),
+                },
+                t('att.modeWorkspaces'),
+              ),
+            ),
             h('input', {
               type: 'search',
               className: 'dsh-unified-ws-search',
@@ -3552,7 +4485,13 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'dsh-unified-ws-head' },
-              h('span', null, `${showArchived ? t('ws.archivedHeading') : t('ws.heading')} (${merged.length})`),
+              h(
+                'span',
+                null,
+                showArchived
+                  ? `${t('ws.archivedHeading')} (${merged.length})`
+                  : (sidebarMode === 'workspaces' ? `${t('att.modeWorkspaces')} (${merged.length})` : t('att.heroTitle')),
+              ),
               h(
                 'div',
                 { className: 'dsh-unified-ws-actions' },
@@ -3596,7 +4535,10 @@ window.__ModuleLoader__.load({
                   {
                     type: 'button',
                     className: 'dsh-unified-ws-iconbtn',
-                    onClick: () => void loadExternal({ includeArchived: showArchived }),
+                    onClick: () => {
+                      void loadExternal({ includeArchived: showArchived })
+                      void refreshAttention({ fresh: true })
+                    },
                     title: t('action.reload'),
                   },
                   '↻',
@@ -3604,88 +4546,642 @@ window.__ModuleLoader__.load({
               ),
             ),
             toastMsg && h('div', { className: 'dsh-unified-ws-toast', role: 'alert' }, toastMsg),
-            !showArchived &&
-              !offline &&
-              effectiveSource !== 'dsh' &&
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-unified-ws-row dsh-unified-ws-pinned',
-                  'data-active': selectedKey === 'persona:main' ? 'true' : 'false',
-                  title: t('ws.pinnedMain'),
-                  onClick: () => openExternalSession('/', 'persona:main'),
-                },
-                mainWorking && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
-                h('span', { className: 'dsh-unified-ws-badge', 'data-source': 'persona' }, t('ws.pinnedBadge')),
-                h('span', { className: 'dsh-unified-ws-row-title' }, t('ws.pinnedMain')),
-              ),
-            h(
-              'div',
-              { className: 'dsh-unified-ws-scroll' },
-              offline && source !== 'dsh' && h('div', { className: 'dsh-unified-ws-notice' }, t('ws.offline')),
-              merged.length === 0
-                ? h('div', { className: 'dsh-unified-ws-empty' }, showArchived ? t('ws.emptyArchived') : t('ws.empty'))
-                : h(
+            showArchived
+              ? h(
+                  React.Fragment,
+                  null,
+                  visibleSources.length > 2 &&
+                    h(
+                      'div',
+                      {
+                        className: 'dsh-unified-ws-filter',
+                        role: 'group',
+                        'aria-label': t('ws.sourceFilter'),
+                        style: { gridTemplateColumns: `repeat(${visibleSources.length}, minmax(0, 1fr))` },
+                      },
+                      visibleSources.map(item =>
+                        h(
+                          'button',
+                          {
+                            key: item.id,
+                            type: 'button',
+                            className: 'dsh-unified-ws-pill',
+                            'aria-pressed': effectiveSource === item.id,
+                            onClick: () => changeSource(item.id),
+                          },
+                          t(item.labelKey),
+                        ),
+                      ),
+                    ),
+                  h(
+                    'div',
+                    { className: 'dsh-unified-ws-scroll' },
+                    merged.length === 0
+                      ? h('div', { className: 'dsh-unified-ws-empty' }, t('ws.emptyArchived'))
+                      : h(
+                          React.Fragment,
+                          null,
+                          visibleItems.map(item => renderSessionRow(item, false)),
+                          remainingCount > 0 &&
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'dsh-unified-ws-loadmore',
+                                onClick: () => setVisibleCount(c => c + SIDEBAR_PAGE_SIZE),
+                              },
+                              t('ws.loadMore').replace('{remaining}', String(remainingCount)),
+                            ),
+                        ),
+                  ),
+                )
+              : sidebarMode === 'workspaces'
+                ? h(
                     React.Fragment,
                     null,
-                    visibleItems.map((item) =>
+                    visibleSources.length > 2 &&
                       h(
                         'div',
-                        { key: item.key, className: 'dsh-unified-ws-row-wrap' },
+                        {
+                          className: 'dsh-unified-ws-filter',
+                          role: 'group',
+                          'aria-label': t('ws.sourceFilter'),
+                          style: { gridTemplateColumns: `repeat(${visibleSources.length}, minmax(0, 1fr))` },
+                        },
+                        visibleSources.map(item =>
+                          h(
+                            'button',
+                            {
+                              key: item.id,
+                              type: 'button',
+                              className: 'dsh-unified-ws-pill',
+                              'aria-pressed': effectiveSource === item.id,
+                              onClick: () => changeSource(item.id),
+                            },
+                            t(item.labelKey),
+                          ),
+                        ),
+                      ),
+                    h(
+                      'div',
+                      { className: 'dsh-unified-ws-scroll' },
+                      workspaceGroups.length === 0
+                        ? h('div', { className: 'dsh-unified-ws-empty' }, t('att.workspacesEmpty'))
+                        : workspaceGroups.map(([folder, items]) =>
+                            h(
+                              'div',
+                              { key: folder, className: 'dsh-att-ws-group' },
+                              h(
+                                'div',
+                                { className: 'dsh-att-ws-folder' },
+                                h('span', null, folder),
+                                h('span', { className: 'dsh-att-sec-badge' }, String(items.length)),
+                              ),
+                              items.map(item => renderSessionRow(item, item.source === 'dsh')),
+                            ),
+                          ),
+                    ),
+                  )
+                : h(
+                    'div',
+                    { className: 'dsh-unified-ws-scroll' },
+                    // 1) Persona Command Header Card
+                    h(
+                      'div',
+                      { className: 'dsh-att-hero', 'data-state': heroState },
+                      h(
+                        'div',
+                        { className: 'dsh-att-hero-top' },
+                        h(
+                          'span',
+                          { className: 'dsh-att-hero-brand' },
+                          h('span', { className: 'dsh-att-dot', 'data-state': heroState }),
+                          h('span', null, t('att.heroTitle')),
+                        ),
+                        h('span', { className: 'dsh-att-hero-status' }, heroStatusText),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-att-hero-stats' },
+                        h(
+                          'div',
+                          { className: 'dsh-att-hero-chips' },
+                          h(
+                            'span',
+                            { className: 'dsh-att-chip' },
+                            t('att.heroActive').replace('{n}', String(attActiveTasks.length)),
+                          ),
+                          h(
+                            'span',
+                            { className: 'dsh-att-chip', 'data-alert': attNeedsYou.length > 0 ? 'true' : 'false' },
+                            t('att.heroNeeds').replace('{n}', String(attNeedsYou.length)),
+                          ),
+                        ),
                         h(
                           'button',
                           {
                             type: 'button',
-                            className: 'dsh-unified-ws-row',
-                            'data-active': selectedKey === item.key ? 'true' : 'false',
-                            'data-offline': item.status === 'offline' ? 'true' : 'false',
-                            title: `${item.title}\n${item.cwd || item.workspace}`,
-                            onClick: () => handleOpen(item),
+                            className: 'dsh-att-hero-btn',
+                            'data-active': selectedKey === 'persona:main' ? 'true' : 'false',
+                            onClick: () => openExternalSession('/', 'persona:main'),
                           },
-                          item.status === 'working' && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
-                          h('span', { className: 'dsh-unified-ws-badge', 'data-source': item.source }, formatSourceLabel(item.source)),
-                          h(
-                            'div',
-                            { className: 'dsh-unified-ws-row-main' },
-                            h('span', { className: 'dsh-unified-ws-row-title' }, item.title),
-                            h('span', { className: 'dsh-unified-ws-row-sub' }, item.workspace),
-                          ),
-                          h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(item.updatedAt, t)),
+                          effectiveMainWorking && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                          t('att.heroEnterMain'),
                         ),
-                        item.canArchive &&
+                      ),
+                    ),
+                    // 2) Needs You (pinned & highlighted when > 0)
+                    attNeedsYou.length > 0 &&
+                      h(
+                        'div',
+                        { className: 'dsh-att-section', 'data-section': 'needs-you' },
+                        h(
+                          'div',
+                          { className: 'dsh-att-sec-head' },
+                          h('span', null, t('att.secNeeds')),
+                          h('span', { className: 'dsh-att-sec-badge', 'data-alert': 'true' }, String(attNeedsYou.length)),
+                        ),
+                        attNeedsYou.map((item) =>
                           h(
                             'button',
                             {
+                              key: item.id,
                               type: 'button',
-                              className: 'dsh-unified-ws-row-arch',
-                              disabled: busyKey === item.key,
-                              title: item.archived ? t('ws.unarchive') : t('ws.archive'),
-                              'aria-label': item.archived ? t('ws.unarchive') : t('ws.archive'),
-                              onClick: (ev) => void handleToggleArchive(ev, item),
+                              className: 'dsh-unified-ws-row dsh-att-needs-row',
+                              'data-active': selectedKey === item.id ? 'true' : 'false',
+                              title: `${item.title}\n${item.summary || ''}`,
+                              onClick: () => openExternalSession(item.route, item.id),
                             },
-                            item.archived ? '↩' : '▤',
+                            h('span', { className: 'dsh-unified-ws-badge', 'data-source': 'persona' }, kindLabel(item.kind)),
+                            h(
+                              'div',
+                              { className: 'dsh-unified-ws-row-main' },
+                              h('span', { className: 'dsh-unified-ws-row-title' }, item.title),
+                              (item.summary || item.project) &&
+                                h('span', { className: 'dsh-unified-ws-row-sub' }, item.summary || item.project),
+                            ),
+                            item.updatedAt > 0 &&
+                              h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(item.updatedAt, t)),
                           ),
+                        ),
                       ),
+                    // 3) Long Tasks · In Progress
+                    h(
+                      'div',
+                      { className: 'dsh-att-section', 'data-section': 'active-tasks' },
+                      h(
+                        'div',
+                        { className: 'dsh-att-sec-head' },
+                        h('span', null, t('att.secTasks')),
+                        h('span', { className: 'dsh-att-sec-badge' }, String(attActiveTasks.length)),
+                      ),
+                      offline && h('div', { className: 'dsh-unified-ws-notice' }, t('ws.offline')),
+                      attActiveTasks.length === 0
+                        ? h('div', { className: 'dsh-unified-ws-empty' }, t('att.emptyTasks'))
+                        : attActiveTasks.map((task) =>
+                            h(
+                              'button',
+                              {
+                                key: task.id,
+                                type: 'button',
+                                className: 'dsh-unified-ws-row',
+                                'data-active': selectedKey === task.id ? 'true' : 'false',
+                                title: `${task.title}\n${task.project || task.cwd || ''}`,
+                                onClick: () => openExternalSession(task.route, task.id, task.cwd || ''),
+                              },
+                              task.status === 'working' &&
+                                h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                              h('span', { className: 'dsh-unified-ws-badge', 'data-source': task.source || 'persona' }, formatSourceLabel(task.source || 'persona')),
+                              h(
+                                'div',
+                                { className: 'dsh-unified-ws-row-main' },
+                                h('span', { className: 'dsh-unified-ws-row-title' }, task.title),
+                                h(
+                                  'span',
+                                  { className: 'dsh-unified-ws-row-sub' },
+                                  [task.project, task.stage || taskStatusLabel(task.status)].filter(Boolean).join(' · '),
+                                ),
+                                typeof task.progress === 'number' &&
+                                  h(
+                                    'div',
+                                    { className: 'dsh-att-progress' },
+                                    h('div', { className: 'dsh-att-progress-fill', style: { width: `${task.progress}%` } }),
+                                  ),
+                              ),
+                              task.updatedAt > 0 &&
+                                h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(task.updatedAt, t)),
+                            ),
+                          ),
                     ),
-                    remainingCount > 0 &&
+                    // 4) Quick Chat · Today (DSH Local Sessions)
+                    h(
+                      'div',
+                      { className: 'dsh-att-section', 'data-section': 'quick-chat' },
+                      h(
+                        'div',
+                        { className: 'dsh-att-sec-head' },
+                        h('span', null, t('att.secQuick')),
+                        h('span', { className: 'dsh-att-sec-badge' }, String(activeDshQuick.length)),
+                      ),
+                      activeDshQuick.length === 0
+                        ? h('div', { className: 'dsh-unified-ws-empty' }, t('att.emptyQuick'))
+                        : h(
+                            React.Fragment,
+                            null,
+                            visibleQuickDsh.map(item => renderSessionRow(item, true)),
+                            remainingQuickCount > 0 &&
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'dsh-unified-ws-loadmore',
+                                  onClick: () => setVisibleCount(c => c + SIDEBAR_PAGE_SIZE),
+                                },
+                                t('ws.loadMore').replace('{remaining}', String(remainingQuickCount)),
+                              ),
+                          ),
+                    ),
+                    // 5) Recent Deliveries (Collapsible)
+                    h(
+                      'div',
+                      { className: 'dsh-att-section', 'data-section': 'recent-deliveries' },
                       h(
                         'button',
                         {
                           type: 'button',
-                          className: 'dsh-unified-ws-loadmore',
-                          onClick: () => setVisibleCount(c => c + SIDEBAR_PAGE_SIZE),
+                          className: 'dsh-att-sec-head-btn',
+                          'aria-expanded': deliveriesOpen,
+                          onClick: () => setDeliveriesOpen(v => !v),
                         },
-                        t('ws.loadMore').replace('{remaining}', String(remainingCount)),
+                        h('span', null, `${deliveriesOpen ? '▾' : '▸'} ${t('att.secDeliveries')}`),
+                        h('span', { className: 'dsh-att-sec-badge' }, String(attDeliveries.length)),
                       ),
+                      deliveriesOpen &&
+                        (attDeliveries.length === 0
+                          ? h('div', { className: 'dsh-unified-ws-empty' }, t('att.emptyDeliveries'))
+                          : attDeliveries.map((deliv) =>
+                              h(
+                                'div',
+                                { key: deliv.id, className: 'dsh-unified-ws-row-wrap' },
+                                h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    className: 'dsh-unified-ws-row',
+                                    title: `${deliv.title}\n${deliv.summary || ''}`,
+                                    onClick: () => openExternalSession(deliv.route, deliv.id),
+                                  },
+                                  h(
+                                    'div',
+                                    { className: 'dsh-unified-ws-row-main' },
+                                    h('span', { className: 'dsh-unified-ws-row-title' }, deliv.title),
+                                    (deliv.summary || deliv.project) &&
+                                      h('span', { className: 'dsh-unified-ws-row-sub' }, deliv.summary || deliv.project),
+                                  ),
+                                  deliv.doneAt > 0 &&
+                                    h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(deliv.doneAt, t)),
+                                ),
+                                h(
+                                  'div',
+                                  { className: 'dsh-unified-ws-row-actions' },
+                                  h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      className: 'dsh-unified-ws-row-actbtn',
+                                      title: t('att.insertToDsh'),
+                                      'aria-label': t('att.insertToDsh'),
+                                      onClick: (ev) => void handleQuoteDelivery(ev, deliv),
+                                    },
+                                    '↩',
+                                  ),
+                                ),
+                              ),
+                            )),
+                    ),
                   ),
+          )
+        }
+
+        function HomeCommandCenter({ t, preview = null }) {
+          const isPreview = Boolean(preview)
+          const liveAttention = useAttention(isPreview)
+          const [telemetryOpen, setTelemetryOpen] = React.useState(false)
+          const [quickTaskTitle, setQuickTaskTitle] = React.useState('')
+          const [dispatching, setDispatching] = React.useState(false)
+          const [feedback, setFeedback] = React.useState('')
+          const feedbackTimerRef = React.useRef(null)
+
+          React.useEffect(() => () => {
+            if (feedbackTimerRef.current !== null) {
+              window.clearTimeout(feedbackTimerRef.current)
+              feedbackTimerRef.current = null
+            }
+          }, [])
+
+          const showFeedback = (msg) => {
+            setFeedback(msg)
+            if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current)
+            feedbackTimerRef.current = window.setTimeout(() => {
+              feedbackTimerRef.current = null
+              setFeedback('')
+            }, 3200)
+          }
+
+          const data = isPreview
+            ? (preview?.data || {
+                stale: false,
+                needsYou: [{ id: 'preview-1', kind: 'interaction', title: 'Approve PR merge', summary: 'dsh-persona-panel', route: '/inbox' }],
+                activeTasks: [{ id: 'preview-t1', title: 'v0.10.0 Attention Console', project: 'dsh-persona-panel', status: 'working', stage: 'develop', progress: 65, source: 'persona', route: '/todos' }],
+                recentDeliveries: [{ id: 'preview-d1', title: 'v0.9.1 Embed Hotfix', summary: 'Zero-reload navigation', route: '/todos' }],
+                health: { online: true, proxyOnline: true, latencyMs: 14, onlineMachines: 1, totalMachines: 1, activeEngines: { persona: 1, agy: 1, codex: 0, claude: 0 } },
+              })
+            : liveAttention
+
+          const needsYou = Array.isArray(data?.needsYou) ? data.needsYou : []
+          const activeTasks = Array.isArray(data?.activeTasks) ? data.activeTasks : []
+          const recentDeliveries = Array.isArray(data?.recentDeliveries) ? data.recentDeliveries : []
+          const health = data?.health || null
+          const hubState = health?.online ? 'online' : (data?.stale ? 'stale' : 'offline')
+          const hubStatusLabel = hubState === 'online'
+            ? t('home.healthOk')
+            : (hubState === 'stale' ? t('home.healthStale') : t('home.healthDown'))
+
+          const activeEngineNames = ['DSH']
+          if (health?.activeEngines?.persona > 0 || health?.online) activeEngineNames.push('Persona')
+          if (health?.activeEngines?.agy > 0) activeEngineNames.push('AGY')
+          if (health?.activeEngines?.codex > 0) activeEngineNames.push('Codex')
+          if (health?.activeEngines?.claude > 0) activeEngineNames.push('Claude')
+
+          const handleQuickDispatch = async (ev) => {
+            ev.preventDefault()
+            if (isPreview || dispatching) return
+            const trimmed = quickTaskTitle.trim()
+            if (!trimmed) {
+              openExternalSession('/j/new', 'persona:new')
+              return
+            }
+            setDispatching(true)
+            try {
+              const res = await promoteToPersonaTask({ title: trimmed, cwd: activeCwd || '' }, t)
+              showFeedback(res.message)
+              if (res.ok) setQuickTaskTitle('')
+            } finally {
+              setDispatching(false)
+            }
+          }
+
+          return h(
+            'div',
+            { className: 'dsh-home-cmd', 'data-screen': 'command-center' },
+            // Header
+            h(
+              'div',
+              { className: 'dsh-home-cmd-head' },
+              h('span', { className: 'dsh-home-cmd-title' }, t('home.title')),
+              feedback && h('span', { className: 'dsh-att-chip' }, feedback),
+            ),
+            // Module 4: System Health Strip (always visible on first screen)
+            h(
+              'div',
+              { className: 'dsh-home-health-bar', 'data-module': 'system-health' },
+              h(
+                'span',
+                { className: 'dsh-home-health-item' },
+                h('span', { className: 'dsh-att-dot', 'data-state': hubState }),
+                `${t('home.healthHub')}: ${hubStatusLabel}`,
+                typeof health?.latencyMs === 'number' && ` (${t('home.healthLatency').replace('{ms}', String(health.latencyMs))})`,
+              ),
+              h(
+                'span',
+                { className: 'dsh-home-health-item' },
+                h('span', { className: 'dsh-att-dot', 'data-state': health?.proxyOnline !== false ? 'online' : 'offline' }),
+                `${t('home.healthProxy')}: ${health?.proxyOnline !== false ? t('home.healthOk') : t('home.healthDown')}`,
+              ),
+              h(
+                'span',
+                { className: 'dsh-home-health-item' },
+                `${t('home.healthMachines')}: ${health?.onlineMachines ?? 0}/${health?.totalMachines ?? 0}`,
+              ),
+              h(
+                'span',
+                { className: 'dsh-home-health-item' },
+                `${t('home.healthEngines')}: ${activeEngineNames.join(' · ')}`,
+              ),
+            ),
+            // First-Screen Action Grid (Modules 1, 2, 3)
+            h(
+              'div',
+              { className: 'dsh-home-cmd-grid' },
+              // Module 1: Needs Your Decision
+              h(
+                'div',
+                { className: 'dsh-home-card', 'data-module': 'needs-decision', 'data-alert': needsYou.length > 0 ? 'true' : 'false' },
+                h(
+                  'div',
+                  { className: 'dsh-home-card-head' },
+                  h('span', null, t('home.needsTitle')),
+                  h('span', { className: 'dsh-att-sec-badge', 'data-alert': needsYou.length > 0 ? 'true' : 'false' }, String(needsYou.length)),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-home-card-list' },
+                  needsYou.length === 0
+                    ? h('div', { className: 'dsh-unified-ws-empty' }, t('att.emptyNeeds'))
+                    : needsYou.slice(0, 6).map((item) =>
+                        h(
+                          'button',
+                          {
+                            key: item.id,
+                            type: 'button',
+                            className: 'dsh-home-item-btn',
+                            onClick: () => !isPreview && openExternalSession(item.route, item.id),
+                          },
+                          h(
+                            'div',
+                            { className: 'dsh-home-item-main' },
+                            h('span', { className: 'dsh-home-item-title' }, item.title),
+                            (item.summary || item.project) &&
+                              h('span', { className: 'dsh-home-item-sub' }, item.summary || item.project),
+                          ),
+                          h(
+                            'span',
+                            { className: 'dsh-unified-ws-badge', 'data-source': 'persona' },
+                            item.kind === 'interaction'
+                              ? t('att.kindInteraction')
+                              : (item.kind === 'inbox' ? t('att.kindInbox') : t('att.kindTodo')),
+                          ),
+                        ),
+                      ),
+                ),
+              ),
+              // Module 2: Live Long-Task Board
+              h(
+                'div',
+                { className: 'dsh-home-card', 'data-module': 'live-tasks' },
+                h(
+                  'div',
+                  { className: 'dsh-home-card-head' },
+                  h('span', null, t('home.tasksTitle')),
+                  h('span', { className: 'dsh-att-sec-badge' }, String(activeTasks.length)),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-home-card-list' },
+                  activeTasks.length === 0
+                    ? h('div', { className: 'dsh-unified-ws-empty' }, t('att.emptyTasks'))
+                    : activeTasks.slice(0, 6).map((task) =>
+                        h(
+                          'button',
+                          {
+                            key: task.id,
+                            type: 'button',
+                            className: 'dsh-home-item-btn',
+                            onClick: () => !isPreview && openExternalSession(task.route, task.id, task.cwd || ''),
+                          },
+                          h(
+                            'div',
+                            { className: 'dsh-home-item-main' },
+                            h('span', { className: 'dsh-home-item-title' }, task.title),
+                            h(
+                              'span',
+                              { className: 'dsh-home-item-sub' },
+                              [task.project, task.stage || (task.status === 'working' ? t('att.statusWorking') : t('att.statusWaiting'))].filter(Boolean).join(' · '),
+                            ),
+                            typeof task.progress === 'number' &&
+                              h(
+                                'div',
+                                { className: 'dsh-att-progress' },
+                                h('div', { className: 'dsh-att-progress-fill', style: { width: `${task.progress}%` } }),
+                              ),
+                          ),
+                          h('span', { className: 'dsh-unified-ws-badge', 'data-source': task.source || 'persona' }, formatSourceLabel(task.source || 'persona')),
+                        ),
+                      ),
+                ),
+              ),
+              // Module 3: Dual-Track Quick Launch + Recent Deliveries Backflow
+              h(
+                'div',
+                { className: 'dsh-home-card', 'data-module': 'dual-track-launch' },
+                h(
+                  'div',
+                  { className: 'dsh-home-card-head' },
+                  h('span', null, t('home.launchTitle')),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-home-launch-row' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-home-launch-btn',
+                      onClick: () => !isPreview && nav.startDshSession(),
+                    },
+                    t('home.launchDsh'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-home-launch-btn',
+                      'data-primary': 'true',
+                      onClick: () => !isPreview && openExternalSession('/j/new', 'persona:new'),
+                    },
+                    t('home.launchPersona'),
+                  ),
+                ),
+                h(
+                  'form',
+                  { className: 'dsh-home-launch-form', onSubmit: (ev) => void handleQuickDispatch(ev) },
+                  h('input', {
+                    type: 'text',
+                    className: 'dsh-home-launch-input',
+                    value: quickTaskTitle,
+                    placeholder: t('home.launchPlaceholder'),
+                    disabled: isPreview || dispatching,
+                    onChange: (e) => setQuickTaskTitle(e.target.value),
+                  }),
+                  h(
+                    'button',
+                    {
+                      type: 'submit',
+                      className: 'dsh-att-hero-btn',
+                      disabled: isPreview || dispatching,
+                    },
+                    t('home.launchSubmit'),
+                  ),
+                ),
+                recentDeliveries.length > 0 &&
+                  h(
+                    React.Fragment,
+                    null,
+                    h(
+                      'div',
+                      { className: 'dsh-att-sec-head' },
+                      h('span', null, t('home.deliveriesTitle')),
+                      h('span', { className: 'dsh-att-sec-badge' }, String(recentDeliveries.length)),
+                    ),
+                    h(
+                      'div',
+                      { className: 'dsh-home-card-list' },
+                      recentDeliveries.slice(0, 3).map((deliv) =>
+                        h(
+                          'div',
+                          { key: deliv.id, className: 'dsh-home-item-btn' },
+                          h(
+                            'div',
+                            {
+                              className: 'dsh-home-item-main',
+                              onClick: () => !isPreview && openExternalSession(deliv.route, deliv.id),
+                            },
+                            h('span', { className: 'dsh-home-item-title' }, deliv.title),
+                            deliv.summary && h('span', { className: 'dsh-home-item-sub' }, deliv.summary),
+                          ),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'dsh-att-hero-btn',
+                              title: t('att.insertToDsh'),
+                              onClick: async () => {
+                                if (isPreview) return
+                                const res = await quoteDeliveryToDsh(deliv, t)
+                                showFeedback(res.message)
+                              },
+                            },
+                            '↩',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ),
+            ),
+            // Second Screen: Collapsible Cross-Engine Telemetry (Preserves full AnalyticsDashboard)
+            h(
+              'div',
+              { className: 'dsh-home-telemetry-section', 'data-screen': 'second-screen-telemetry' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-home-telemetry-toggle',
+                  'aria-expanded': telemetryOpen,
+                  onClick: () => setTelemetryOpen(v => !v),
+                },
+                h('span', null, t('home.telemetryToggle')),
+                h('span', null, telemetryOpen ? `▴ ${t('home.telemetryCollapse')}` : `▾ ${t('home.telemetryExpand')}`),
+              ),
+              telemetryOpen && !isPreview && h(AnalyticsDashboard, { t, compact: true }),
             ),
           )
         }
 
-        function HomeTelemetryWidget() {
+        function HomeTelemetryWidget(props) {
           const t = ctx.locale.bind(NS)
-          return h(AnalyticsDashboard, { t, compact: true })
+          return h(HomeCommandCenter, { t, preview: props?.preview || null })
         }
 
         ctx.slots.inject('main', () =>
@@ -3708,22 +5204,48 @@ window.__ModuleLoader__.load({
                 registry.register({
                   typeId: 'dsh-persona-panel:telemetry',
                   apiVersion: 1,
-                  title: () => ctx.locale.bind(NS)('an.title'),
+                  title: () => ctx.locale.bind(NS)('home.widgetCommandTitle'),
+                  description: () => ctx.locale.bind(NS)('home.widgetCommandDesc'),
                   source: 'dsh-persona-panel',
                   configVersion: 1,
                   defaultConfig: () => ({}),
                   validateConfig: () => true,
                   defaults: {
                     size: 'l',
-                    height: 6,
-                    minWidth: 4,
+                    height: 10,
+                    minWidth: 6,
                     maxWidth: 12,
-                    minHeight: 4,
-                    maxHeight: 16,
+                    minHeight: 6,
+                    maxHeight: 20,
                   },
                   Content: HomeTelemetryWidget,
                 }),
               'dsh-persona-panel: home widget',
+            )
+            scoped.effect(
+              () =>
+                registry.register({
+                  typeId: 'dsh-persona-panel:command-center',
+                  apiVersion: 1,
+                  title: () => ctx.locale.bind(NS)('home.widgetCommandTitle'),
+                  description: () => ctx.locale.bind(NS)('home.widgetCommandDesc'),
+                  icon: PersonaPanelIcon,
+                  source: 'dsh-persona-panel',
+                  configVersion: 1,
+                  defaultConfig: () => ({}),
+                  validateConfig: () => true,
+                  sizing: {
+                    default: { w: 12, h: 10 },
+                    supported: [
+                      { w: 12, h: 10 },
+                      { w: 12, h: 14 },
+                      { w: 8, h: 10 },
+                      { w: 8, h: 8 },
+                    ],
+                  },
+                  Content: HomeTelemetryWidget,
+                }),
+              'dsh-persona-panel: command center widget',
             )
           } catch {}
         })
