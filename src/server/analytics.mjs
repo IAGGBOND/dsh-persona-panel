@@ -6,6 +6,7 @@ import {
   toPositiveInt,
 } from './constants.mjs'
 import { extractErrorCode, logWarn } from './logger.mjs'
+import { MAX_PLAUSIBLE_TPS, computeEffectiveTurnMetrics } from './telemetry.mjs'
 
 function localDateKey(ms) {
   const d = new Date(ms)
@@ -180,8 +181,23 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
     const model = typeof rec?.model === 'string' && rec.model.trim() ? rec.model.trim() : src.toUpperCase()
     const deltaTokens = toPositiveInt(rec?.deltaTokens)
     const totalMs = toPositiveInt(rec?.totalMs)
-    const ttftMs = typeof rec?.ttftMs === 'number' && Number.isFinite(rec.ttftMs) && rec.ttftMs >= 0 ? rec.ttftMs : null
-    const tokPerSec = typeof rec?.tokPerSec === 'number' && Number.isFinite(rec.tokPerSec) && rec.tokPerSec > 0 ? rec.tokPerSec : null
+    const decodeMs = toPositiveInt(rec?.decodeMs)
+    const rawTtftMs = typeof rec?.ttftMs === 'number' && Number.isFinite(rec.ttftMs) && rec.ttftMs >= 0 ? rec.ttftMs : null
+    const rawTokPerSec = typeof rec?.tokPerSec === 'number' && Number.isFinite(rec.tokPerSec) && rec.tokPerSec > 0 ? rec.tokPerSec : null
+    const effective = deltaTokens > 0 && (decodeMs > 0 || totalMs > 0)
+      ? computeEffectiveTurnMetrics({
+          deltaTokens,
+          decodeMs: decodeMs > 0 ? decodeMs : totalMs,
+          totalMs,
+          ttftMs: rawTtftMs,
+        })
+      : {
+          tokPerSec: rawTokPerSec !== null && rawTokPerSec <= MAX_PLAUSIBLE_TPS ? rawTokPerSec : null,
+          ttftMs: rawTtftMs,
+          batchArtifact: false,
+        }
+    const ttftMs = effective.ttftMs
+    const tokPerSec = effective.tokPerSec
     const ctxPct = typeof rec?.contextPercent === 'number' && Number.isFinite(rec.contextPercent) ? rec.contextPercent : null
 
     bySource[src].turns += 1
@@ -274,9 +290,15 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
         ? Math.round(sortedTtfts.reduce((acc, v) => acc + v, 0) / sortedTtfts.length)
         : null
       const p95TtftMs = percentile(sortedTtfts, 95)
-      const avgTokPerSec = m.tokPerSecs.length > 0
+      let avgTokPerSec = m.tokPerSecs.length > 0
         ? Number((m.tokPerSecs.reduce((acc, v) => acc + v, 0) / m.tokPerSecs.length).toFixed(1))
         : null
+      if (avgTokPerSec === null && m.source !== 'dsh' && m.totalOutputTokens > 0 && m.totalMsSum > 0) {
+        const weighted = m.totalOutputTokens / (m.totalMsSum / 1000)
+        if (Number.isFinite(weighted) && weighted > 0 && weighted <= MAX_PLAUSIBLE_TPS) {
+          avgTokPerSec = Number(weighted.toFixed(1))
+        }
+      }
       const avgContextPercent = m.ctxPcts.length > 0
         ? Number((m.ctxPcts.reduce((acc, v) => acc + v, 0) / m.ctxPcts.length).toFixed(1))
         : null

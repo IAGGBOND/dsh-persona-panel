@@ -21,6 +21,8 @@ export const GLASS_THEME_VARS = Object.freeze([
   ['--ink', 'rgba(241, 243, 247, 0.94)'],
   ['--ink-2', 'rgba(224, 229, 238, 0.78)'],
   ['--ink-3', 'rgba(206, 213, 226, 0.6)'],
+  ['--assistant-dock-open-max', 'min(74vh, 680px)'],
+  ['--assistant-dock-verify-preview-max', 'min(78vh, 740px)'],
 ])
 
 const BOOT_STYLE_VARS = [
@@ -73,15 +75,48 @@ nav,
   -webkit-backdrop-filter: none !important;
   background-color: rgba(255, 255, 255, 0.045) !important;
 }
-/* L2: sticky headers, composer dock & code blocks — higher opacity so scrolling text/wallpaper never bleeds through */
+/* L2: sticky headers & code blocks — higher opacity so scrolling text/wallpaper never bleeds through */
 header,
-[data-chat-dock],
 .prose-j pre,
 .code-block,
 [data-code-block] {
   background-color: rgba(15, 17, 23, 0.74) !important;
   backdrop-filter: blur(20px) saturate(140%) !important;
   -webkit-backdrop-filter: blur(20px) saturate(140%) !important;
+}
+/* Keep [data-chat-dock] free of backdrop-filter so position:fixed popovers/menus inside it are never trapped by a containing block */
+[data-chat-dock] {
+  background: transparent !important;
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[data-chat-dock]:has([data-chat-dock-above]:not(:empty)) {
+  max-height: min(74vh, 680px) !important;
+}
+/* Apply L2 smoked glass individually to the composer box and open drawer cards inside the dock */
+[data-chat-dock] > :not([data-chat-dock-above]),
+[data-chat-dock-above] > * {
+  background-color: rgba(15, 17, 23, 0.78) !important;
+  border-radius: 14px;
+}
+[data-chat-dock-above] {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+  padding-right: 6px !important;
+}
+[data-chat-dock-above]::-webkit-scrollbar {
+  width: 5px;
+}
+[data-chat-dock-above]::-webkit-scrollbar-track {
+  background: transparent;
+}
+[data-chat-dock-above]::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+}
+[data-chat-dock-above]::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.42);
 }
 /* L3: dialogs, task detail modals, model pickers, dropdowns & context menus — solid high-opacity frosted glass */
 [role="dialog"],

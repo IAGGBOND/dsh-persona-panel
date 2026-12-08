@@ -59,6 +59,58 @@ export function extractSendTarget(method, rawUrl) {
   return null
 }
 
+export const MAX_PLAUSIBLE_TPS = 500
+
+/**
+ * Sanitize polled turn throughput / TTFT metrics.
+ *
+ * Non-streaming engines (notably AGY) often report `output_tokens` in bulk right before a
+ * turn ends—or report 0 across several turns and flush the cumulative session total on a
+ * later turn. When that happens, `decodeMs = tEnd - t1` shrinks to 1–2 poll intervals
+ * (~1–2s), inflating `deltaTokens / decodeMs` to 10k+ tok/s and turning `ttftMs` into
+ * end-of-turn flush latency.
+ */
+export function computeEffectiveTurnMetrics({
+  deltaTokens = 0,
+  decodeMs = 0,
+  totalMs = 0,
+  ttftMs = null,
+  crossTurnBackfill = false,
+} = {}) {
+  const delta = toPositiveInt(deltaTokens)
+  const dec = toPositiveInt(decodeMs)
+  const tot = toPositiveInt(totalMs)
+  const validTtft = typeof ttftMs === 'number' && Number.isFinite(ttftMs) && ttftMs >= 0 ? ttftMs : null
+
+  if (delta <= 0) {
+    return { tokPerSec: null, ttftMs: validTtft, batchArtifact: false }
+  }
+
+  if (crossTurnBackfill) {
+    return { tokPerSec: null, ttftMs: null, batchArtifact: true }
+  }
+
+  const rawDecodeTps = dec > 0 ? delta / (dec / 1000) : null
+  if (rawDecodeTps !== null && Number.isFinite(rawDecodeTps) && rawDecodeTps <= MAX_PLAUSIBLE_TPS) {
+    return {
+      tokPerSec: Number(rawDecodeTps.toFixed(1)),
+      ttftMs: validTtft,
+      batchArtifact: false,
+    }
+  }
+
+  const e2eTps = tot > 0 ? delta / (tot / 1000) : null
+  if (e2eTps !== null && Number.isFinite(e2eTps) && e2eTps <= MAX_PLAUSIBLE_TPS) {
+    return {
+      tokPerSec: Number(e2eTps.toFixed(1)),
+      ttftMs: null,
+      batchArtifact: true,
+    }
+  }
+
+  return { tokPerSec: null, ttftMs: null, batchArtifact: true }
+}
+
 function pruneMapByTtlAndCap(map, maxEntries, ttlMs, now, getTs, protectedKeys = null) {
   if (ttlMs > 0) {
     for (const [k, v] of map.entries()) {
@@ -109,6 +161,7 @@ export function createTelemetryTracker(options = {}) {
   const activeTurns = new Map()
   const lastTurnBySession = new Map()
   const pendingSends = new Map()
+  const zeroTokenSessions = new Set()
   let mainSessionId = null
   let pollTimer = null
   let polling = false
@@ -126,6 +179,22 @@ export function createTelemetryTracker(options = {}) {
         try {
           const rec = JSON.parse(line)
           if (rec && typeof rec.sessionId === 'string' && rec.sessionId) {
+            const outTok = toPositiveInt(rec.outputTokens)
+            if (outTok === 0) zeroTokenSessions.add(rec.sessionId)
+            else zeroTokenSessions.delete(rec.sessionId)
+            const deltaTok = toPositiveInt(rec.deltaTokens)
+            const totMs = toPositiveInt(rec.totalMs)
+            const decMs = toPositiveInt(rec.decodeMs)
+            if (deltaTok > 0 && (decMs > 0 || totMs > 0)) {
+              const eff = computeEffectiveTurnMetrics({
+                deltaTokens: deltaTok,
+                decodeMs: decMs > 0 ? decMs : totMs,
+                totalMs: totMs,
+                ttftMs: rec.ttftMs,
+              })
+              rec.tokPerSec = eff.tokPerSec
+              rec.ttftMs = eff.ttftMs
+            }
             lastTurnBySession.set(rec.sessionId, rec)
             if (rec.isMain === true) lastTurnBySession.set('__main__', rec)
           }
@@ -210,7 +279,23 @@ export function createTelemetryTracker(options = {}) {
     const outputTokens = snap ? snap.outputTokens : turn.startTokens
     const deltaTokens = Math.max(0, outputTokens - turn.startTokens)
     const decodeMs = turn.t1 !== null ? Math.max(1, tEnd - turn.t1) : totalMs
-    const tokPerSec = deltaTokens > 0 ? Number((deltaTokens / (decodeMs / 1000)).toFixed(1)) : null
+    const crossTurnBackfill = turn.startTokens === 0 && outputTokens > 0 && zeroTokenSessions.has(sessionId)
+    if (outputTokens === 0) {
+      zeroTokenSessions.add(sessionId)
+      if (zeroTokenSessions.size > maxLastTurns) {
+        const firstKey = zeroTokenSessions.values().next().value
+        if (firstKey !== undefined) zeroTokenSessions.delete(firstKey)
+      }
+    } else {
+      zeroTokenSessions.delete(sessionId)
+    }
+    const effective = computeEffectiveTurnMetrics({
+      deltaTokens,
+      decodeMs,
+      totalMs,
+      ttftMs: turn.ttftMs,
+      crossTurnBackfill,
+    })
     const record = {
       ts: tEnd,
       source: turn.source || snap?.source || 'persona',
@@ -219,11 +304,11 @@ export function createTelemetryTracker(options = {}) {
       title: snap?.title || turn.title || sessionId.slice(0, 20),
       model: snap?.model || turn.model || '',
       isMain: Boolean(snap?.isMain || turn.isMain),
-      ttftMs: turn.ttftMs,
+      ttftMs: effective.ttftMs,
       totalMs,
       decodeMs,
       deltaTokens,
-      tokPerSec,
+      tokPerSec: effective.tokPerSec,
       outputTokens,
       contextTokens: snap?.contextTokens ?? 0,
       contextWindow: snap?.contextWindow ?? 0,
@@ -481,13 +566,20 @@ export function createTelemetryTracker(options = {}) {
       const elapsedMs = Math.max(0, Date.now() - active.t0)
       const deltaTokens = Math.max(0, snap.outputTokens - active.startTokens)
       const decodeMs = active.t1 !== null ? Math.max(1, Date.now() - active.t1) : Math.max(1, elapsedMs)
-      const tokPerSec = deltaTokens > 0 ? Number((deltaTokens / (decodeMs / 1000)).toFixed(1)) : null
+      const crossTurnBackfill = active.startTokens === 0 && snap.outputTokens > 0 && zeroTokenSessions.has(snap.sessionId)
+      const effective = computeEffectiveTurnMetrics({
+        deltaTokens,
+        decodeMs,
+        totalMs: Math.max(1, elapsedMs),
+        ttftMs: active.ttftMs,
+        crossTurnBackfill,
+      })
       turn = {
         live: true,
         elapsedMs,
-        ttftMs: active.ttftMs,
+        ttftMs: effective.ttftMs,
         deltaTokens,
-        tokPerSec,
+        tokPerSec: effective.tokPerSec,
         totalMs: null,
         ts: active.t0,
       }

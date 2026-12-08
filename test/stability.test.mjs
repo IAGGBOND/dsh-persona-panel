@@ -8,7 +8,10 @@ import vm from 'node:vm'
 import { mkdtemp, writeFile, readFile, stat, rm, realpath } from 'node:fs/promises'
 
 import {
+  GLASS_THEME_INJECT,
+  MAX_PLAUSIBLE_TPS,
   buildDarkBootScript,
+  computeEffectiveTurnMetrics,
   createTelemetryTracker,
   buildCrossEngineAnalytics,
   clearAnalyticsCache,
@@ -532,4 +535,48 @@ test('P1-3/P1-4/P1-7/P1-8: client.js 前端性能优化、竞态清理、按需�
   assert.ok(clientSrc.includes('!isAnalyticsRoute &&'), '统计页应隐藏指向 /__analytics__ 的外链按钮')
   assert.ok(clientSrc.includes('d.claudeTokens'), '每日趋势图应绘制 claudeTokens')
   assert.ok(clientSrc.includes('d.personaTokens'), '每日趋势图应绘制 personaTokens')
+})
+
+test('0.9.0 遥测清洗: computeEffectiveTurnMetrics 过滤 AGY 批量刷 token 与跨轮回填失真', () => {
+  // 正常流式吞吐保持原样
+  const normal = computeEffectiveTurnMetrics({
+    deltaTokens: 300,
+    decodeMs: 3000,
+    totalMs: 4200,
+    ttftMs: 1200,
+  })
+  assert.equal(normal.tokPerSec, 100)
+  assert.equal(normal.ttftMs, 1200)
+  assert.equal(normal.batchArtifact, false)
+
+  // decodeMs 过短导致 tok/s 暴涨超 MAX_PLAUSIBLE_TPS，回退到 e2eTps 并清空失真 ttftMs
+  const burst = computeEffectiveTurnMetrics({
+    deltaTokens: 1200,
+    decodeMs: 500, // 2400 tok/s > 500
+    totalMs: 12000, // 100 tok/s <= 500
+    ttftMs: 11500,
+  })
+  assert.equal(burst.tokPerSec, 100)
+  assert.equal(burst.ttftMs, null)
+  assert.equal(burst.batchArtifact, true)
+
+  // 跨轮回填直接过滤 tokPerSec 与 ttftMs
+  const backfill = computeEffectiveTurnMetrics({
+    deltaTokens: 800,
+    decodeMs: 2000,
+    totalMs: 4000,
+    ttftMs: 500,
+    crossTurnBackfill: true,
+  })
+  assert.equal(backfill.tokPerSec, null)
+  assert.equal(backfill.ttftMs, null)
+  assert.equal(backfill.batchArtifact, true)
+  assert.equal(MAX_PLAUSIBLE_TPS, 500)
+})
+
+test('0.9.0 嵌入式样式: [data-chat-dock] 移除 backdrop-filter 防止 fixed 弹窗截断并保留抽屉变量', () => {
+  assert.ok(GLASS_THEME_INJECT.includes('--assistant-dock-open-max: min(74vh, 680px) !important;'))
+  assert.ok(GLASS_THEME_INJECT.includes('--assistant-dock-verify-preview-max: min(78vh, 740px) !important;'))
+  assert.match(GLASS_THEME_INJECT, /\[data-chat-dock\]\s*\{[^}]*backdrop-filter:\s*none\s*!important;/s)
+  assert.ok(GLASS_THEME_INJECT.includes('[data-chat-dock]:has([data-chat-dock-above]:not(:empty))'))
 })

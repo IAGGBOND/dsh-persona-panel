@@ -30,6 +30,8 @@ import {
   injectGlassThemeHtml,
 } from './src/server/boot-inject.mjs'
 import {
+  MAX_PLAUSIBLE_TPS,
+  computeEffectiveTurnMetrics,
   createTelemetryTracker,
   extractSendTarget,
 } from './src/server/telemetry.mjs'
@@ -73,6 +75,8 @@ export {
   buildDarkBootScript,
   injectGlassThemeHtml,
   extractSendTarget,
+  MAX_PLAUSIBLE_TPS,
+  computeEffectiveTurnMetrics,
   createTelemetryTracker,
   togglePersonaArchive,
   clearAnalyticsCache,
