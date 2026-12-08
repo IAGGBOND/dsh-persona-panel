@@ -134,11 +134,25 @@ header,
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 48px rgba(0, 0, 0, 0.56) !important;
 }
 html[data-dsh-hide-sidebar="1"] [data-sidebar-column],
+html[data-dsh-hide-sidebar="1"] [data-sidebar-column] + div[aria-hidden],
 html[data-dsh-hide-sidebar="1"] [data-sidebar-root],
 html[data-dsh-hide-sidebar="1"] aside[data-sidebar],
 html[data-dsh-hide-sidebar="1"] [class*="--sidebar-w"] {
   display: none !important;
   width: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+html[data-dsh-hide-sidebar="1"] button[aria-label="侧边栏"],
+html[data-dsh-hide-sidebar="1"] button[aria-label="切换侧边栏"],
+html[data-dsh-hide-sidebar="1"] button[aria-label="展开侧边栏"],
+html[data-dsh-hide-sidebar="1"] button[aria-label="收起侧边栏"],
+html[data-dsh-hide-sidebar="1"] button[aria-label="Sidebar" i],
+html[data-dsh-hide-sidebar="1"] button[aria-label="Toggle sidebar" i],
+html[data-dsh-hide-sidebar="1"] button[aria-label="Expand sidebar" i],
+html[data-dsh-hide-sidebar="1"] button[aria-label="Collapse sidebar" i],
+html[data-dsh-hide-sidebar="1"] header button[aria-label*="sidebar" i] {
+  display: none !important;
 }
 </style>`
 

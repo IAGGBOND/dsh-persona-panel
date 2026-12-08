@@ -8,6 +8,7 @@ import {
   PLUGIN_NAME,
   PROMOTE_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
+  QUOTAS_PATH,
   SESSIONS_PATH,
   TELEMETRY_PATH,
   classifySource,
@@ -53,6 +54,14 @@ import {
   getAttentionSnapshot,
   promoteDshSession,
 } from './src/server/attention.mjs'
+import {
+  clearQuotasCache,
+  getQuotasSnapshot,
+  parseAccountBalance,
+  parseAntigravityUsage,
+  parseCodexRateLimits,
+  parsePlatformBalance,
+} from './src/server/quotas.mjs'
 import { startGlassProxy } from './src/server/proxy.mjs'
 import {
   isSensitivePath,
@@ -72,6 +81,7 @@ export {
   ANALYTICS_PATH,
   ATTENTION_PATH,
   PROMOTE_PATH,
+  QUOTAS_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
   classifySource,
   folderName,
@@ -99,6 +109,12 @@ export {
   getAttentionSnapshot,
   buildPromoteDraft,
   promoteDshSession,
+  clearQuotasCache,
+  getQuotasSnapshot,
+  parseAccountBalance,
+  parsePlatformBalance,
+  parseCodexRateLimits,
+  parseAntigravityUsage,
   startGlassProxy,
   isSensitivePath,
   resolveAllowedRoots,
@@ -351,6 +367,29 @@ export function apply(ctx) {
           },
         }),
       'dsh-persona-panel: promote route',
+    )
+
+    scoped.effect(
+      () =>
+        register.call(connection.fetch, {
+          path: QUOTAS_PATH,
+          methods: ['GET'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            const readCheck = validateReadRequest(request)
+            if (!readCheck.ok) {
+              return Response.json(
+                { ok: false, error: readCheck.error },
+                { status: readCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+            const url = new URL(request.url)
+            const bypassCache = url.searchParams.get('fresh') === '1'
+            const data = await getQuotasSnapshot({ ctx, bypassCache })
+            return Response.json(data, { headers: { 'cache-control': 'no-store' } })
+          },
+        }),
+      'dsh-persona-panel: quotas route',
     )
 
     scoped.effect(

@@ -7,6 +7,8 @@ window.__ModuleLoader__.load({
     // === 1. Constants & Storage ===
     const NS = 'personaPanel'
     const PANEL_ID = 'persona'
+    const HOME_PANEL_ID = 'home'
+    const HOME_FALLBACK_PANEL_ID = 'persona-home'
     const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
     const SESSIONS_PATH = '/api/dsh-persona-panel/sessions'
     const FILE_PATH = '/api/dsh-persona-panel/file'
@@ -15,6 +17,7 @@ window.__ModuleLoader__.load({
     const ANALYTICS_PATH = '/api/dsh-persona-panel/analytics'
     const ATTENTION_PATH = '/api/dsh-persona-panel/attention'
     const PROMOTE_PATH = '/api/dsh-persona-panel/promote'
+    const QUOTAS_PATH = '/api/dsh-persona-panel/quotas'
     const ANALYTICS_ROUTE = '/__analytics__'
     const ROUTE_STORAGE_KEY = 'dsh-persona-panel:route'
     const SOURCE_STORAGE_KEY = 'dsh-persona-panel:source'
@@ -22,6 +25,9 @@ window.__ModuleLoader__.load({
     const PREVIEW_WIDTH_KEY = 'dsh-persona-panel:preview-width'
     const AUTO_LANDING_KEY = 'dsh-persona-panel:auto-landing'
     const SIDEBAR_PAGE_SIZE = 80
+    const SIDEBAR_TASKS_DEFAULT_LIMIT = 6
+    const HOME_TASKS_DEFAULT_LIMIT = 6
+    const HOME_DELIVERIES_DEFAULT_LIMIT = 5
     const STYLE_ID = 'dsh-persona-panel-styles'
 
     const ROUTES = [
@@ -167,15 +173,26 @@ window.__ModuleLoader__.load({
         'att.insertedToDsh': '已插入结论到当前 DSH 输入框',
         'att.copiedDelivery': '已复制交付摘要与链接',
         'att.workspacesEmpty': '暂无本地工作区会话',
+        'att.expandMoreTasks': '展开更多 (+{n})',
+        'att.collapseTasks': '收起多余长任务',
+        'home.panelTitle': '首页',
         'home.title': '行动指挥台',
+        'home.greetingMorning': '早安',
+        'home.greetingAfternoon': '下午好',
+        'home.greetingEvening': '晚上好',
         'home.needsTitle': '需要你拍板',
+        'home.emptyNeedsClean': '当前无待拍板事项',
+        'home.handleNow': '立即处理',
         'home.tasksTitle': '长任务实时看板',
+        'home.expandAllTasks': '展开全部 (+{n})',
+        'home.collapseTasks': '收起',
         'home.launchTitle': '双轨快速发起',
         'home.launchDsh': '开 DSH 快问',
         'home.launchPersona': '派发 Persona 长任务',
-        'home.launchPlaceholder': '输入长任务目标，回车直接派发给 Persona…',
-        'home.launchSubmit': '派发',
-        'home.deliveriesTitle': '最近交付回流',
+        'home.launchPlaceholder': '输入问题回车开 DSH 快问，或点击右侧派发 Persona 长任务…',
+        'home.launchSubmit': '派发 Persona 长任务',
+        'home.deliveriesTitle': '最近交付',
+        'home.quoteAction': '引用到 DSH',
         'home.healthHub': 'Persona Hub',
         'home.healthProxy': '本地代理',
         'home.healthMachines': '在线机器',
@@ -184,11 +201,25 @@ window.__ModuleLoader__.load({
         'home.healthOk': '正常',
         'home.healthDown': '离线',
         'home.healthStale': '缓存降级',
-        'home.telemetryToggle': '跨引擎 Token / TPS / 性能统计',
-        'home.telemetryExpand': '展开第二屏统计',
+        'home.telemetryToggle': '额度、用量与跨引擎统计',
+        'home.telemetryExpand': '展开统计与额度',
         'home.telemetryCollapse': '收起统计',
+        'home.quotasTitle': '账户余额与模型额度',
+        'home.quotasRefresh': '刷新额度',
+        'home.quotaDsh': 'DSH / DeepSeek 余额',
+        'home.quotaCodex': 'Codex 额度',
+        'home.quotaAntigravity': 'Antigravity 额度',
+        'home.quotaRemaining': '剩余 {percent}%',
+        'home.quotaToppedUp': '充值',
+        'home.quotaGranted': '赠送',
+        'home.quotaPlan': '方案 {plan}',
+        'home.quotaReset': '重置 {time}',
+        'home.windowPrimary': '主窗口',
+        'home.windowSecondary': '周窗口',
+        'home.windowFiveHour': '5 小时',
+        'home.windowWeekly': '每周',
         'home.widgetCommandTitle': 'Persona 行动指挥台',
-        'home.widgetCommandDesc': '第一屏：需要你拍板、长任务实时看板、双轨快速发起与系统健康；第二屏：可折叠跨引擎统计。',
+        'home.widgetCommandDesc': '第一屏：需要你拍板、长任务实时看板、双轨快速发起与系统健康；第二屏：可折叠额度与跨引擎统计。',
       },
       en: {
         'panel.title': 'Persona',
@@ -314,15 +345,26 @@ window.__ModuleLoader__.load({
         'att.insertedToDsh': 'Inserted summary into DSH composer',
         'att.copiedDelivery': 'Copied delivery summary & link',
         'att.workspacesEmpty': 'No workspace sessions yet',
+        'att.expandMoreTasks': 'Show more (+{n})',
+        'att.collapseTasks': 'Show fewer',
+        'home.panelTitle': 'Home',
         'home.title': 'Action Command Center',
+        'home.greetingMorning': 'Good morning',
+        'home.greetingAfternoon': 'Good afternoon',
+        'home.greetingEvening': 'Good evening',
         'home.needsTitle': 'Needs Your Decision',
+        'home.emptyNeedsClean': 'No pending decisions right now',
+        'home.handleNow': 'Handle Now',
         'home.tasksTitle': 'Live Long-Task Board',
+        'home.expandAllTasks': 'Expand all (+{n})',
+        'home.collapseTasks': 'Collapse',
         'home.launchTitle': 'Dual-Track Quick Launch',
         'home.launchDsh': 'New DSH Quick Chat',
         'home.launchPersona': 'Dispatch Persona Task',
-        'home.launchPlaceholder': 'Describe a long task and press Enter to dispatch…',
-        'home.launchSubmit': 'Dispatch',
+        'home.launchPlaceholder': 'Press Enter for DSH quick chat, or click to dispatch a Persona long task…',
+        'home.launchSubmit': 'Dispatch Persona Task',
         'home.deliveriesTitle': 'Recent Deliveries',
+        'home.quoteAction': 'Quote to DSH',
         'home.healthHub': 'Persona Hub',
         'home.healthProxy': 'Local Proxy',
         'home.healthMachines': 'Machines',
@@ -331,11 +373,25 @@ window.__ModuleLoader__.load({
         'home.healthOk': 'OK',
         'home.healthDown': 'Offline',
         'home.healthStale': 'Stale Cache',
-        'home.telemetryToggle': 'Cross-Engine Token / TPS / Telemetry',
-        'home.telemetryExpand': 'Show Telemetry',
+        'home.telemetryToggle': 'Quotas, Usage & Cross-Engine Telemetry',
+        'home.telemetryExpand': 'Show Quotas & Telemetry',
         'home.telemetryCollapse': 'Hide Telemetry',
+        'home.quotasTitle': 'Accounts & Model Quotas',
+        'home.quotasRefresh': 'Refresh quotas',
+        'home.quotaDsh': 'DSH / DeepSeek Balance',
+        'home.quotaCodex': 'Codex Limits',
+        'home.quotaAntigravity': 'Antigravity Limits',
+        'home.quotaRemaining': '{percent}% left',
+        'home.quotaToppedUp': 'Topped up',
+        'home.quotaGranted': 'Granted',
+        'home.quotaPlan': 'Plan {plan}',
+        'home.quotaReset': 'Resets {time}',
+        'home.windowPrimary': 'Primary',
+        'home.windowSecondary': 'Weekly',
+        'home.windowFiveHour': '5-hour',
+        'home.windowWeekly': 'Weekly',
         'home.widgetCommandTitle': 'Persona Action Command',
-        'home.widgetCommandDesc': 'First screen: decisions, live long tasks, dual-track launch & health; second screen: collapsible cross-engine telemetry.',
+        'home.widgetCommandDesc': 'First screen: decisions, live long tasks, dual-track launch & health; second screen: collapsible quotas & cross-engine telemetry.',
       },
     }
 
@@ -1393,192 +1449,611 @@ window.__ModuleLoader__.load({
   font-weight: 600;
   color: rgba(196, 212, 236, 0.82);
 }
-
-/* Home First-Screen Action Command Center (v0.10.0) */
-.dsh-home-cmd {
+.dsh-att-expand-btn {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 2px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.055);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  color: rgba(204, 216, 236, 0.86);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.dsh-att-expand-btn:hover {
+  background: rgba(126, 192, 255, 0.16);
+  color: rgba(246, 249, 255, 0.98);
+}
+
+/* Native Glass Command Home (v0.11.0, Compact-first / Container-first) */
+.dsh-home-shell {
   width: 100%;
   height: 100%;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-  padding: 14px 16px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: transparent;
   box-sizing: border-box;
-  border-radius: 16px;
-  background: rgba(16, 18, 24, 0.62);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-  color: rgba(241, 243, 247, 0.92);
+  container-type: inline-size;
+  container-name: dsh-home;
+  color: rgba(244, 247, 252, 0.94);
   font-variant-numeric: tabular-nums;
 }
-.dsh-home-cmd-head {
+.dsh-home-shell[data-standalone="false"] {
+  padding: 2px;
+}
+.dsh-home-inner {
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 14px 14px 28px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.dsh-home-shell[data-standalone="false"] .dsh-home-inner {
+  max-width: none;
+  padding: 10px 10px 16px;
+  gap: 10px;
+}
+.dsh-home-glass {
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  min-width: 0;
+  box-sizing: border-box;
+}
+.dsh-home-topbar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px 14px;
+}
+.dsh-home-topbar-left {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   flex-wrap: wrap;
+  min-width: 0;
 }
-.dsh-home-cmd-title {
-  font-size: 14px;
+.dsh-home-greeting {
+  font-size: 15px;
   font-weight: 600;
-  color: rgba(246, 248, 252, 0.96);
+  letter-spacing: -0.01em;
+  color: rgba(250, 252, 255, 0.98);
+  white-space: nowrap;
 }
-.dsh-home-health-bar {
+.dsh-home-health-pills {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   flex-wrap: wrap;
-  padding: 7px 10px;
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-  font-size: 11px;
+  min-width: 0;
 }
-.dsh-home-health-item {
+.dsh-home-health-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: rgba(226, 232, 242, 0.86);
+  padding: 3.5px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(232, 238, 248, 0.9);
+  font-size: 11px;
+  line-height: 1.2;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.dsh-home-cmd-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 10px;
-}
-.dsh-home-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 11px 12px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.045);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-  min-width: 0;
-}
-.dsh-home-card[data-alert="true"] {
-  background: rgba(248, 113, 113, 0.08);
-  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.28);
-}
-.dsh-home-card-head {
+.dsh-home-topbar-right {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: rgba(241, 245, 252, 0.94);
-}
-.dsh-home-card-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  max-height: 210px;
-  overflow: auto;
-}
-.dsh-home-item-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 8px;
   width: 100%;
-  border: 0;
-  border-radius: 8px;
-  padding: 6px 8px;
-  text-align: left;
-  background: rgba(16, 18, 24, 0.42);
-  color: rgba(238, 242, 248, 0.92);
-  cursor: pointer;
-  transition: background-color 120ms ease;
+  min-width: 0;
 }
-.dsh-home-item-btn:hover {
+.dsh-home-launch-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.dsh-home-launch-input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 35px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 0 11px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(248, 250, 255, 0.96);
+  font-size: 12.5px;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.dsh-home-launch-input::placeholder {
+  color: rgba(214, 224, 240, 0.56);
+}
+.dsh-home-launch-input:focus {
+  border-color: rgba(142, 198, 255, 0.55);
+  background: rgba(255, 255, 255, 0.11);
+}
+.dsh-home-launch-btn {
+  flex: 0 0 auto;
+  height: 35px;
+  padding: 0 13px;
+  border: 1px solid rgba(186, 214, 255, 0.34);
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  background: linear-gradient(135deg, rgba(126, 192, 255, 0.34), rgba(168, 130, 255, 0.36));
+  color: rgba(250, 252, 255, 0.98);
+  white-space: nowrap;
+  transition: filter 120ms ease;
+}
+.dsh-home-launch-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+.dsh-home-launch-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.dsh-home-feedback {
+  padding: 6px 12px;
+  border-radius: 10px;
   background: rgba(126, 192, 255, 0.16);
+  border: 1px solid rgba(154, 206, 255, 0.3);
+  color: rgba(244, 248, 255, 0.96);
+  font-size: 12px;
+  align-self: flex-start;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.dsh-home-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+.dsh-home-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  min-width: 0;
+}
+.dsh-home-panel[data-alert="true"] {
+  background: linear-gradient(180deg, rgba(248, 113, 113, 0.11), rgba(255, 255, 255, 0.055));
+  border-color: rgba(248, 113, 113, 0.32);
+}
+.dsh-home-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dsh-home-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgba(248, 250, 255, 0.96);
+  min-width: 0;
+}
+.dsh-home-panel-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+}
+.dsh-home-panel-dot[data-tone="alert"] {
+  background: #f87171;
+  box-shadow: 0 0 10px rgba(248, 113, 113, 0.7);
+}
+.dsh-home-panel-dot[data-tone="active"] {
+  background: #7ec0ff;
+  box-shadow: 0 0 10px rgba(126, 192, 255, 0.65);
+}
+.dsh-home-panel-dot[data-tone="done"] {
+  background: #6ee7b7;
+  box-shadow: 0 0 10px rgba(110, 231, 183, 0.55);
+}
+.dsh-home-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.dsh-home-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.dsh-home-empty-clean {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 22px 14px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+  color: rgba(214, 224, 240, 0.72);
+  font-size: 12.5px;
+  text-align: center;
+}
+.dsh-home-empty-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(110, 231, 183, 0.16);
+  border: 1px solid rgba(110, 231, 183, 0.34);
+  color: #6ee7b7;
+  font-size: 13px;
+  font-weight: 700;
+}
+.dsh-home-needs-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-left: 3px solid rgba(248, 113, 113, 0.85);
+  min-width: 0;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.dsh-home-needs-card:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(248, 113, 113, 0.42);
 }
 .dsh-home-item-main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 0;
+}
+.dsh-home-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 .dsh-home-item-title {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(246, 248, 253, 0.96);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 .dsh-home-item-sub {
-  font-size: 11px;
-  color: rgba(196, 206, 222, 0.72);
+  font-size: 11.5px;
+  color: rgba(206, 216, 232, 0.74);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
-.dsh-home-launch-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
+.dsh-home-item-time {
+  font-size: 11px;
+  color: rgba(196, 206, 224, 0.62);
+  flex: none;
 }
-.dsh-home-launch-btn {
-  flex: 1 1 120px;
-  border: 0;
+.dsh-home-action-btn {
+  flex: 0 0 auto;
+  border: 1px solid rgba(248, 113, 113, 0.38);
   border-radius: 9px;
-  padding: 7px 10px;
-  font-size: 12px;
+  padding: 5px 10px;
+  background: rgba(248, 113, 113, 0.2);
+  color: rgba(255, 246, 246, 0.98);
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
-  background: rgba(255, 255, 255, 0.1);
-  color: rgba(244, 247, 252, 0.95);
+  white-space: nowrap;
   transition: background-color 120ms ease;
 }
-.dsh-home-launch-btn:hover {
-  background: rgba(126, 192, 255, 0.24);
+.dsh-home-action-btn:hover {
+  background: rgba(248, 113, 113, 0.34);
 }
-.dsh-home-launch-btn[data-primary="true"] {
-  background: linear-gradient(135deg, rgba(126, 192, 255, 0.34), rgba(168, 130, 255, 0.34));
-  box-shadow: inset 0 0 0 1px rgba(186, 214, 255, 0.35);
-}
-.dsh-home-launch-form {
+.dsh-home-task-row {
   display: flex;
-  gap: 6px;
-}
-.dsh-home-launch-input {
-  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  border-radius: 11px;
+  padding: 9px 11px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(242, 246, 252, 0.94);
+  cursor: pointer;
   min-width: 0;
-  border: 0;
-  border-radius: 8px;
-  padding: 6px 8px;
-  background: rgba(12, 14, 20, 0.56);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  color: rgba(244, 247, 252, 0.94);
-  font-size: 12px;
+  transition: background-color 130ms ease, border-color 130ms ease;
 }
+.dsh-home-task-row:hover {
+  background: rgba(126, 192, 255, 0.14);
+  border-color: rgba(126, 192, 255, 0.32);
+}
+.dsh-home-task-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.dsh-home-delivery-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+  transition: background-color 120ms ease;
+}
+.dsh-home-delivery-row:hover {
+  background: rgba(255, 255, 255, 0.085);
+}
+.dsh-home-delivery-click {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.dsh-home-quote-btn {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 5px 9px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(238, 244, 252, 0.92);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease;
+}
+.dsh-home-quote-btn:hover {
+  background: rgba(126, 192, 255, 0.22);
+}
+.dsh-home-more-btn {
+  align-self: center;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 5px 14px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(226, 234, 248, 0.88);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.dsh-home-more-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* Second Screen: Collapsible Quotas & Cross-Engine Telemetry */
 .dsh-home-telemetry-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 12px;
+  padding: 13px 14px;
 }
 .dsh-home-telemetry-toggle {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   width: 100%;
   border: 0;
   border-radius: 10px;
-  padding: 8px 10px;
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(226, 232, 242, 0.88);
-  font-size: 12px;
-  font-weight: 500;
+  padding: 4px 2px;
+  background: transparent;
+  color: rgba(242, 246, 252, 0.94);
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
+  text-align: left;
 }
 .dsh-home-telemetry-toggle:hover {
-  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+.dsh-home-telemetry-toggle-hint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(206, 218, 238, 0.78);
+  flex: none;
+}
+.dsh-home-quotas {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  min-width: 0;
+}
+.dsh-home-quotas-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(228, 236, 248, 0.88);
+}
+.dsh-home-quotas-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+.dsh-home-quota-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  min-width: 0;
+}
+.dsh-home-quota-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dsh-home-quota-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(244, 248, 255, 0.94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-home-quota-amount {
+  font-size: 16px;
+  font-weight: 700;
+  color: rgba(250, 252, 255, 0.98);
+  flex: none;
+}
+.dsh-home-quota-sub {
+  font-size: 11px;
+  color: rgba(204, 214, 232, 0.72);
+  word-break: break-word;
+}
+.dsh-home-quota-win {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dsh-home-quota-win-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: rgba(218, 226, 240, 0.84);
+}
+.dsh-home-quota-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.dsh-home-quota-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(126, 192, 255, 0.92), rgba(110, 231, 183, 0.92));
+}
+.dsh-home-quota-bar[data-low="true"] > span {
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.92), rgba(248, 113, 113, 0.92));
+}
+@container dsh-home (max-width: 520px) {
+  .dsh-home-launch-form {
+    flex-wrap: wrap;
+  }
+  .dsh-home-launch-input {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .dsh-home-launch-btn {
+    width: 100%;
+  }
+  .dsh-home-needs-card,
+  .dsh-home-delivery-row {
+    flex-wrap: wrap;
+  }
+  .dsh-an-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container dsh-home (min-width: 560px) {
+  .dsh-home-quotas-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container dsh-home (min-width: 860px) {
+  .dsh-home-inner {
+    padding: 22px 26px 40px;
+    gap: 18px;
+  }
+  .dsh-home-glass {
+    border-radius: 18px;
+  }
+  .dsh-home-topbar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 18px;
+  }
+  .dsh-home-topbar-right {
+    flex: 1 1 360px;
+    max-width: 540px;
+    width: auto;
+  }
+  .dsh-home-columns {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 18px;
+  }
+  .dsh-home-right-col {
+    gap: 16px;
+  }
+  .dsh-home-panel {
+    padding: 16px 18px;
+    gap: 12px;
+  }
+  .dsh-home-telemetry-section {
+    padding: 14px 18px;
+    gap: 14px;
+  }
+  .dsh-home-quotas-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 /* Phase 2: Cross-engine analytics dashboard & dsh-home widget */
@@ -2161,6 +2636,70 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function HomePanelIcon({ size = 16 }) {
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+        h('rect', { x: 2.2, y: 2.6, width: 5, height: 4.6, rx: 1.5, fill: 'currentColor' }),
+        h('rect', { x: 8.9, y: 2.6, width: 4.9, height: 2, rx: 1, fill: 'currentColor', opacity: 0.62 }),
+        h('rect', { x: 8.9, y: 6.2, width: 4.9, height: 1.4, rx: 0.7, fill: 'currentColor', opacity: 0.62 }),
+        h('rect', { x: 2.2, y: 9, width: 11.6, height: 4.2, rx: 1.6, fill: 'currentColor', opacity: 0.85 }),
+      )
+    }
+
+    function installBrandHomeEntry(ctx, getPanelId) {
+      if (typeof document === 'undefined') return () => {}
+      const onClick = (event) => {
+        if (event.defaultPrevented || event.button !== 0) return
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+        const target = event.target
+        if (!(target instanceof Element)) return
+        const button = target.closest('button')
+        if (!button) return
+        if (!button.querySelector('[class*="brandIdentity"]')) return
+        event.preventDefault()
+        event.stopPropagation()
+        try {
+          ctx.layout.selectPanel(getPanelId())
+        } catch {}
+      }
+      document.addEventListener('click', onClick, true)
+      return () => {
+        document.removeEventListener('click', onClick, true)
+      }
+    }
+
+    function getGreetingKey() {
+      const hour = new Date().getHours()
+      if (hour < 12) return 'home.greetingMorning'
+      if (hour < 18) return 'home.greetingAfternoon'
+      return 'home.greetingEvening'
+    }
+
+    function formatCurrencyAmount(currency, amount) {
+      const num = Number(amount)
+      if (!Number.isFinite(num)) return '-'
+      const symbol = currency === 'CNY' ? '¥' : (currency === 'USD' ? '$' : `${currency || ''} `)
+      return `${symbol}${num.toFixed(2)}`
+    }
+
+    function formatQuotaReset(value) {
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        const ms = value > 1e12 ? value : value * 1000
+        const d = new Date(ms)
+        if (!Number.isNaN(d.getTime())) {
+          return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+        }
+      }
+      if (typeof value === 'string' && value.trim() !== '') {
+        const d = new Date(value)
+        if (!Number.isNaN(d.getTime())) {
+          return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+        }
+      }
+      return ''
+    }
+
     // === 6. Plugin Registration & Components ===
     return {
       name: 'dsh-persona-panel',
@@ -2232,10 +2771,22 @@ window.__ModuleLoader__.load({
               ws.openSession(id)
             } catch {}
           }
-          nav.startDshSession = () => {
+          nav.startDshSession = (promptText = '') => {
             userNavigated = true
+            const cleanPrompt = typeof promptText === 'string' ? promptText.trim() : ''
+            try {
+              if (cleanPrompt) {
+                ws.startSession(undefined, { prompt: cleanPrompt, whenDraftExists: 'append' })
+                return
+              }
+            } catch {}
             try {
               ws.startSession()
+              if (cleanPrompt) {
+                window.setTimeout(() => {
+                  insertTextIntoDshComposer(cleanPrompt)
+                }, 120)
+              }
             } catch {}
           }
           nav.archiveDshSession = async (id, stopActivity = false) => {
@@ -3945,6 +4496,7 @@ window.__ModuleLoader__.load({
           const [query, setQuery] = React.useState('')
           const [showArchived, setShowArchived] = React.useState(false)
           const [deliveriesOpen, setDeliveriesOpen] = React.useState(false)
+          const [tasksExpanded, setTasksExpanded] = React.useState(false)
           const [dshList, setDshList] = React.useState(() => dshSessions)
           const [extList, setExtList] = React.useState([])
           const [extArchived, setExtArchived] = React.useState([])
@@ -4342,8 +4894,20 @@ window.__ModuleLoader__.load({
                 updatedAt: s.updatedAt,
               })
             }
+            list.sort((a, b) => {
+              const rank = (s) => (s === 'working' ? 0 : (s === 'waiting' ? 1 : 2))
+              const dr = rank(a.status) - rank(b.status)
+              if (dr !== 0) return dr
+              return (b.updatedAt || 0) - (a.updatedAt || 0)
+            })
             return list
           }, [attention?.activeTasks, extList, qLower])
+
+          const visibleSidebarTasks = React.useMemo(
+            () => (tasksExpanded ? attActiveTasks : attActiveTasks.slice(0, SIDEBAR_TASKS_DEFAULT_LIMIT)),
+            [attActiveTasks, tasksExpanded],
+          )
+          const hiddenSidebarTasksCount = Math.max(0, attActiveTasks.length - SIDEBAR_TASKS_DEFAULT_LIMIT)
 
           const attDeliveries = React.useMemo(() => {
             const list = Array.isArray(attention?.recentDeliveries) ? attention.recentDeliveries : []
@@ -4738,39 +5302,57 @@ window.__ModuleLoader__.load({
                       offline && h('div', { className: 'dsh-unified-ws-notice' }, t('ws.offline')),
                       attActiveTasks.length === 0
                         ? h('div', { className: 'dsh-unified-ws-empty' }, t('att.emptyTasks'))
-                        : attActiveTasks.map((task) =>
-                            h(
-                              'button',
-                              {
-                                key: task.id,
-                                type: 'button',
-                                className: 'dsh-unified-ws-row',
-                                'data-active': selectedKey === task.id ? 'true' : 'false',
-                                title: `${task.title}\n${task.project || task.cwd || ''}`,
-                                onClick: () => openExternalSession(task.route, task.id, task.cwd || ''),
-                              },
-                              task.status === 'working' &&
-                                h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
-                              h('span', { className: 'dsh-unified-ws-badge', 'data-source': task.source || 'persona' }, formatSourceLabel(task.source || 'persona')),
+                        : h(
+                            React.Fragment,
+                            null,
+                            visibleSidebarTasks.map((task) =>
                               h(
-                                'div',
-                                { className: 'dsh-unified-ws-row-main' },
-                                h('span', { className: 'dsh-unified-ws-row-title' }, task.title),
+                                'button',
+                                {
+                                  key: task.id,
+                                  type: 'button',
+                                  className: 'dsh-unified-ws-row',
+                                  'data-active': selectedKey === task.id ? 'true' : 'false',
+                                  title: `${task.title}\n${task.project || task.cwd || ''}`,
+                                  onClick: () => openExternalSession(task.route, task.id, task.cwd || ''),
+                                },
+                                task.status === 'working' &&
+                                  h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                                h('span', { className: 'dsh-unified-ws-badge', 'data-source': task.source || 'persona' }, formatSourceLabel(task.source || 'persona')),
                                 h(
-                                  'span',
-                                  { className: 'dsh-unified-ws-row-sub' },
-                                  [task.project, task.stage || taskStatusLabel(task.status)].filter(Boolean).join(' · '),
-                                ),
-                                typeof task.progress === 'number' &&
+                                  'div',
+                                  { className: 'dsh-unified-ws-row-main' },
+                                  h('span', { className: 'dsh-unified-ws-row-title' }, task.title),
                                   h(
-                                    'div',
-                                    { className: 'dsh-att-progress' },
-                                    h('div', { className: 'dsh-att-progress-fill', style: { width: `${task.progress}%` } }),
+                                    'span',
+                                    { className: 'dsh-unified-ws-row-sub' },
+                                    [task.project, task.stage || taskStatusLabel(task.status)].filter(Boolean).join(' · '),
                                   ),
+                                  typeof task.progress === 'number' &&
+                                    h(
+                                      'div',
+                                      { className: 'dsh-att-progress' },
+                                      h('div', { className: 'dsh-att-progress-fill', style: { width: `${task.progress}%` } }),
+                                    ),
+                                ),
+                                task.updatedAt > 0 &&
+                                  h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(task.updatedAt, t)),
                               ),
-                              task.updatedAt > 0 &&
-                                h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(task.updatedAt, t)),
                             ),
+                            hiddenSidebarTasksCount > 0 &&
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'dsh-att-expand-btn',
+                                  'data-action': 'toggle-sidebar-tasks',
+                                  'aria-expanded': tasksExpanded,
+                                  onClick: () => setTasksExpanded(v => !v),
+                                },
+                                tasksExpanded
+                                  ? t('att.collapseTasks')
+                                  : t('att.expandMoreTasks').replace('{n}', String(hiddenSidebarTasksCount)),
+                              ),
                           ),
                     ),
                     // 4) Quick Chat · Today (DSH Local Sessions)
@@ -4863,14 +5445,19 @@ window.__ModuleLoader__.load({
           )
         }
 
-        function HomeCommandCenter({ t, preview = null }) {
+        function HomeCommandCenter({ t, preview = null, standalone = true }) {
           const isPreview = Boolean(preview)
           const liveAttention = useAttention(isPreview)
           const [telemetryOpen, setTelemetryOpen] = React.useState(false)
-          const [quickTaskTitle, setQuickTaskTitle] = React.useState('')
+          const [tasksExpanded, setTasksExpanded] = React.useState(false)
+          const [deliveriesExpanded, setDeliveriesExpanded] = React.useState(false)
+          const [quickInput, setQuickInput] = React.useState('')
           const [dispatching, setDispatching] = React.useState(false)
           const [feedback, setFeedback] = React.useState('')
+          const [quotas, setQuotas] = React.useState(null)
+          const [quotasLoading, setQuotasLoading] = React.useState(false)
           const feedbackTimerRef = React.useRef(null)
+          const quotasFetchedRef = React.useRef(false)
 
           React.useEffect(() => () => {
             if (feedbackTimerRef.current !== null) {
@@ -4878,6 +5465,32 @@ window.__ModuleLoader__.load({
               feedbackTimerRef.current = null
             }
           }, [])
+
+          const loadQuotas = React.useCallback(async (fresh = false) => {
+            if (isPreview) return
+            setQuotasLoading(true)
+            try {
+              const res = await fetch(fresh ? `${QUOTAS_PATH}?fresh=1` : QUOTAS_PATH, {
+                credentials: 'same-origin',
+                cache: 'no-store',
+              })
+              if (!res.ok) return
+              const body = await res.json()
+              if (body && body.ok === true) {
+                setQuotas(body)
+              }
+            } catch {
+              // Gracefully ignore when quota endpoint is unavailable
+            } finally {
+              setQuotasLoading(false)
+            }
+          }, [isPreview])
+
+          React.useEffect(() => {
+            if (!telemetryOpen || isPreview || quotasFetchedRef.current) return
+            quotasFetchedRef.current = true
+            void loadQuotas(false)
+          }, [telemetryOpen, isPreview, loadQuotas])
 
           const showFeedback = (msg) => {
             setFeedback(msg)
@@ -4891,16 +5504,32 @@ window.__ModuleLoader__.load({
           const data = isPreview
             ? (preview?.data || {
                 stale: false,
-                needsYou: [{ id: 'preview-1', kind: 'interaction', title: 'Approve PR merge', summary: 'dsh-persona-panel', route: '/inbox' }],
-                activeTasks: [{ id: 'preview-t1', title: 'v0.10.0 Attention Console', project: 'dsh-persona-panel', status: 'working', stage: 'develop', progress: 65, source: 'persona', route: '/todos' }],
-                recentDeliveries: [{ id: 'preview-d1', title: 'v0.9.1 Embed Hotfix', summary: 'Zero-reload navigation', route: '/todos' }],
+                needsYou: [{ id: 'preview-1', kind: 'interaction', title: 'Approve PR merge', summary: 'dsh-persona-panel', route: '/inbox', updatedAt: Date.now() }],
+                activeTasks: [{ id: 'preview-t1', title: 'v0.11.0 Native Command Home', project: 'dsh-persona-panel', status: 'working', stage: 'develop', progress: 65, source: 'persona', route: '/todos', updatedAt: Date.now() }],
+                recentDeliveries: [{ id: 'preview-d1', title: 'v0.10.0 Attention Console', summary: 'Unified sidebar dispatch', route: '/todos', doneAt: Date.now() }],
                 health: { online: true, proxyOnline: true, latencyMs: 14, onlineMachines: 1, totalMachines: 1, activeEngines: { persona: 1, agy: 1, codex: 0, claude: 0 } },
               })
             : liveAttention
 
           const needsYou = Array.isArray(data?.needsYou) ? data.needsYou : []
-          const activeTasks = Array.isArray(data?.activeTasks) ? data.activeTasks : []
+          const activeTasks = React.useMemo(() => {
+            const raw = Array.isArray(data?.activeTasks) ? [...data.activeTasks] : []
+            raw.sort((a, b) => {
+              const rank = (s) => (s === 'working' ? 0 : (s === 'waiting' ? 1 : 2))
+              const dr = rank(a.status) - rank(b.status)
+              if (dr !== 0) return dr
+              return (b.updatedAt || 0) - (a.updatedAt || 0)
+            })
+            return raw
+          }, [data?.activeTasks])
           const recentDeliveries = Array.isArray(data?.recentDeliveries) ? data.recentDeliveries : []
+          const visibleTasks = tasksExpanded ? activeTasks : activeTasks.slice(0, HOME_TASKS_DEFAULT_LIMIT)
+          const hiddenTasksCount = Math.max(0, activeTasks.length - HOME_TASKS_DEFAULT_LIMIT)
+          const visibleDeliveries = deliveriesExpanded
+            ? recentDeliveries
+            : recentDeliveries.slice(0, HOME_DELIVERIES_DEFAULT_LIMIT)
+          const hiddenDeliveriesCount = Math.max(0, recentDeliveries.length - HOME_DELIVERIES_DEFAULT_LIMIT)
+
           const health = data?.health || null
           const hubState = health?.online ? 'online' : (data?.stale ? 'stale' : 'offline')
           const hubStatusLabel = hubState === 'online'
@@ -4913,10 +5542,25 @@ window.__ModuleLoader__.load({
           if (health?.activeEngines?.codex > 0) activeEngineNames.push('Codex')
           if (health?.activeEngines?.claude > 0) activeEngineNames.push('Claude')
 
-          const handleQuickDispatch = async (ev) => {
+          const kindBadgeLabel = (kind) => {
+            if (kind === 'interaction') return t('att.kindInteraction')
+            if (kind === 'inbox') return t('att.kindInbox')
+            return t('att.kindTodo')
+          }
+
+          // Enter in quick input launches a DSH quick chat directly with the prompt
+          const handleQuickDshSubmit = (ev) => {
             ev.preventDefault()
+            if (isPreview) return
+            const trimmed = quickInput.trim()
+            setQuickInput('')
+            nav.startDshSession(trimmed)
+          }
+
+          // Primary button dispatches a Persona long task via /promote (or opens Persona new/main chat when empty)
+          const handleDispatchPersonaTask = async () => {
             if (isPreview || dispatching) return
-            const trimmed = quickTaskTitle.trim()
+            const trimmed = quickInput.trim()
             if (!trimmed) {
               openExternalSession('/j/new', 'persona:new')
               return
@@ -4925,276 +5569,532 @@ window.__ModuleLoader__.load({
             try {
               const res = await promoteToPersonaTask({ title: trimmed, cwd: activeCwd || '' }, t)
               showFeedback(res.message)
-              if (res.ok) setQuickTaskTitle('')
+              if (res.ok) setQuickInput('')
             } finally {
               setDispatching(false)
             }
           }
 
+          const renderQuotaCards = () => {
+            if (!quotas || quotas.anyAvailable !== true) return null
+            const cards = []
+            if (quotas.dsh?.available) {
+              const details = []
+              if (typeof quotas.dsh.toppedUp === 'number') {
+                details.push(`${t('home.quotaToppedUp')} ${formatCurrencyAmount(quotas.dsh.currency, quotas.dsh.toppedUp)}`)
+              }
+              if (typeof quotas.dsh.granted === 'number') {
+                details.push(`${t('home.quotaGranted')} ${formatCurrencyAmount(quotas.dsh.currency, quotas.dsh.granted)}`)
+              }
+              cards.push(
+                h(
+                  'div',
+                  { key: 'dsh', className: 'dsh-home-quota-card', 'data-provider': 'dsh' },
+                  h(
+                    'div',
+                    { className: 'dsh-home-quota-top' },
+                    h('span', { className: 'dsh-home-quota-name' }, t('home.quotaDsh')),
+                    h('span', { className: 'dsh-home-quota-amount' }, formatCurrencyAmount(quotas.dsh.currency, quotas.dsh.total)),
+                  ),
+                  details.length > 0 && h('div', { className: 'dsh-home-quota-sub' }, details.join(' · ')),
+                ),
+              )
+            }
+            if (quotas.codex?.available && Array.isArray(quotas.codex.windows)) {
+              cards.push(
+                h(
+                  'div',
+                  { key: 'codex', className: 'dsh-home-quota-card', 'data-provider': 'codex' },
+                  h(
+                    'div',
+                    { className: 'dsh-home-quota-top' },
+                    h('span', { className: 'dsh-home-quota-name' }, t('home.quotaCodex')),
+                    quotas.codex.plan &&
+                      h('span', { className: 'dsh-home-quota-sub' }, t('home.quotaPlan').replace('{plan}', quotas.codex.plan)),
+                  ),
+                  quotas.codex.windows.map((win) => {
+                    const pct = Math.max(0, Math.min(100, Number(win.remainingPercent) || 0))
+                    const resetStr = formatQuotaReset(win.resetsAt)
+                    const label = win.id === 'secondary' ? t('home.windowSecondary') : t('home.windowPrimary')
+                    return h(
+                      'div',
+                      { key: win.id, className: 'dsh-home-quota-win' },
+                      h(
+                        'div',
+                        { className: 'dsh-home-quota-win-head' },
+                        h('span', null, resetStr ? `${label} · ${t('home.quotaReset').replace('{time}', resetStr)}` : label),
+                        h('span', null, t('home.quotaRemaining').replace('{percent}', String(pct))),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-quota-bar', 'data-low': pct <= 20 ? 'true' : 'false' },
+                        h('span', { style: { width: `${pct}%` } }),
+                      ),
+                    )
+                  }),
+                ),
+              )
+            }
+            if (quotas.antigravity?.available && Array.isArray(quotas.antigravity.windows)) {
+              cards.push(
+                h(
+                  'div',
+                  { key: 'antigravity', className: 'dsh-home-quota-card', 'data-provider': 'antigravity' },
+                  h(
+                    'div',
+                    { className: 'dsh-home-quota-top' },
+                    h('span', { className: 'dsh-home-quota-name' }, t('home.quotaAntigravity')),
+                  ),
+                  quotas.antigravity.windows.slice(0, 4).map((win, idx) => {
+                    const pct = Math.max(0, Math.min(100, Number(win.remainingPercent) || 0))
+                    const winLabel = win.id === 'weekly' ? t('home.windowWeekly') : t('home.windowFiveHour')
+                    return h(
+                      'div',
+                      { key: `${win.group}-${win.id}-${idx}`, className: 'dsh-home-quota-win' },
+                      h(
+                        'div',
+                        { className: 'dsh-home-quota-win-head' },
+                        h('span', null, `${win.group} (${winLabel})`),
+                        h('span', null, t('home.quotaRemaining').replace('{percent}', String(pct))),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-quota-bar', 'data-low': pct <= 20 ? 'true' : 'false' },
+                        h('span', { style: { width: `${pct}%` } }),
+                      ),
+                    )
+                  }),
+                ),
+              )
+            }
+            if (cards.length === 0) return null
+            return h(
+              'div',
+              { className: 'dsh-home-quotas', 'data-module': 'provider-quotas' },
+              h(
+                'div',
+                { className: 'dsh-home-quotas-head' },
+                h('span', null, t('home.quotasTitle')),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-home-quote-btn',
+                    disabled: quotasLoading,
+                    onClick: () => void loadQuotas(true),
+                  },
+                  t('home.quotasRefresh'),
+                ),
+              ),
+              h('div', { className: 'dsh-home-quotas-grid' }, cards),
+            )
+          }
+
           return h(
             'div',
-            { className: 'dsh-home-cmd', 'data-screen': 'command-center' },
-            // Header
+            {
+              className: 'dsh-home-shell',
+              'data-screen': 'command-center',
+              'data-standalone': standalone ? 'true' : 'false',
+            },
             h(
               'div',
-              { className: 'dsh-home-cmd-head' },
-              h('span', { className: 'dsh-home-cmd-title' }, t('home.title')),
-              feedback && h('span', { className: 'dsh-att-chip' }, feedback),
-            ),
-            // Module 4: System Health Strip (always visible on first screen)
-            h(
-              'div',
-              { className: 'dsh-home-health-bar', 'data-module': 'system-health' },
+              { className: 'dsh-home-inner' },
+              // Top Command Bar: Greeting + Live Health Pills + Single-Row Dual-Track Launch
               h(
-                'span',
-                { className: 'dsh-home-health-item' },
-                h('span', { className: 'dsh-att-dot', 'data-state': hubState }),
-                `${t('home.healthHub')}: ${hubStatusLabel}`,
-                typeof health?.latencyMs === 'number' && ` (${t('home.healthLatency').replace('{ms}', String(health.latencyMs))})`,
+                'header',
+                { className: 'dsh-home-glass dsh-home-topbar' },
+                h(
+                  'div',
+                  { className: 'dsh-home-topbar-left', 'data-module': 'system-health' },
+                  h('span', { className: 'dsh-home-greeting' }, `${t(getGreetingKey())} · ${t('home.title')}`),
+                  h(
+                    'div',
+                    { className: 'dsh-home-health-pills' },
+                    h(
+                      'span',
+                      { className: 'dsh-home-health-pill' },
+                      h('span', { className: 'dsh-att-dot', 'data-state': hubState }),
+                      `${t('home.healthHub')} ${hubStatusLabel}`,
+                      typeof health?.latencyMs === 'number' && ` ${t('home.healthLatency').replace('{ms}', String(health.latencyMs))}`,
+                    ),
+                    h(
+                      'span',
+                      { className: 'dsh-home-health-pill' },
+                      h('span', { className: 'dsh-att-dot', 'data-state': health?.proxyOnline !== false ? 'online' : 'offline' }),
+                      `${t('home.healthProxy')} ${health?.proxyOnline !== false ? t('home.healthOk') : t('home.healthDown')}`,
+                    ),
+                    h(
+                      'span',
+                      { className: 'dsh-home-health-pill' },
+                      `${t('home.healthMachines')} ${health?.onlineMachines ?? 0}/${health?.totalMachines ?? 0}`,
+                    ),
+                    h(
+                      'span',
+                      { className: 'dsh-home-health-pill' },
+                      activeEngineNames.join(' · '),
+                    ),
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-home-topbar-right', 'data-module': 'dual-track-launch' },
+                  h(
+                    'form',
+                    { className: 'dsh-home-launch-form', onSubmit: handleQuickDshSubmit },
+                    h('input', {
+                      type: 'text',
+                      className: 'dsh-home-launch-input',
+                      value: quickInput,
+                      placeholder: t('home.launchPlaceholder'),
+                      disabled: isPreview || dispatching,
+                      onChange: (e) => setQuickInput(e.target.value),
+                    }),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-home-launch-btn',
+                        'data-primary': 'true',
+                        disabled: isPreview || dispatching,
+                        onClick: () => void handleDispatchPersonaTask(),
+                      },
+                      t('home.launchSubmit'),
+                    ),
+                  ),
+                ),
               ),
-              h(
-                'span',
-                { className: 'dsh-home-health-item' },
-                h('span', { className: 'dsh-att-dot', 'data-state': health?.proxyOnline !== false ? 'online' : 'offline' }),
-                `${t('home.healthProxy')}: ${health?.proxyOnline !== false ? t('home.healthOk') : t('home.healthDown')}`,
-              ),
-              h(
-                'span',
-                { className: 'dsh-home-health-item' },
-                `${t('home.healthMachines')}: ${health?.onlineMachines ?? 0}/${health?.totalMachines ?? 0}`,
-              ),
-              h(
-                'span',
-                { className: 'dsh-home-health-item' },
-                `${t('home.healthEngines')}: ${activeEngineNames.join(' · ')}`,
-              ),
-            ),
-            // First-Screen Action Grid (Modules 1, 2, 3)
-            h(
-              'div',
-              { className: 'dsh-home-cmd-grid' },
-              // Module 1: Needs Your Decision
+              feedback && h('div', { className: 'dsh-home-feedback', role: 'status' }, feedback),
+              // First Screen Adaptive Columns (Compact single-column by default; 5:7 split at >= 860px container)
               h(
                 'div',
-                { className: 'dsh-home-card', 'data-module': 'needs-decision', 'data-alert': needsYou.length > 0 ? 'true' : 'false' },
+                { className: 'dsh-home-columns' },
+                // Left Column: Needs Your Decision (Full list, zero nested scroll)
                 h(
-                  'div',
-                  { className: 'dsh-home-card-head' },
-                  h('span', null, t('home.needsTitle')),
-                  h('span', { className: 'dsh-att-sec-badge', 'data-alert': needsYou.length > 0 ? 'true' : 'false' }, String(needsYou.length)),
-                ),
-                h(
-                  'div',
-                  { className: 'dsh-home-card-list' },
-                  needsYou.length === 0
-                    ? h('div', { className: 'dsh-unified-ws-empty' }, t('att.emptyNeeds'))
-                    : needsYou.slice(0, 6).map((item) =>
-                        h(
-                          'button',
-                          {
-                            key: item.id,
-                            type: 'button',
-                            className: 'dsh-home-item-btn',
-                            onClick: () => !isPreview && openExternalSession(item.route, item.id),
-                          },
+                  'section',
+                  {
+                    className: 'dsh-home-glass dsh-home-panel',
+                    'data-module': 'needs-decision',
+                    'data-alert': needsYou.length > 0 ? 'true' : 'false',
+                  },
+                  h(
+                    'div',
+                    { className: 'dsh-home-panel-head' },
+                    h(
+                      'span',
+                      { className: 'dsh-home-panel-title' },
+                      h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'alert' }),
+                      t('home.needsTitle'),
+                    ),
+                    h(
+                      'span',
+                      { className: 'dsh-att-sec-badge', 'data-alert': needsYou.length > 0 ? 'true' : 'false' },
+                      String(needsYou.length),
+                    ),
+                  ),
+                  h(
+                    'div',
+                    { className: 'dsh-home-stack' },
+                    needsYou.length === 0
+                      ? h(
+                          'div',
+                          { className: 'dsh-home-empty-clean' },
+                          h('span', { className: 'dsh-home-empty-check', 'aria-hidden': 'true' }, '✓'),
+                          h('span', null, t('home.emptyNeedsClean')),
+                        )
+                      : needsYou.map((item) =>
                           h(
                             'div',
-                            { className: 'dsh-home-item-main' },
-                            h('span', { className: 'dsh-home-item-title' }, item.title),
-                            (item.summary || item.project) &&
-                              h('span', { className: 'dsh-home-item-sub' }, item.summary || item.project),
-                          ),
-                          h(
-                            'span',
-                            { className: 'dsh-unified-ws-badge', 'data-source': 'persona' },
-                            item.kind === 'interaction'
-                              ? t('att.kindInteraction')
-                              : (item.kind === 'inbox' ? t('att.kindInbox') : t('att.kindTodo')),
-                          ),
-                        ),
-                      ),
-                ),
-              ),
-              // Module 2: Live Long-Task Board
-              h(
-                'div',
-                { className: 'dsh-home-card', 'data-module': 'live-tasks' },
-                h(
-                  'div',
-                  { className: 'dsh-home-card-head' },
-                  h('span', null, t('home.tasksTitle')),
-                  h('span', { className: 'dsh-att-sec-badge' }, String(activeTasks.length)),
-                ),
-                h(
-                  'div',
-                  { className: 'dsh-home-card-list' },
-                  activeTasks.length === 0
-                    ? h('div', { className: 'dsh-unified-ws-empty' }, t('att.emptyTasks'))
-                    : activeTasks.slice(0, 6).map((task) =>
-                        h(
-                          'button',
-                          {
-                            key: task.id,
-                            type: 'button',
-                            className: 'dsh-home-item-btn',
-                            onClick: () => !isPreview && openExternalSession(task.route, task.id, task.cwd || ''),
-                          },
-                          h(
-                            'div',
-                            { className: 'dsh-home-item-main' },
-                            h('span', { className: 'dsh-home-item-title' }, task.title),
+                            { key: item.id, className: 'dsh-home-needs-card' },
                             h(
-                              'span',
-                              { className: 'dsh-home-item-sub' },
-                              [task.project, task.stage || (task.status === 'working' ? t('att.statusWorking') : t('att.statusWaiting'))].filter(Boolean).join(' · '),
-                            ),
-                            typeof task.progress === 'number' &&
+                              'div',
+                              { className: 'dsh-home-item-main' },
                               h(
                                 'div',
-                                { className: 'dsh-att-progress' },
-                                h('div', { className: 'dsh-att-progress-fill', style: { width: `${task.progress}%` } }),
+                                { className: 'dsh-home-item-top' },
+                                h('span', { className: 'dsh-unified-ws-badge', 'data-source': 'persona' }, kindBadgeLabel(item.kind)),
+                                h('span', { className: 'dsh-home-item-title' }, item.title),
                               ),
+                              (item.summary || item.project) &&
+                                h('span', { className: 'dsh-home-item-sub' }, item.summary || item.project),
+                            ),
+                            item.updatedAt > 0 &&
+                              h('span', { className: 'dsh-home-item-time' }, formatRelative(item.updatedAt, t)),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'dsh-home-action-btn',
+                                onClick: () => !isPreview && openExternalSession(item.route, item.id),
+                              },
+                              t('home.handleNow'),
+                            ),
                           ),
-                          h('span', { className: 'dsh-unified-ws-badge', 'data-source': task.source || 'persona' }, formatSourceLabel(task.source || 'persona')),
                         ),
-                      ),
+                  ),
                 ),
-              ),
-              // Module 3: Dual-Track Quick Launch + Recent Deliveries Backflow
-              h(
-                'div',
-                { className: 'dsh-home-card', 'data-module': 'dual-track-launch' },
+                // Right Column: Live Long-Task Board + Compact Recent Deliveries
                 h(
                   'div',
-                  { className: 'dsh-home-card-head' },
-                  h('span', null, t('home.launchTitle')),
-                ),
-                h(
-                  'div',
-                  { className: 'dsh-home-launch-row' },
+                  { className: 'dsh-home-right-col' },
                   h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dsh-home-launch-btn',
-                      onClick: () => !isPreview && nav.startDshSession(),
-                    },
-                    t('home.launchDsh'),
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'dsh-home-launch-btn',
-                      'data-primary': 'true',
-                      onClick: () => !isPreview && openExternalSession('/j/new', 'persona:new'),
-                    },
-                    t('home.launchPersona'),
-                  ),
-                ),
-                h(
-                  'form',
-                  { className: 'dsh-home-launch-form', onSubmit: (ev) => void handleQuickDispatch(ev) },
-                  h('input', {
-                    type: 'text',
-                    className: 'dsh-home-launch-input',
-                    value: quickTaskTitle,
-                    placeholder: t('home.launchPlaceholder'),
-                    disabled: isPreview || dispatching,
-                    onChange: (e) => setQuickTaskTitle(e.target.value),
-                  }),
-                  h(
-                    'button',
-                    {
-                      type: 'submit',
-                      className: 'dsh-att-hero-btn',
-                      disabled: isPreview || dispatching,
-                    },
-                    t('home.launchSubmit'),
-                  ),
-                ),
-                recentDeliveries.length > 0 &&
-                  h(
-                    React.Fragment,
-                    null,
+                    'section',
+                    { className: 'dsh-home-glass dsh-home-panel', 'data-module': 'live-tasks' },
                     h(
                       'div',
-                      { className: 'dsh-att-sec-head' },
-                      h('span', null, t('home.deliveriesTitle')),
+                      { className: 'dsh-home-panel-head' },
+                      h(
+                        'span',
+                        { className: 'dsh-home-panel-title' },
+                        h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'active' }),
+                        t('home.tasksTitle'),
+                      ),
+                      h('span', { className: 'dsh-att-sec-badge' }, String(activeTasks.length)),
+                    ),
+                    h(
+                      'div',
+                      { className: 'dsh-home-stack' },
+                      activeTasks.length === 0
+                        ? h('div', { className: 'dsh-home-empty-clean' }, t('att.emptyTasks'))
+                        : h(
+                            React.Fragment,
+                            null,
+                            visibleTasks.map((task) =>
+                              h(
+                                'button',
+                                {
+                                  key: task.id,
+                                  type: 'button',
+                                  className: 'dsh-home-task-row',
+                                  onClick: () => !isPreview && openExternalSession(task.route, task.id, task.cwd || ''),
+                                },
+                                task.status === 'working' &&
+                                  h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                                h(
+                                  'div',
+                                  { className: 'dsh-home-item-main' },
+                                  h('span', { className: 'dsh-home-item-title' }, task.title),
+                                  h(
+                                    'span',
+                                    { className: 'dsh-home-item-sub' },
+                                    [
+                                      task.project,
+                                      task.stage || (task.status === 'working' ? t('att.statusWorking') : t('att.statusWaiting')),
+                                      typeof task.progress === 'number' ? `${task.progress}%` : '',
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' · '),
+                                  ),
+                                  typeof task.progress === 'number' &&
+                                    h(
+                                      'div',
+                                      { className: 'dsh-att-progress' },
+                                      h('div', { className: 'dsh-att-progress-fill', style: { width: `${task.progress}%` } }),
+                                    ),
+                                ),
+                                h(
+                                  'div',
+                                  { className: 'dsh-home-task-meta' },
+                                  task.updatedAt > 0 &&
+                                    h('span', { className: 'dsh-home-item-time' }, formatRelative(task.updatedAt, t)),
+                                  h('span', { className: 'dsh-unified-ws-badge', 'data-source': task.source || 'persona' }, formatSourceLabel(task.source || 'persona')),
+                                ),
+                              ),
+                            ),
+                            hiddenTasksCount > 0 &&
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'dsh-home-more-btn',
+                                  'data-action': 'toggle-home-tasks',
+                                  'aria-expanded': tasksExpanded,
+                                  onClick: () => setTasksExpanded(v => !v),
+                                },
+                                tasksExpanded
+                                  ? t('home.collapseTasks')
+                                  : t('home.expandAllTasks').replace('{n}', String(hiddenTasksCount)),
+                              ),
+                          ),
+                    ),
+                  ),
+                  h(
+                    'section',
+                    { className: 'dsh-home-glass dsh-home-panel', 'data-module': 'recent-deliveries' },
+                    h(
+                      'div',
+                      { className: 'dsh-home-panel-head' },
+                      h(
+                        'span',
+                        { className: 'dsh-home-panel-title' },
+                        h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'done' }),
+                        t('home.deliveriesTitle'),
+                      ),
                       h('span', { className: 'dsh-att-sec-badge' }, String(recentDeliveries.length)),
                     ),
                     h(
                       'div',
-                      { className: 'dsh-home-card-list' },
-                      recentDeliveries.slice(0, 3).map((deliv) =>
-                        h(
-                          'div',
-                          { key: deliv.id, className: 'dsh-home-item-btn' },
-                          h(
-                            'div',
-                            {
-                              className: 'dsh-home-item-main',
-                              onClick: () => !isPreview && openExternalSession(deliv.route, deliv.id),
-                            },
-                            h('span', { className: 'dsh-home-item-title' }, deliv.title),
-                            deliv.summary && h('span', { className: 'dsh-home-item-sub' }, deliv.summary),
+                      { className: 'dsh-home-stack' },
+                      recentDeliveries.length === 0
+                        ? h('div', { className: 'dsh-home-empty-clean' }, t('att.emptyDeliveries'))
+                        : h(
+                            React.Fragment,
+                            null,
+                            visibleDeliveries.map((deliv) =>
+                              h(
+                                'div',
+                                { key: deliv.id, className: 'dsh-home-delivery-row' },
+                                h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    className: 'dsh-home-delivery-click',
+                                    onClick: () => !isPreview && openExternalSession(deliv.route, deliv.id),
+                                  },
+                                  h('span', { className: 'dsh-home-item-title' }, deliv.title),
+                                  (deliv.summary || deliv.project) &&
+                                    h('span', { className: 'dsh-home-item-sub' }, deliv.summary || deliv.project),
+                                ),
+                                deliv.doneAt > 0 &&
+                                  h('span', { className: 'dsh-home-item-time' }, formatRelative(deliv.doneAt, t)),
+                                h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    className: 'dsh-home-quote-btn',
+                                    title: t('att.insertToDsh'),
+                                    onClick: async () => {
+                                      if (isPreview) return
+                                      const res = await quoteDeliveryToDsh(deliv, t)
+                                      showFeedback(res.message)
+                                    },
+                                  },
+                                  `↩ ${t('home.quoteAction')}`,
+                                ),
+                              ),
+                            ),
+                            hiddenDeliveriesCount > 0 &&
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'dsh-home-more-btn',
+                                  'aria-expanded': deliveriesExpanded,
+                                  onClick: () => setDeliveriesExpanded(v => !v),
+                                },
+                                deliveriesExpanded
+                                  ? t('home.collapseTasks')
+                                  : t('home.expandAllTasks').replace('{n}', String(hiddenDeliveriesCount)),
+                              ),
                           ),
-                          h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'dsh-att-hero-btn',
-                              title: t('att.insertToDsh'),
-                              onClick: async () => {
-                                if (isPreview) return
-                                const res = await quoteDeliveryToDsh(deliv, t)
-                                showFeedback(res.message)
-                              },
-                            },
-                            '↩',
-                          ),
-                        ),
-                      ),
                     ),
                   ),
+                ),
               ),
-            ),
-            // Second Screen: Collapsible Cross-Engine Telemetry (Preserves full AnalyticsDashboard)
-            h(
-              'div',
-              { className: 'dsh-home-telemetry-section', 'data-screen': 'second-screen-telemetry' },
+              // Second Screen: Collapsible Quotas + Cross-Engine Telemetry (Transparent glass, no dark box)
               h(
-                'button',
+                'section',
                 {
-                  type: 'button',
-                  className: 'dsh-home-telemetry-toggle',
-                  'aria-expanded': telemetryOpen,
-                  onClick: () => setTelemetryOpen(v => !v),
+                  className: 'dsh-home-glass dsh-home-telemetry-section',
+                  'data-screen': 'second-screen-telemetry',
                 },
-                h('span', null, t('home.telemetryToggle')),
-                h('span', null, telemetryOpen ? `▴ ${t('home.telemetryCollapse')}` : `▾ ${t('home.telemetryExpand')}`),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-home-telemetry-toggle',
+                    'aria-expanded': telemetryOpen,
+                    onClick: () => setTelemetryOpen(v => !v),
+                  },
+                  h('span', null, t('home.telemetryToggle')),
+                  h(
+                    'span',
+                    { className: 'dsh-home-telemetry-toggle-hint' },
+                    telemetryOpen ? `▴ ${t('home.telemetryCollapse')}` : `▾ ${t('home.telemetryExpand')}`,
+                  ),
+                ),
+                telemetryOpen &&
+                  !isPreview &&
+                  h(
+                    React.Fragment,
+                    null,
+                    renderQuotaCards(),
+                    h(AnalyticsDashboard, { t, compact: true }),
+                  ),
               ),
-              telemetryOpen && !isPreview && h(AnalyticsDashboard, { t, compact: true }),
             ),
           )
         }
 
-        function HomeTelemetryWidget(props) {
+        function NativeHomePage() {
           const t = ctx.locale.bind(NS)
-          return h(HomeCommandCenter, { t, preview: props?.preview || null })
+          return h(HomeCommandCenter, { t, standalone: true })
         }
 
-        ctx.slots.inject('main', () =>
-          ctx.slots.register(
-            {
-              name: 'main',
-              key: PANEL_ID,
-              locale: NS,
-            },
-            PersonaPage,
-          ),
-        )
+        function HomeTelemetryWidget(props) {
+          const t = ctx.locale.bind(NS)
+          return h(HomeCommandCenter, { t, preview: props?.preview || null, standalone: false })
+        }
 
+        // Resolve native home panel id with backward compatibility when @vlln/dsh-home is also enabled
+        let resolvedHomePanelId = HOME_PANEL_ID
+        const hasExternalHomePanel = () => {
+          try {
+            if (typeof ctx.slots.entries === 'function') {
+              return ctx.slots.entries('main').some((entry) => entry?.options?.key === HOME_PANEL_ID)
+            }
+          } catch {}
+          return false
+        }
+
+        ctx.slots.inject('main', () => {
+          const disposers = []
+          disposers.push(
+            ctx.slots.register(
+              {
+                name: 'main',
+                key: PANEL_ID,
+                locale: NS,
+              },
+              PersonaPage,
+            ),
+          )
+          const preferredKey = hasExternalHomePanel() ? HOME_FALLBACK_PANEL_ID : HOME_PANEL_ID
+          try {
+            resolvedHomePanelId = preferredKey
+            disposers.push(
+              ctx.slots.register(
+                {
+                  name: 'main',
+                  key: preferredKey,
+                  locale: NS,
+                },
+                NativeHomePage,
+              ),
+            )
+          } catch {
+            try {
+              resolvedHomePanelId = HOME_FALLBACK_PANEL_ID
+              disposers.push(
+                ctx.slots.register(
+                  {
+                    name: 'main',
+                    key: HOME_FALLBACK_PANEL_ID,
+                    locale: NS,
+                  },
+                  NativeHomePage,
+                ),
+              )
+            } catch {}
+          }
+          return () => {
+            for (const off of disposers) {
+              try { if (typeof off === 'function') off() } catch {}
+            }
+          }
+        })
+
+        // Keep @vlln/dsh-home widget compatibility when user re-enables dsh-home in the future
         ctx.inject(['homeWidgets'], (scoped) => {
           const registry = scoped.get('homeWidgets')
           if (!registry || typeof registry.register !== 'function') return
@@ -5250,17 +6150,44 @@ window.__ModuleLoader__.load({
           } catch {}
         })
 
-        ctx.slots.inject('sidebar.panellist', () =>
-          ctx.slots.register(
-            {
-              name: 'sidebar.panellist',
-              id: PANEL_ID,
-              order: -5,
-              label: () => ctx.locale.bind(NS)('panel.title'),
-              locale: NS,
-            },
-            PersonaPanelIcon,
-          ),
+        ctx.slots.inject('sidebar.panellist', () => {
+          const disposers = []
+          try {
+            disposers.push(
+              ctx.slots.register(
+                {
+                  name: 'sidebar.panellist',
+                  id: resolvedHomePanelId,
+                  order: -10,
+                  label: () => ctx.locale.bind(NS)('home.panelTitle'),
+                  locale: NS,
+                },
+                HomePanelIcon,
+              ),
+            )
+          } catch {}
+          disposers.push(
+            ctx.slots.register(
+              {
+                name: 'sidebar.panellist',
+                id: PANEL_ID,
+                order: -5,
+                label: () => ctx.locale.bind(NS)('panel.title'),
+                locale: NS,
+              },
+              PersonaPanelIcon,
+            ),
+          )
+          return () => {
+            for (const off of disposers) {
+              try { if (typeof off === 'function') off() } catch {}
+            }
+          }
+        })
+
+        ctx.effect(
+          () => installBrandHomeEntry(ctx, () => resolvedHomePanelId),
+          'dsh-persona-panel: brand home entry',
         )
 
         ctx.slots.inject('sidebar.workspaces', () =>
@@ -5274,19 +6201,14 @@ window.__ModuleLoader__.load({
           ),
         )
 
-        // Default landing on startup: open Persona Main Session only when enabled, online, and user has not navigated
+        // Default landing on startup: open Native Command Home when enabled and user has not navigated
         ctx.effect(() => {
           if (!isAutoLandingEnabled() || userNavigated) return () => {}
           let cancelled = false
-          const timer = window.setTimeout(async () => {
+          const timer = window.setTimeout(() => {
             if (cancelled || userNavigated || !isAutoLandingEnabled()) return
             try {
-              const res = await fetch(SESSIONS_PATH, { credentials: 'same-origin', cache: 'no-store' })
-              if (!res.ok) return
-              const data = await res.json()
-              if (!cancelled && !userNavigated && isAutoLandingEnabled() && data?.online === true) {
-                openExternalSession('/', 'persona:main', '', { userInitiated: false })
-              }
+              ctx.layout.selectPanel(resolvedHomePanelId)
             } catch {}
           }, 0)
           return () => {
