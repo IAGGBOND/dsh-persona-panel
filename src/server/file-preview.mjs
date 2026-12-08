@@ -1,0 +1,438 @@
+import path from 'node:path'
+import { homedir } from 'node:os'
+import { realpathSync } from 'node:fs'
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import {
+  DSH_LEDGER_FILE,
+  FILE_PATH,
+  IMAGE_MIME,
+  MAX_IMAGE_BYTES,
+  MAX_TEXT_BYTES,
+} from './constants.mjs'
+import { extractErrorCode, logWarn } from './logger.mjs'
+
+const DEFAULT_CASE_INSENSITIVE = process.platform === 'darwin' || process.platform === 'win32'
+
+function normalizePathForCompare(targetPath, caseInsensitive = DEFAULT_CASE_INSENSITIVE) {
+  const resolved = path.resolve(targetPath)
+  const trimmed = resolved.length > 1 ? resolved.replace(/[\\/]+$/, '') : resolved
+  return caseInsensitive ? trimmed.toLowerCase() : trimmed
+}
+
+function getHomeVariants(homeDirOverride = null) {
+  const base = homeDirOverride || homedir()
+  const out = [path.resolve(base)]
+  try {
+    const real = realpathSync(base)
+    if (real && !out.includes(real)) out.push(real)
+  } catch {}
+  return out
+}
+
+function isRootOrHomeDir(targetPath, options = {}) {
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
+  const resolved = path.resolve(targetPath)
+  if (path.parse(resolved).root === resolved) return true
+  const targetNorm = normalizePathForCompare(resolved, caseInsensitive)
+  for (const h of getHomeVariants(options.homeDir)) {
+    if (targetNorm === normalizePathForCompare(h, caseInsensitive)) return true
+  }
+  return false
+}
+
+const SENSITIVE_HOME_DIRS = [
+  ['.ssh'],
+  ['.aws'],
+  ['.gnupg'],
+  ['.kube'],
+  ['.claude'],
+  ['.gemini'],
+  ['.config', 'gcloud'],
+  ['Library', 'Keychains'],
+]
+const SENSITIVE_HOME_FILES = [
+  ['.persona', 'hub.json'],
+  ['.dsh', '.credentials.yaml'],
+  ['.dsh', '.env'],
+  ['.npmrc'],
+  ['.netrc'],
+  ['.config', 'gh', 'hosts.yml'],
+  ['.docker', 'config.json'],
+  ['.git-credentials'],
+  ['.codex', 'auth.json'],
+  ['.zsh_history'],
+  ['.bash_history'],
+]
+const SENSITIVE_BASENAME_RE = /^(?:\.env(?:\..+)?|\.envrc|\.zsh_history|\.bash_history|\.git-credentials|id_rsa(?:\.pub)?|id_ecdsa(?:\.pub)?|id_ed25519(?:\.pub)?|id_dsa(?:\.pub)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i
+
+export function isSensitivePath(targetPath, options = {}) {
+  if (typeof targetPath !== 'string' || !targetPath) return true
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
+  const resolved = path.resolve(targetPath)
+  const normalized = normalizePathForCompare(resolved, caseInsensitive)
+  const homes = getHomeVariants(options.homeDir)
+  for (const h of homes) {
+    for (const parts of SENSITIVE_HOME_FILES) {
+      const exact = normalizePathForCompare(path.join(h, ...parts), caseInsensitive)
+      if (normalized === exact) return true
+    }
+    for (const parts of SENSITIVE_HOME_DIRS) {
+      const dir = normalizePathForCompare(path.join(h, ...parts), caseInsensitive)
+      if (normalized === dir || normalized.startsWith(`${dir}${path.sep}`)) return true
+    }
+  }
+  const base = path.basename(resolved)
+  if (SENSITIVE_BASENAME_RE.test(base)) return true
+  return false
+}
+
+function hasParentTraversal(rawRelPath) {
+  if (typeof rawRelPath !== 'string') return true
+  const segments = rawRelPath.split(/[\\/]+/)
+  return segments.some(seg => seg === '..')
+}
+
+async function canonicalizePathForCheck(targetPath) {
+  const resolved = path.resolve(targetPath)
+  try {
+    return await realpath(resolved)
+  } catch {}
+  const remainder = []
+  let current = resolved
+  while (true) {
+    const parent = path.dirname(current)
+    if (parent === current) {
+      return resolved
+    }
+    remainder.unshift(path.basename(current))
+    current = parent
+    try {
+      const realAncestor = await realpath(current)
+      return path.join(realAncestor, ...remainder)
+    } catch {}
+  }
+}
+
+function isPathWithinAnyRoot(targetReal, allowedRoots, caseInsensitive = DEFAULT_CASE_INSENSITIVE) {
+  if (!Array.isArray(allowedRoots) || allowedRoots.length === 0) return false
+  const targetNorm = normalizePathForCompare(targetReal, caseInsensitive)
+  for (const root of allowedRoots) {
+    const rootNorm = normalizePathForCompare(root, caseInsensitive)
+    if (targetNorm === rootNorm || targetNorm.startsWith(`${rootNorm}${path.sep}`)) {
+      return true
+    }
+  }
+  return false
+}
+
+export async function resolveAllowedRoots(rawRoots, options = {}) {
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
+  const seen = new Set()
+  const roots = []
+  for (const candidate of rawRoots || []) {
+    if (typeof candidate !== 'string' || !candidate.trim()) continue
+    let expanded = candidate.trim()
+    if (expanded.startsWith('~/') || expanded.startsWith('~\\')) {
+      expanded = path.join(options.homeDir || homedir(), expanded.slice(2))
+    }
+    if (!path.isAbsolute(expanded)) continue
+    let realRoot
+    try {
+      realRoot = await realpath(expanded)
+    } catch {
+      continue
+    }
+    if (isRootOrHomeDir(realRoot, options)) continue
+    if (isSensitivePath(realRoot, options)) continue
+    const key = normalizePathForCompare(realRoot, caseInsensitive)
+    if (!seen.has(key)) {
+      seen.add(key)
+      roots.push(realRoot)
+    }
+  }
+  return roots
+}
+
+function parseConfiguredAllowedRoots(env = process.env) {
+  const raw = typeof env?.DSH_PERSONA_ALLOWED_ROOTS === 'string' ? env.DSH_PERSONA_ALLOWED_ROOTS.trim() : ''
+  if (!raw) return []
+  return raw.split(path.delimiter).map(s => s.trim()).filter(Boolean)
+}
+
+export async function readDshLedgerCwds(ledgerFile = DSH_LEDGER_FILE, options = {}) {
+  const cwds = []
+  try {
+    const raw = await readFile(ledgerFile, 'utf8')
+    const ledger = JSON.parse(raw)
+    const sessionsObj = ledger?.sessions && typeof ledger.sessions === 'object' ? ledger.sessions : {}
+    for (const sess of Object.values(sessionsObj)) {
+      const cwd = typeof sess?.cwd === 'string' ? sess.cwd.trim() : (typeof sess?.workspaceCwd === 'string' ? sess.workspaceCwd.trim() : '')
+      if (cwd && path.isAbsolute(cwd)) cwds.push(cwd)
+    }
+  } catch (err) {
+    const code = extractErrorCode(err)
+    if (code !== 'ENOENT') {
+      logWarn('file.ledger_cwds', 'Failed to read DSH ledger cwds', { code }, options)
+    }
+  }
+  return cwds
+}
+
+async function findRelativeMatches(baseDir, relPath, allowedRoots, options = {}) {
+  if (hasParentTraversal(relPath)) return []
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
+  const matches = []
+  const skip = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.cache'])
+  try {
+    const top = await readdir(baseDir, { withFileTypes: true })
+    for (const d of top) {
+      if (!d.isDirectory() || skip.has(d.name) || d.name.startsWith('.')) continue
+      for (const sub of [[d.name, relPath], [d.name, 'src', relPath]]) {
+        const candidate = path.join(baseDir, ...sub)
+        try {
+          const realCandidate = await realpath(candidate)
+          if (!isPathWithinAnyRoot(realCandidate, allowedRoots, caseInsensitive)) continue
+          if (isSensitivePath(realCandidate, options)) continue
+          const s = await stat(realCandidate)
+          if (s.isFile()) {
+            matches.push({ name: sub.join('/'), path: realCandidate, isDir: false, mtime: s.mtimeMs })
+          }
+        } catch {}
+      }
+    }
+  } catch (err) {
+    const code = extractErrorCode(err)
+    if (code !== 'ENOENT') {
+      logWarn('file.relative_search', 'Failed to scan relative candidates', { code }, options)
+    }
+  }
+  matches.sort((a, b) => b.mtime - a.mtime)
+  return matches
+}
+
+export async function serveLocalFile(request, options = {}) {
+  const url = new URL(request.url)
+  const rawPath = (url.searchParams.get('path') ?? '').trim()
+  const rawCwd = (url.searchParams.get('cwd') ?? '').trim()
+  const wantRaw = url.searchParams.get('raw') === '1'
+  if (!rawPath || rawPath.length > 2048 || rawPath.includes('\0')) {
+    return Response.json({ ok: false, error: '无效的文件路径' }, { status: 400 })
+  }
+
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
+  const homeDir = options.homeDir || homedir()
+  const checkOpts = { caseInsensitive, homeDir }
+
+  const rawRoots = []
+  if (Array.isArray(options.allowedRoots)) {
+    rawRoots.push(...options.allowedRoots)
+  } else {
+    if (typeof options.getAllowedRoots === 'function') {
+      const dynamicRoots = await options.getAllowedRoots()
+      if (Array.isArray(dynamicRoots)) rawRoots.push(...dynamicRoots)
+    }
+    rawRoots.push(...parseConfiguredAllowedRoots(options.env || process.env))
+  }
+  const allowedRoots = await resolveAllowedRoots(rawRoots, checkOpts)
+
+  let resolved = rawPath
+  let isRelative = false
+  let validBaseDir = ''
+
+  if (rawCwd) {
+    let expandedCwd = rawCwd
+    if (expandedCwd.startsWith('~/') || expandedCwd.startsWith('~\\')) {
+      expandedCwd = path.join(homeDir, expandedCwd.slice(2))
+    }
+    if (path.isAbsolute(expandedCwd)) {
+      const realCwd = await canonicalizePathForCheck(expandedCwd)
+      if (
+        !isRootOrHomeDir(realCwd, checkOpts) &&
+        isPathWithinAnyRoot(realCwd, allowedRoots, caseInsensitive) &&
+        !isSensitivePath(realCwd, checkOpts)
+      ) {
+        validBaseDir = realCwd
+      }
+    }
+  }
+
+  if (resolved.startsWith('~/') || resolved.startsWith('~\\')) {
+    resolved = path.join(homeDir, resolved.slice(2))
+  } else if (!path.isAbsolute(resolved) && !/^[A-Za-z]:[\\/]/.test(resolved)) {
+    if (hasParentTraversal(resolved)) {
+      return Response.json({ ok: false, error: '相对路径不允许包含 .. 越级访问' }, { status: 403 })
+    }
+    if (!validBaseDir) {
+      return Response.json({ ok: false, error: '相对路径缺少有效的白名单工作目录' }, { status: 403 })
+    }
+    isRelative = true
+    resolved = path.resolve(validBaseDir, resolved)
+  } else {
+    resolved = path.normalize(resolved)
+  }
+
+  let realTarget = await canonicalizePathForCheck(resolved)
+  if (
+    isRootOrHomeDir(realTarget, checkOpts) ||
+    !isPathWithinAnyRoot(realTarget, allowedRoots, caseInsensitive) ||
+    isSensitivePath(realTarget, checkOpts)
+  ) {
+    return Response.json({ ok: false, path: resolved, error: '出于安全限制，该路径不在允许预览的工作目录范围内或属于敏感路径' }, { status: 403 })
+  }
+
+  let info
+  try {
+    info = await stat(realTarget)
+  } catch {
+    if (isRelative && validBaseDir) {
+      const found = await findRelativeMatches(validBaseDir, rawPath, allowedRoots, checkOpts)
+      if (found.length === 1) {
+        realTarget = found[0].path
+        if (
+          isRootOrHomeDir(realTarget, checkOpts) ||
+          !isPathWithinAnyRoot(realTarget, allowedRoots, caseInsensitive) ||
+          isSensitivePath(realTarget, checkOpts)
+        ) {
+          return Response.json({ ok: false, path: realTarget, error: '出于安全限制，该敏感路径不支持预览' }, { status: 403 })
+        }
+        info = await stat(realTarget)
+      } else if (found.length > 1) {
+        return Response.json(
+          {
+            ok: true,
+            kind: 'dir',
+            path: validBaseDir,
+            name: `找到 ${found.length} 个 ${rawPath}`,
+            entries: found.map(({ name, path: p, isDir }) => ({ name, path: p, isDir })),
+          },
+          { headers: { 'cache-control': 'no-store' } },
+        )
+      }
+    }
+    if (!info) {
+      return Response.json({ ok: false, path: realTarget, error: '文件不存在或无权限访问' }, { status: 404 })
+    }
+  }
+
+  if (info.isDirectory()) {
+    if (isRootOrHomeDir(realTarget, checkOpts)) {
+      return Response.json({ ok: false, path: realTarget, error: '出于安全限制，不允许列举根目录或用户主目录' }, { status: 403 })
+    }
+    try {
+      const dirents = await readdir(realTarget, { withFileTypes: true })
+      const entries = []
+      for (const d of dirents) {
+        if (d.name === '.git' || d.name === 'node_modules') continue
+        const full = path.join(realTarget, d.name)
+        let entryReal
+        try {
+          entryReal = await realpath(full)
+        } catch {
+          continue
+        }
+        if (
+          isRootOrHomeDir(entryReal, checkOpts) ||
+          !isPathWithinAnyRoot(entryReal, allowedRoots, caseInsensitive) ||
+          isSensitivePath(entryReal, checkOpts)
+        ) {
+          continue
+        }
+        let isDir = d.isDirectory()
+        if (d.isSymbolicLink()) {
+          try {
+            const st = await stat(entryReal)
+            isDir = st.isDirectory()
+          } catch {
+            continue
+          }
+        }
+        entries.push({
+          name: d.name,
+          isDir,
+          path: entryReal,
+        })
+      }
+      entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name))
+      return Response.json(
+        {
+          ok: true,
+          kind: 'dir',
+          path: realTarget,
+          name: path.basename(realTarget) || realTarget,
+          entries: entries.slice(0, 200),
+        },
+        { headers: { 'cache-control': 'no-store' } },
+      )
+    } catch (err) {
+      logWarn('file.readdir', 'Failed to list directory entries', {
+        route: FILE_PATH,
+        code: extractErrorCode(err),
+      }, options)
+      return Response.json({ ok: false, path: realTarget, error: '无法读取目录内容' }, { status: 403 })
+    }
+  }
+  if (!info.isFile()) {
+    return Response.json({ ok: false, path: realTarget, error: '目标不是普通文件或目录' }, { status: 400 })
+  }
+
+  const ext = path.extname(realTarget).toLowerCase()
+  const imageMime = IMAGE_MIME.get(ext)
+  if (imageMime) {
+    if (info.size > MAX_IMAGE_BYTES) {
+      return Response.json({ ok: false, path: realTarget, error: '图片超过 10 MB 预览上限' }, { status: 413 })
+    }
+    if (wantRaw) {
+      const bytes = await readFile(realTarget)
+      const headers = {
+        'content-type': imageMime,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      }
+      if (ext === '.svg') {
+        headers['content-security-policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+        headers['content-disposition'] = 'inline'
+      }
+      return new Response(bytes, {
+        status: 200,
+        headers,
+      })
+    }
+    return Response.json(
+      {
+        ok: true,
+        kind: 'image',
+        path: realTarget,
+        name: path.basename(realTarget),
+        ext,
+        size: info.size,
+        mtime: info.mtimeMs,
+        rawUrl: `${FILE_PATH}?path=${encodeURIComponent(realTarget)}&raw=1`,
+      },
+      { headers: { 'cache-control': 'no-store' } },
+    )
+  }
+
+  if (info.size > MAX_TEXT_BYTES) {
+    return Response.json({ ok: false, path: realTarget, error: '文本文件超过 1 MB 预览上限' }, { status: 413 })
+  }
+  const bytes = await readFile(realTarget)
+  const probeLen = Math.min(bytes.length, 4096)
+  for (let i = 0; i < probeLen; i++) {
+    if (bytes[i] === 0) {
+      return Response.json({ ok: false, path: realTarget, error: '二进制文件暂不支持文本预览' }, { status: 415 })
+    }
+  }
+  return Response.json(
+    {
+      ok: true,
+      kind: ext === '.md' || ext === '.mdx' ? 'markdown' : 'code',
+      path: realTarget,
+      name: path.basename(realTarget),
+      ext,
+      size: info.size,
+      mtime: info.mtimeMs,
+      content: bytes.toString('utf8'),
+    },
+    { headers: { 'cache-control': 'no-store' } },
+  )
+}

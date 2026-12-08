@@ -4,9 +4,9 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
 
+    // === 1. Constants & Storage ===
     const NS = 'personaPanel'
     const PANEL_ID = 'persona'
-    const DEFAULT_PORT = '18660'
     const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
     const SESSIONS_PATH = '/api/dsh-persona-panel/sessions'
     const FILE_PATH = '/api/dsh-persona-panel/file'
@@ -17,6 +17,8 @@ window.__ModuleLoader__.load({
     const ROUTE_STORAGE_KEY = 'dsh-persona-panel:route'
     const SOURCE_STORAGE_KEY = 'dsh-persona-panel:source'
     const PREVIEW_WIDTH_KEY = 'dsh-persona-panel:preview-width'
+    const AUTO_LANDING_KEY = 'dsh-persona-panel:auto-landing'
+    const SIDEBAR_PAGE_SIZE = 80
     const STYLE_ID = 'dsh-persona-panel-styles'
 
     const ROUTES = [
@@ -36,6 +38,7 @@ window.__ModuleLoader__.load({
       { id: 'claude', labelKey: 'source.claude' },
     ]
 
+    // === 2. i18n Dictionaries ===
     const dictionaries = {
       zh: {
         'panel.title': 'Persona',
@@ -71,6 +74,20 @@ window.__ModuleLoader__.load({
         'ws.searchPlaceholder': '搜索会话或目录…',
         'ws.empty': '暂无匹配会话',
         'ws.offline': 'Persona 未连接（仅显示 DSH）',
+        'ws.ungrouped': '未分组',
+        'ws.sourceFilter': '来源筛选',
+        'ws.loadMore': '加载更多（还有 {remaining} 条）',
+        'ws.archiveUnsupported': '当前环境不支持归档',
+        'ws.unarchiveUnsupported': '当前环境不支持取消归档',
+        'ws.archiveFailed': '归档失败（可能仍在运行）',
+        'ws.unarchiveFailed': '取消归档失败',
+        'ws.actionFailed': '操作失败',
+        'ws.archiveHttpError': '归档失败 (HTTP {status})',
+        'ws.archiveRequestFailed': '归档请求失败',
+        'time.justNow': '刚刚',
+        'time.minutes': '{n}分',
+        'time.hours': '{n}时',
+        'time.days': '{n}天',
         'preview.rendered': '预览',
         'preview.source': '源码',
         'preview.copyPath': '复制路径',
@@ -78,6 +95,11 @@ window.__ModuleLoader__.load({
         'preview.copied': '已复制',
         'preview.close': '关闭',
         'preview.loading': '正在读取文件…',
+        'preview.readError': '无法读取文件',
+        'preview.resizeHandle': '拖动调整宽度',
+        'preview.truncated': '已显示前 {shown} / {total} 行',
+        'preview.loadMore': '加载更多 (+2000 行)',
+        'preview.showAll': '展开全部',
         'tel.thinking': '思考中',
         'tel.running': '运行中',
         'tel.ttft': 'TTFT',
@@ -143,6 +165,20 @@ window.__ModuleLoader__.load({
         'ws.searchPlaceholder': 'Search sessions or folders…',
         'ws.empty': 'No matching sessions',
         'ws.offline': 'Persona offline (showing DSH only)',
+        'ws.ungrouped': 'Ungrouped',
+        'ws.sourceFilter': 'Source filter',
+        'ws.loadMore': 'Load more ({remaining} more)',
+        'ws.archiveUnsupported': 'Archiving is not supported in this environment',
+        'ws.unarchiveUnsupported': 'Unarchiving is not supported in this environment',
+        'ws.archiveFailed': 'Archive failed (session may still be running)',
+        'ws.unarchiveFailed': 'Unarchive failed',
+        'ws.actionFailed': 'Operation failed',
+        'ws.archiveHttpError': 'Archive failed (HTTP {status})',
+        'ws.archiveRequestFailed': 'Archive request failed',
+        'time.justNow': 'Just now',
+        'time.minutes': '{n}m',
+        'time.hours': '{n}h',
+        'time.days': '{n}d',
         'preview.rendered': 'Preview',
         'preview.source': 'Source',
         'preview.copyPath': 'Copy path',
@@ -150,6 +186,11 @@ window.__ModuleLoader__.load({
         'preview.copied': 'Copied',
         'preview.close': 'Close',
         'preview.loading': 'Loading file…',
+        'preview.readError': 'Unable to read file',
+        'preview.resizeHandle': 'Drag to resize preview width',
+        'preview.truncated': 'Showing {shown} of {total} lines',
+        'preview.loadMore': 'Load more (+2000 lines)',
+        'preview.showAll': 'Show all',
         'tel.thinking': 'Thinking',
         'tel.running': 'Running',
         'tel.ttft': 'TTFT',
@@ -183,6 +224,7 @@ window.__ModuleLoader__.load({
       },
     }
 
+    // === 3. Styles ===
     const CSS = `
 .dsh-persona-panel {
   display: flex;
@@ -1111,10 +1153,11 @@ window.__ModuleLoader__.load({
   gap: 6px;
   height: 82px;
   padding-top: 6px;
+  overflow-x: auto;
 }
 .dsh-an-bar-col {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 0 22px;
+  min-width: 22px;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -1176,8 +1219,42 @@ window.__ModuleLoader__.load({
   font-size: 12px;
   color: rgba(206, 213, 226, 0.58);
 }
+.dsh-persona-preview-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-top: 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: rgba(206, 213, 226, 0.78);
+}
+.dsh-persona-preview-more-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dsh-unified-ws-loadmore {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(226, 232, 240, 0.85);
+  font-size: 11px;
+  cursor: pointer;
+  text-align: center;
+}
+.dsh-unified-ws-loadmore:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
 `
 
+    // === 4. Pure Utilities ===
     function ensureStyles() {
       if (typeof document === 'undefined') return () => {}
       let el = document.getElementById(STYLE_ID)
@@ -1191,17 +1268,6 @@ window.__ModuleLoader__.load({
         const node = document.getElementById(STYLE_ID)
         if (node) node.remove()
       }
-    }
-
-    function resolveExternalBase() {
-      try {
-        const hostname = typeof window !== 'undefined' ? window.location.hostname : ''
-        if (hostname && hostname !== 'app' && !hostname.endsWith('.asar')) {
-          const host = hostname.includes(':') && !hostname.startsWith('[') ? `[${hostname}]` : hostname
-          return `http://${host}:${DEFAULT_PORT}`
-        }
-      } catch {}
-      return `http://127.0.0.1:${DEFAULT_PORT}`
     }
 
     function readSavedRoute() {
@@ -1232,22 +1298,53 @@ window.__ModuleLoader__.load({
       } catch {}
     }
 
-    function folderName(cwd) {
-      if (typeof cwd !== 'string' || cwd.trim() === '') return '未分组'
+    function isAutoLandingEnabled() {
+      try {
+        const raw = window.localStorage.getItem(AUTO_LANDING_KEY)
+        if (raw === '0' || raw === 'false') return false
+      } catch {}
+      return true
+    }
+
+    function formatSourceLabel(src) {
+      if (src === 'dsh') return 'DSH'
+      if (src === 'agy') return 'AGY'
+      if (src === 'codex') return 'Codex'
+      if (src === 'claude') return 'Claude'
+      return 'Persona'
+    }
+
+    function parseFileUri(href) {
+      if (typeof href !== 'string' || !/^file:\/\//i.test(href.trim())) return null
+      try {
+        const u = new URL(href.trim())
+        let filePath = decodeURIComponent(u.pathname)
+        if (/^\/[A-Za-z]:\//.test(filePath)) filePath = filePath.slice(1)
+        const hm = (u.hash || '').match(/^#L(\d+)(?:-L?(\d+))?$/i)
+        const line = hm ? Number(hm[1]) : null
+        const endLine = hm ? (hm[2] ? Number(hm[2]) : line) : null
+        return { path: filePath, line, endLine }
+      } catch {
+        return null
+      }
+    }
+
+    function folderName(cwd, fallback = '') {
+      if (typeof cwd !== 'string' || cwd.trim() === '') return fallback
       const parts = cwd.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean)
       return parts.length > 0 ? parts[parts.length - 1] : cwd
     }
 
-    function formatRelative(ms) {
+    function formatRelative(ms, t) {
       if (!ms || !Number.isFinite(ms)) return ''
       const diff = Math.max(0, Date.now() - ms)
       const mins = Math.floor(diff / 60_000)
-      if (mins < 1) return '刚刚'
-      if (mins < 60) return `${mins}分`
+      if (mins < 1) return t('time.justNow')
+      if (mins < 60) return t('time.minutes').replace('{n}', String(mins))
       const hours = Math.floor(mins / 60)
-      if (hours < 24) return `${hours}时`
+      if (hours < 24) return t('time.hours').replace('{n}', String(hours))
       const days = Math.floor(hours / 24)
-      return `${days}天`
+      return t('time.days').replace('{n}', String(days))
     }
 
     function formatMs(ms) {
@@ -1304,6 +1401,7 @@ window.__ModuleLoader__.load({
       } catch {}
     }
 
+    // === 5. Markdown Renderer ===
     function renderInlineMd(text, onFileLink) {
       const nodes = []
       const re = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\(([^)]+)\)/g
@@ -1454,12 +1552,14 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // === 6. Plugin Registration & Components ===
     return {
       name: 'dsh-persona-panel',
       inject: ['slots', 'locale', 'layout'],
       apply(ctx) {
         ctx.effect(() => ensureStyles(), 'dsh-persona-panel: styles')
         ctx.effect(() => ctx.locale.register(NS, dictionaries), 'dsh-persona-panel: locale')
+        const getT = () => ctx.locale.bind(NS)
 
         // Live DSH sessions, archive set & navigation wired via official optional injects
         let dshSessions = []
@@ -1496,7 +1596,7 @@ window.__ModuleLoader__.load({
               source: 'dsh',
               title,
               cwd,
-              workspace: folderName(cwd),
+              workspace: folderName(cwd, getT()('ws.ungrouped')),
               status: raw.running === true ? 'working' : 'done',
               updatedAt,
               archived: raw.archived === true || dshArchivedIds.has(id),
@@ -1510,50 +1610,52 @@ window.__ModuleLoader__.load({
         const nav = {
           openDshSession: () => {},
           startDshSession: () => {},
-          archiveDshSession: async () => ({ ok: false, error: '当前环境不支持归档' }),
-          unarchiveDshSession: async () => ({ ok: false, error: '当前环境不支持取消归档' }),
+          archiveDshSession: async () => ({ ok: false, error: getT()('ws.archiveUnsupported') }),
+          unarchiveDshSession: async () => ({ ok: false, error: getT()('ws.unarchiveUnsupported') }),
         }
 
         ctx.inject(['uiWorkspace'], (scoped) => {
           const ws = scoped.get('uiWorkspace')
           if (!ws) return
           nav.openDshSession = (id) => {
+            userNavigated = true
             try {
               ws.openSession(id)
             } catch {}
           }
           nav.startDshSession = () => {
+            userNavigated = true
             try {
               ws.startSession()
             } catch {}
           }
           nav.archiveDshSession = async (id, stopActivity = false) => {
-            if (typeof ws.archiveSession !== 'function') return { ok: false, error: '当前版本不支持归档' }
+            if (typeof ws.archiveSession !== 'function') return { ok: false, error: getT()('ws.archiveUnsupported') }
             try {
               await ws.archiveSession(id, stopActivity ? { stopActivity: true } : {})
               dshArchivedIds.add(id)
               rebuildDshSessions()
               return { ok: true }
             } catch (err) {
-              return { ok: false, error: err?.message || '归档失败（可能仍在运行）' }
+              return { ok: false, error: err?.message || getT()('ws.archiveFailed') }
             }
           }
           nav.unarchiveDshSession = async (id) => {
-            if (typeof ws.unarchiveSession !== 'function') return { ok: false, error: '当前版本不支持取消归档' }
+            if (typeof ws.unarchiveSession !== 'function') return { ok: false, error: getT()('ws.unarchiveUnsupported') }
             try {
               await ws.unarchiveSession(id)
               dshArchivedIds.delete(id)
               rebuildDshSessions()
               return { ok: true }
             } catch (err) {
-              return { ok: false, error: err?.message || '取消归档失败' }
+              return { ok: false, error: err?.message || getT()('ws.unarchiveFailed') }
             }
           }
           scoped.effect(() => () => {
             nav.openDshSession = () => {}
             nav.startDshSession = () => {}
-            nav.archiveDshSession = async () => ({ ok: false, error: '当前环境不支持归档' })
-            nav.unarchiveDshSession = async () => ({ ok: false, error: '当前环境不支持取消归档' })
+            nav.archiveDshSession = async () => ({ ok: false, error: getT()('ws.archiveUnsupported') })
+            nav.unarchiveDshSession = async () => ({ ok: false, error: getT()('ws.unarchiveUnsupported') })
           })
         })
 
@@ -1591,16 +1693,18 @@ window.__ModuleLoader__.load({
         let activeRoute = readSavedRoute()
         let activeKey = ''
         let activeCwd = ''
+        let userNavigated = false
         const routeListeners = new Set()
-        const setSharedRoute = (nextPath, nextKey = '', nextCwd = '') => {
+        const setSharedRoute = (nextPath, nextKey = '', nextCwd = '', opts = {}) => {
+          if (opts?.userInitiated !== false) userNavigated = true
           activeRoute = nextPath
           activeKey = nextKey
-          if (nextCwd) activeCwd = nextCwd
+          activeCwd = typeof nextCwd === 'string' ? nextCwd.trim() : ''
           saveRoute(nextPath)
           for (const listener of routeListeners) listener(nextPath, nextKey)
         }
-        const openExternalSession = (routePath, key = '', cwd = '') => {
-          setSharedRoute(routePath, key, cwd)
+        const openExternalSession = (routePath, key = '', cwd = '', opts = {}) => {
+          setSharedRoute(routePath, key, cwd, opts)
           try {
             ctx.layout.selectPanel(PANEL_ID)
           } catch {}
@@ -1613,57 +1717,127 @@ window.__ModuleLoader__.load({
           { id: 'all', labelKey: 'an.all' },
         ]
 
+        const PREVIEW_CHUNK_LINES = 2000
+
         function AnalyticsDashboard({ t, compact = false }) {
           const [range, setRange] = React.useState('7d')
           const [data, setData] = React.useState(null)
           const [loading, setLoading] = React.useState(true)
+          const reqSeqRef = React.useRef(0)
+          const abortRef = React.useRef(null)
+          const mountedRef = React.useRef(true)
+
+          React.useEffect(() => {
+            mountedRef.current = true
+            return () => {
+              mountedRef.current = false
+              if (abortRef.current) {
+                try {
+                  abortRef.current.abort()
+                } catch {}
+                abortRef.current = null
+              }
+            }
+          }, [])
 
           const load = React.useCallback(async (r) => {
+            const seq = ++reqSeqRef.current
+            if (abortRef.current) {
+              try {
+                abortRef.current.abort()
+              } catch {}
+            }
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+            abortRef.current = controller
             try {
               const res = await fetch(`${ANALYTICS_PATH}?range=${encodeURIComponent(r)}`, {
                 credentials: 'same-origin',
                 cache: 'no-store',
+                signal: controller?.signal,
               })
               if (!res.ok) return
               const json = await res.json()
-              if (json?.ok) setData(json)
-            } catch {}
-            setLoading(false)
+              if (mountedRef.current && seq === reqSeqRef.current && json?.ok) {
+                setData(json)
+              }
+            } catch {} finally {
+              if (mountedRef.current && seq === reqSeqRef.current) {
+                setLoading(false)
+              }
+            }
           }, [])
 
           React.useEffect(() => {
-            void load(range)
-            const timer = window.setInterval(() => {
+            let timer = null
+            const startPolling = () => {
+              if (timer !== null) return
+              timer = window.setInterval(() => {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+                void load(range)
+              }, 20_000)
+            }
+            const stopPolling = () => {
+              if (timer !== null) {
+                window.clearInterval(timer)
+                timer = null
+              }
+            }
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                stopPolling()
+              } else {
+                void load(range)
+                startPolling()
+              }
+            }
+            if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
               void load(range)
-            }, 20_000)
-            return () => window.clearInterval(timer)
+              startPolling()
+            }
+            if (typeof document !== 'undefined') {
+              document.addEventListener('visibilitychange', onVisibility)
+            }
+            return () => {
+              stopPolling()
+              if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibility)
+              }
+            }
           }, [range, load])
 
           const summary = data?.summary || null
           const models = Array.isArray(data?.models) ? data.models : []
           const daily = Array.isArray(data?.daily) ? data.daily : []
+          const visibleDaily = compact ? daily.slice(-7) : daily
           const recent = Array.isArray(data?.recentTurns) ? data.recentTurns : []
-          const maxDayTokens = Math.max(1, ...daily.map(d => d.totalTokens || 0))
+          const maxDayTokens = Math.max(1, ...visibleDaily.map(d => d.totalTokens || 0))
           const maxTps = Math.max(1, ...models.map(m => m.avgTokPerSec || 0))
-          const srcLabel = (s) => (s === 'dsh' ? 'DSH' : s === 'agy' ? 'AGY' : s === 'codex' ? 'Codex' : 'Persona')
+          const srcLabel = formatSourceLabel
 
           const activeTurnParts = []
           const activeOutParts = []
           if (summary) {
-            if (summary.bySource.dsh.turns > 0) activeTurnParts.push(`DSH ${summary.bySource.dsh.turns}`)
-            if (summary.bySource.agy.turns > 0) activeTurnParts.push(`AGY ${summary.bySource.agy.turns}`)
-            if (summary.bySource.codex.turns > 0) activeTurnParts.push(`Codex ${summary.bySource.codex.turns}`)
-            if (summary.bySource.persona.turns > 0) activeTurnParts.push(`Persona ${summary.bySource.persona.turns}`)
-            if (summary.bySource.dsh.outputTokens > 0) activeOutParts.push(`DSH ${formatTokens(summary.bySource.dsh.outputTokens)}`)
-            if (summary.bySource.agy.outputTokens > 0) activeOutParts.push(`AGY ${formatTokens(summary.bySource.agy.outputTokens)}`)
-            if (summary.bySource.codex.outputTokens > 0) activeOutParts.push(`Codex ${formatTokens(summary.bySource.codex.outputTokens)}`)
+            const bs = summary.bySource || {}
+            if ((bs.dsh?.turns || 0) > 0) activeTurnParts.push(`DSH ${bs.dsh.turns}`)
+            if ((bs.agy?.turns || 0) > 0) activeTurnParts.push(`AGY ${bs.agy.turns}`)
+            if ((bs.codex?.turns || 0) > 0) activeTurnParts.push(`Codex ${bs.codex.turns}`)
+            if ((bs.claude?.turns || 0) > 0) activeTurnParts.push(`Claude ${bs.claude.turns}`)
+            if ((bs.persona?.turns || 0) > 0) activeTurnParts.push(`Persona ${bs.persona.turns}`)
+            if ((bs.dsh?.outputTokens || 0) > 0) activeOutParts.push(`DSH ${formatTokens(bs.dsh.outputTokens)}`)
+            if ((bs.agy?.outputTokens || 0) > 0) activeOutParts.push(`AGY ${formatTokens(bs.agy.outputTokens)}`)
+            if ((bs.codex?.outputTokens || 0) > 0) activeOutParts.push(`Codex ${formatTokens(bs.codex.outputTokens)}`)
+            if ((bs.claude?.outputTokens || 0) > 0) activeOutParts.push(`Claude ${formatTokens(bs.claude.outputTokens)}`)
+            if ((bs.persona?.outputTokens || 0) > 0) activeOutParts.push(`Persona ${formatTokens(bs.persona.outputTokens)}`)
           }
-          const hasDshDaily = daily.some(d => (d.dshTokens || 0) > 0)
-          const hasAgyDaily = daily.some(d => (d.agyTokens || 0) > 0)
-          const hasCodexDaily = daily.some(d => (d.codexTokens || 0) > 0)
+          const hasDshDaily = visibleDaily.some(d => (d.dshTokens || 0) > 0)
+          const hasAgyDaily = visibleDaily.some(d => (d.agyTokens || 0) > 0)
+          const hasCodexDaily = visibleDaily.some(d => (d.codexTokens || 0) > 0)
+          const hasClaudeDaily = visibleDaily.some(d => (d.claudeTokens || 0) > 0)
+          const hasPersonaDaily = visibleDaily.some(d => (d.personaTokens || 0) > 0)
           const speedEngines = [
             summary?.bySource?.agy?.turns > 0 ? 'AGY' : null,
             summary?.bySource?.codex?.turns > 0 ? 'Codex' : null,
+            summary?.bySource?.claude?.turns > 0 ? 'Claude' : null,
             summary?.bySource?.persona?.turns > 0 ? 'Persona' : null,
           ].filter(Boolean)
           const speedLabel = speedEngines.length > 0 ? speedEngines.join(' / ') : 'Persona'
@@ -1732,7 +1906,7 @@ window.__ModuleLoader__.load({
                         h('span', { className: 'dsh-an-kpi-sub' }, speedLabel),
                       ),
                     ),
-                    daily.length > 0 &&
+                    visibleDaily.length > 0 &&
                       h(
                         'div',
                         { className: 'dsh-an-card' },
@@ -1746,22 +1920,35 @@ window.__ModuleLoader__.load({
                             hasDshDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(103, 216, 148, 0.85)' } }), 'DSH'),
                             hasAgyDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(100, 202, 217, 0.9)' } }), 'AGY'),
                             hasCodexDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(163, 154, 255, 0.9)' } }), 'Codex'),
+                            hasClaudeDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(245, 169, 108, 0.9)' } }), 'Claude'),
+                            hasPersonaDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(126, 186, 255, 0.9)' } }), 'Persona'),
                           ),
                         ),
                         h(
                           'div',
                           { className: 'dsh-an-bars' },
-                          daily.slice(compact ? -7 : -14).map((d) => {
+                          visibleDaily.map((d) => {
                             const dshH = Math.round(((d.dshTokens || 0) / maxDayTokens) * 100)
                             const agyH = Math.round(((d.agyTokens || 0) / maxDayTokens) * 100)
                             const cdxH = Math.round(((d.codexTokens || 0) / maxDayTokens) * 100)
-                            const tip = `${d.date}\nDSH: ${formatTokens(d.dshTokens)}\nAGY: ${formatTokens(d.agyTokens)}\nCodex: ${formatTokens(d.codexTokens)}`
+                            const cldH = Math.round(((d.claudeTokens || 0) / maxDayTokens) * 100)
+                            const perH = Math.round(((d.personaTokens || 0) / maxDayTokens) * 100)
+                            const tip = [
+                              d.date,
+                              `DSH: ${formatTokens(d.dshTokens || 0)}`,
+                              `AGY: ${formatTokens(d.agyTokens || 0)}`,
+                              `Codex: ${formatTokens(d.codexTokens || 0)}`,
+                              `Claude: ${formatTokens(d.claudeTokens || 0)}`,
+                              `Persona: ${formatTokens(d.personaTokens || 0)}`,
+                            ].join('\n')
                             return h(
                               'div',
                               { key: d.date, className: 'dsh-an-bar-col', title: tip },
                               h(
                                 'div',
                                 { className: 'dsh-an-bar-stack' },
+                                perH > 0 && h('div', { style: { height: `${Math.max(3, perH)}%`, background: 'rgba(126, 186, 255, 0.88)' } }),
+                                cldH > 0 && h('div', { style: { height: `${Math.max(3, cldH)}%`, background: 'rgba(245, 169, 108, 0.88)' } }),
                                 cdxH > 0 && h('div', { style: { height: `${Math.max(3, cdxH)}%`, background: 'rgba(163, 154, 255, 0.88)' } }),
                                 agyH > 0 && h('div', { style: { height: `${Math.max(3, agyH)}%`, background: 'rgba(100, 202, 217, 0.88)' } }),
                                 dshH > 0 && h('div', { style: { height: `${Math.max(3, dshH)}%`, background: 'rgba(103, 216, 148, 0.82)' } }),
@@ -1882,27 +2069,292 @@ window.__ModuleLoader__.load({
           )
         }
 
+        const TelemetryBar = React.memo(function TelemetryBar({ telemetry, t }) {
+          const turn = telemetry?.turn || null
+          const live = Boolean(telemetry?.hasSession && (telemetry.status === 'working' || turn?.live))
+          const [nowTick, setNowTick] = React.useState(() => Date.now())
+
+          React.useEffect(() => {
+            if (!live) return
+            setNowTick(Date.now())
+            const ticker = window.setInterval(() => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+              setNowTick(Date.now())
+            }, 250)
+            return () => window.clearInterval(ticker)
+          }, [live, telemetry?.turn?.ts])
+
+          if (!telemetry || !telemetry.hasSession) return null
+          const src = ['agy', 'codex', 'claude', 'persona'].includes(telemetry.source) ? telemetry.source : 'persona'
+          const srcLabel = formatSourceLabel(src)
+          const liveElapsedMs = live && turn?.ts ? Math.max(turn.elapsedMs || 0, nowTick - turn.ts) : turn?.totalMs ?? null
+          const ctxPct = typeof telemetry.contextPercent === 'number' ? telemetry.contextPercent : null
+          const ctxLevel = ctxPct !== null && ctxPct >= 85 ? 'high' : ctxPct !== null && ctxPct >= 70 ? 'warn' : 'ok'
+          const metricNodes = []
+          const pushMetric = (key, label, value, accent) => {
+            if (metricNodes.length > 0) metricNodes.push(h('span', { key: `sep-${key}`, className: 'dsh-persona-tel-sep', 'aria-hidden': 'true' }))
+            metricNodes.push(
+              h(
+                'span',
+                { key, className: 'dsh-persona-tel-metric', 'data-accent': accent || undefined },
+                label ? h('span', null, label) : null,
+                h('strong', null, value),
+              ),
+            )
+          }
+
+          if (turn) {
+            if (turn.ttftMs !== null && turn.ttftMs !== undefined) {
+              pushMetric('ttft', t('tel.ttft'), formatMs(turn.ttftMs))
+            } else if (live && liveElapsedMs !== null) {
+              pushMetric('thinking', t('tel.thinking'), formatMs(liveElapsedMs), 'live')
+            }
+            if (typeof turn.tokPerSec === 'number' && turn.tokPerSec > 0) {
+              pushMetric('tps', null, `${turn.tokPerSec.toFixed(1)} tok/s`, 'speed')
+            }
+            if (live && turn.ttftMs !== null && liveElapsedMs !== null) {
+              pushMetric('elapsed', t('tel.running'), formatMs(liveElapsedMs), 'live')
+            } else if (!live && typeof turn.totalMs === 'number' && turn.totalMs > 0) {
+              pushMetric('total', null, formatMs(turn.totalMs))
+            }
+            if (typeof turn.deltaTokens === 'number' && turn.deltaTokens > 0) {
+              pushMetric('delta', null, `+${formatTokens(turn.deltaTokens)} tok`)
+            }
+          } else if (telemetry.outputTokens > 0) {
+            pushMetric('totalOut', t('tel.totalOut'), formatTokens(telemetry.outputTokens))
+          }
+
+          return h(
+            'div',
+            { className: 'dsh-persona-telemetry', role: 'status', 'aria-live': 'polite' },
+            h(
+              'div',
+              { className: 'dsh-persona-tel-group' },
+              h('span', { className: 'dsh-persona-tel-dot', 'data-live': live ? 'true' : 'false', 'aria-hidden': 'true' }),
+              h('span', { className: 'dsh-unified-ws-badge', 'data-source': src }, srcLabel),
+              telemetry.model && h('span', { className: 'dsh-persona-tel-model', title: telemetry.model }, telemetry.model),
+            ),
+            h(
+              'div',
+              { className: 'dsh-persona-tel-group' },
+              metricNodes,
+              ctxPct !== null &&
+                metricNodes.length > 0 &&
+                h('span', { className: 'dsh-persona-tel-sep', 'aria-hidden': 'true' }),
+              ctxPct !== null &&
+                h(
+                  'span',
+                  { className: 'dsh-persona-tel-ctx', title: buildContextTooltip(t, telemetry) },
+                  h('span', null, `${t('tel.context')} ${ctxPct}%`),
+                  h(
+                    'span',
+                    { className: 'dsh-persona-tel-bar', 'aria-hidden': 'true' },
+                    h('span', {
+                      className: 'dsh-persona-tel-bar-fill',
+                      'data-level': ctxLevel,
+                      style: { width: `${Math.max(2, Math.min(100, ctxPct))}%` },
+                    }),
+                  ),
+                  telemetry.contextWindow > 0 &&
+                    h('span', null, `(${formatTokens(telemetry.contextTokens)} / ${formatTokens(telemetry.contextWindow)})`),
+                ),
+            ),
+          )
+        })
+
+        const PreviewMarkdownView = React.memo(function PreviewMarkdownView({ tabId, content, onLink, t }) {
+          const allLines = React.useMemo(
+            () => String(content || '').replace(/\r\n/g, '\n').split('\n'),
+            [content],
+          )
+          const [visibleLimit, setVisibleLimit] = React.useState(PREVIEW_CHUNK_LINES)
+
+          React.useEffect(() => {
+            setVisibleLimit(PREVIEW_CHUNK_LINES)
+          }, [tabId])
+
+          const isTruncated = allLines.length > visibleLimit
+          const displayContent = React.useMemo(
+            () => (isTruncated ? allLines.slice(0, visibleLimit).join('\n') : String(content || '')),
+            [allLines, content, isTruncated, visibleLimit],
+          )
+          const renderedNodes = React.useMemo(
+            () => renderMarkdown(displayContent, onLink),
+            [displayContent, onLink],
+          )
+
+          return h(
+            'div',
+            { className: 'dsh-persona-md' },
+            renderedNodes,
+            isTruncated &&
+              h(
+                'div',
+                { className: 'dsh-persona-preview-more' },
+                h(
+                  'span',
+                  null,
+                  t('preview.truncated')
+                    .replace('{shown}', String(visibleLimit))
+                    .replace('{total}', String(allLines.length)),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-persona-preview-more-actions' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-persona-preview-btn',
+                      onClick: () => setVisibleLimit(v => Math.min(allLines.length, v + PREVIEW_CHUNK_LINES)),
+                    },
+                    t('preview.loadMore'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-persona-preview-btn',
+                      onClick: () => setVisibleLimit(allLines.length),
+                    },
+                    t('preview.showAll'),
+                  ),
+                ),
+              ),
+          )
+        })
+
+        const PreviewCodeView = React.memo(function PreviewCodeView({ tabId, content, line, endLine, codeBodyRef, t }) {
+          const lines = React.useMemo(
+            () => String(content || '').replace(/\r\n/g, '\n').split('\n'),
+            [content],
+          )
+          const [visibleLimit, setVisibleLimit] = React.useState(() =>
+            line && line > PREVIEW_CHUNK_LINES ? Math.min(lines.length, line + 200) : PREVIEW_CHUNK_LINES,
+          )
+
+          React.useEffect(() => {
+            const targetLimit = line && line > PREVIEW_CHUNK_LINES ? Math.min(lines.length, line + 200) : PREVIEW_CHUNK_LINES
+            setVisibleLimit(targetLimit)
+          }, [tabId, line, lines.length])
+
+          const isTruncated = lines.length > visibleLimit
+          const shownLines = React.useMemo(
+            () => (isTruncated ? lines.slice(0, visibleLimit) : lines),
+            [lines, isTruncated, visibleLimit],
+          )
+          const hlStart = line || 0
+          const hlEnd = endLine || hlStart
+
+          return h(
+            'div',
+            { className: 'dsh-persona-code', ref: codeBodyRef },
+            shownLines.map((ln, idx) => {
+              const num = idx + 1
+              const hl = hlStart > 0 && num >= hlStart && num <= hlEnd
+              return h(
+                'div',
+                { key: num, className: 'dsh-persona-code-line', 'data-ln': num, 'data-hl': hl ? 'true' : 'false' },
+                h('span', { className: 'dsh-persona-code-ln' }, String(num)),
+                h('span', { className: 'dsh-persona-code-txt' }, ln || ' '),
+              )
+            }),
+            isTruncated &&
+              h(
+                'div',
+                { className: 'dsh-persona-preview-more' },
+                h(
+                  'span',
+                  null,
+                  t('preview.truncated')
+                    .replace('{shown}', String(visibleLimit))
+                    .replace('{total}', String(lines.length)),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-persona-preview-more-actions' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-persona-preview-btn',
+                      onClick: () => setVisibleLimit(v => Math.min(lines.length, v + PREVIEW_CHUNK_LINES)),
+                    },
+                    t('preview.loadMore'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-persona-preview-btn',
+                      onClick: () => setVisibleLimit(lines.length),
+                    },
+                    t('preview.showAll'),
+                  ),
+                ),
+              ),
+          )
+        })
+
         function PersonaPage({ t }) {
           const [route, setRoute] = React.useState(() => activeRoute)
+          const [iframeRoute, setIframeRoute] = React.useState(() => (activeRoute === ANALYTICS_ROUTE ? '/' : activeRoute))
           const [observedRoute, setObservedRoute] = React.useState(() => activeRoute)
           const [telemetry, setTelemetry] = React.useState(null)
-          const [nowTick, setNowTick] = React.useState(() => Date.now())
           const [nonce, setNonce] = React.useState(0)
           const [target, setTarget] = React.useState(null)
           const [tabs, setTabs] = React.useState([])
           const [activeTabId, setActiveTabId] = React.useState(null)
-          const [mdMode, setMdMode] = React.useState('rendered')
           const [copiedTag, setCopiedTag] = React.useState('')
           const [previewPct, setPreviewPct] = React.useState(readPreviewWidth)
           const [dragging, setDragging] = React.useState(false)
           const splitRef = React.useRef(null)
+          const previewPanelRef = React.useRef(null)
           const codeBodyRef = React.useRef(null)
-          const externalBase = React.useMemo(() => resolveExternalBase(), [])
+          const iframeRef = React.useRef(null)
+          const mountedRef = React.useRef(true)
+          const previewPctRef = React.useRef(previewPct)
+          const dragCleanupRef = React.useRef(null)
+          const copiedTimerRef = React.useRef(null)
+          const previewReqSeqRef = React.useRef(0)
+          const previewAbortRef = React.useRef(null)
+          const expectedProxyOrigin = React.useMemo(() => {
+            if (!target?.url) return ''
+            try {
+              return new URL(target.url).origin
+            } catch {
+              return ''
+            }
+          }, [target?.url])
+
+          React.useEffect(() => {
+            mountedRef.current = true
+            return () => {
+              mountedRef.current = false
+              if (dragCleanupRef.current) {
+                dragCleanupRef.current()
+                dragCleanupRef.current = null
+              }
+              if (copiedTimerRef.current !== null) {
+                window.clearTimeout(copiedTimerRef.current)
+                copiedTimerRef.current = null
+              }
+              if (previewAbortRef.current) {
+                try {
+                  previewAbortRef.current.abort()
+                } catch {}
+                previewAbortRef.current = null
+              }
+            }
+          }, [])
 
           React.useEffect(() => {
             const onChange = (nextPath) => {
               setRoute(nextPath)
-              setObservedRoute(nextPath)
+              if (nextPath !== ANALYTICS_ROUTE) {
+                setIframeRoute(nextPath)
+                setObservedRoute(nextPath)
+              }
             }
             routeListeners.add(onChange)
             return () => {
@@ -1911,6 +2363,15 @@ window.__ModuleLoader__.load({
           }, [])
 
           const openPreviewFile = React.useCallback(async (rawPath, line = null, endLine = null, baseCwd = '') => {
+            const seq = ++previewReqSeqRef.current
+            if (previewAbortRef.current) {
+              try {
+                previewAbortRef.current.abort()
+              } catch {}
+            }
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+            previewAbortRef.current = controller
+
             const cwd = baseCwd || activeCwd
             const tempKey = rawPath
             setTabs((prev) => {
@@ -1924,8 +2385,13 @@ window.__ModuleLoader__.load({
             try {
               const qs = new URLSearchParams({ path: rawPath })
               if (cwd) qs.set('cwd', cwd)
-              const res = await fetch(`${FILE_PATH}?${qs.toString()}`, { credentials: 'same-origin', cache: 'no-store' })
+              const res = await fetch(`${FILE_PATH}?${qs.toString()}`, {
+                credentials: 'same-origin',
+                cache: 'no-store',
+                signal: controller?.signal,
+              })
               const data = await res.json()
+              if (!mountedRef.current || seq !== previewReqSeqRef.current) return
               if (!res.ok || !data?.ok) {
                 const msg = data?.error || `HTTP ${res.status}`
                 setTabs((prev) => prev.map(x => (x.id === tempKey ? { ...x, loading: false, error: msg, path: data?.path || x.path } : x)))
@@ -1933,31 +2399,47 @@ window.__ModuleLoader__.load({
               }
               const realId = data.path
               setTabs((prev) => {
+                const existing = prev.find(x => x.id === realId || x.id === tempKey)
+                const nextMdMode = data.kind === 'markdown'
+                  ? (line ? 'source' : (existing?.mdMode || 'rendered'))
+                  : undefined
                 const deduped = prev.filter(x => x.id !== realId && x.id !== tempKey)
-                return [...deduped, { id: realId, ...data, loading: false, error: null, line, endLine }]
+                return [...deduped, { id: realId, ...data, loading: false, error: null, line, endLine, ...(nextMdMode ? { mdMode: nextMdMode } : {}) }]
               })
               setActiveTabId(realId)
-              if (data.kind === 'markdown') setMdMode(line ? 'source' : 'rendered')
-            } catch {
-              setTabs((prev) => prev.map(x => (x.id === tempKey ? { ...x, loading: false, error: '无法读取文件' } : x)))
+            } catch (err) {
+              if (err?.name === 'AbortError' || !mountedRef.current || seq !== previewReqSeqRef.current) return
+              setTabs((prev) => prev.map(x => (x.id === tempKey ? { ...x, loading: false, error: t('preview.readError') } : x)))
             }
-          }, [])
+          }, [t])
 
           React.useEffect(() => {
+            const isValidLine = (v) => v === null || v === undefined || (typeof v === 'number' && Number.isInteger(v) && v > 0)
             const onMessage = (ev) => {
+              const frameWin = iframeRef.current?.contentWindow
+              if (!frameWin || ev.source !== frameWin) return
+              if (!expectedProxyOrigin || ev.origin !== expectedProxyOrigin) return
               const msg = ev?.data
               if (!msg || typeof msg !== 'object') return
-              if (msg.type === 'dsh-persona-route' && typeof msg.pathname === 'string' && msg.pathname.startsWith('/')) {
+              if (
+                msg.type === 'dsh-persona-route' &&
+                typeof msg.pathname === 'string' &&
+                msg.pathname.startsWith('/') &&
+                !msg.pathname.startsWith('//') &&
+                msg.pathname.length <= 2048
+              ) {
                 setObservedRoute(msg.pathname)
                 return
               }
               if (msg.type !== 'dsh-persona-preview') return
-              if (typeof msg.path !== 'string' || !msg.path.trim()) return
+              if (typeof msg.path !== 'string' || !msg.path.trim() || msg.path.length > 2048) return
+              if (!isValidLine(msg.line) || !isValidLine(msg.endLine)) return
+              if (msg.cwd !== undefined && (typeof msg.cwd !== 'string' || msg.cwd.length > 2048)) return
               void openPreviewFile(msg.path, msg.line ?? null, msg.endLine ?? null, typeof msg.cwd === 'string' ? msg.cwd : '')
             }
             window.addEventListener('message', onMessage)
             return () => window.removeEventListener('message', onMessage)
-          }, [openPreviewFile])
+          }, [openPreviewFile, expectedProxyOrigin])
 
           const isAnalyticsRoute = route === ANALYTICS_ROUTE
           const isTelemetryLive = Boolean(!isAnalyticsRoute && telemetry?.hasSession && (telemetry.status === 'working' || telemetry.turn?.live))
@@ -1965,49 +2447,119 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             if (isAnalyticsRoute) return
             let cancelled = false
+            let reqSeq = 0
+            let controller = null
+            let timer = null
+
             const pull = async () => {
+              const seq = ++reqSeq
+              if (controller) {
+                try {
+                  controller.abort()
+                } catch {}
+              }
+              controller = typeof AbortController !== 'undefined' ? new AbortController() : null
               try {
                 const qs = new URLSearchParams({ route: observedRoute || '/' })
                 const res = await fetch(`${TELEMETRY_PATH}?${qs.toString()}`, {
                   credentials: 'same-origin',
                   cache: 'no-store',
+                  signal: controller?.signal,
                 })
                 if (!res.ok) return
                 const data = await res.json()
-                if (!cancelled && data && typeof data === 'object') {
+                if (!cancelled && seq === reqSeq && data && typeof data === 'object') {
                   setTelemetry(data)
-                  setNowTick(Date.now())
                 }
               } catch {}
             }
-            void pull()
-            const timer = window.setInterval(() => {
+
+            const startPolling = () => {
+              if (timer !== null) return
+              timer = window.setInterval(() => {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+                void pull()
+              }, isTelemetryLive ? 1200 : 8000)
+            }
+            const stopPolling = () => {
+              if (timer !== null) {
+                window.clearInterval(timer)
+                timer = null
+              }
+            }
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                stopPolling()
+              } else {
+                void pull()
+                startPolling()
+              }
+            }
+
+            if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
               void pull()
-            }, isTelemetryLive ? 1200 : 8000)
+              startPolling()
+            }
+            if (typeof document !== 'undefined') {
+              document.addEventListener('visibilitychange', onVisibility)
+            }
             return () => {
               cancelled = true
-              window.clearInterval(timer)
+              stopPolling()
+              if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibility)
+              }
+              if (controller) {
+                try {
+                  controller.abort()
+                } catch {}
+              }
             }
           }, [observedRoute, isTelemetryLive, isAnalyticsRoute])
 
-          React.useEffect(() => {
-            if (!isTelemetryLive) return
-            const ticker = window.setInterval(() => setNowTick(Date.now()), 250)
-            return () => window.clearInterval(ticker)
-          }, [isTelemetryLive])
+          const activeTab = tabs.find(x => x.id === activeTabId) || tabs[tabs.length - 1] || null
+          const activeMdMode = activeTab?.mdMode || 'rendered'
+
+          const closeTab = React.useCallback((id) => {
+            setTabs((prev) => {
+              const next = prev.filter(x => x.id !== id)
+              setActiveTabId((cur) => (cur === id ? (next.length > 0 ? next[next.length - 1].id : null) : cur))
+              return next
+            })
+          }, [])
+
+          const toggleActiveMdMode = React.useCallback(() => {
+            if (!activeTab) return
+            const targetId = activeTab.id
+            setTabs((prev) =>
+              prev.map((tab) =>
+                tab.id === targetId
+                  ? { ...tab, mdMode: (tab.mdMode || 'rendered') === 'rendered' ? 'source' : 'rendered' }
+                  : tab,
+              ),
+            )
+          }, [activeTab?.id])
 
           React.useEffect(() => {
             const onKeyDown = (ev) => {
-              if (ev.key === 'Escape' && tabs.length > 0) {
-                setTabs([])
-                setActiveTabId(null)
+              if (ev.key !== 'Escape' || ev.defaultPrevented || !activeTab) return
+              const previewEl = previewPanelRef.current
+              if (!previewEl) return
+              const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+              const inPreview = Boolean(activeEl && previewEl.contains(activeEl))
+              if (!inPreview) return
+              if (typeof document !== 'undefined') {
+                const modals = document.querySelectorAll('[role="dialog"], [aria-modal="true"]')
+                for (const modal of modals) {
+                  if (!previewEl.contains(modal)) return
+                }
               }
+              ev.preventDefault()
+              closeTab(activeTab.id)
             }
             window.addEventListener('keydown', onKeyDown)
             return () => window.removeEventListener('keydown', onKeyDown)
-          }, [tabs.length])
-
-          const activeTab = tabs.find(x => x.id === activeTabId) || tabs[tabs.length - 1] || null
+          }, [activeTab?.id, closeTab])
 
           React.useEffect(() => {
             if (!activeTab || !activeTab.line || !codeBodyRef.current) return
@@ -2015,54 +2567,61 @@ window.__ModuleLoader__.load({
             if (targetRow && typeof targetRow.scrollIntoView === 'function') {
               targetRow.scrollIntoView({ block: 'center' })
             }
-          }, [activeTab?.id, activeTab?.line, activeTab?.loading, mdMode])
+          }, [activeTab?.id, activeTab?.line, activeTab?.loading, activeMdMode])
 
           const startDrag = (ev) => {
             ev.preventDefault()
+            if (dragCleanupRef.current) {
+              dragCleanupRef.current()
+              dragCleanupRef.current = null
+            }
             setDragging(true)
             const onMove = (moveEv) => {
               const rect = splitRef.current?.getBoundingClientRect()
               if (!rect || rect.width <= 0) return
               const rightPx = rect.right - moveEv.clientX
               const nextPct = Math.max(26, Math.min(72, (rightPx / rect.width) * 100))
+              previewPctRef.current = nextPct
               setPreviewPct(nextPct)
-              savePreviewWidth(nextPct)
             }
-            const onUp = () => {
-              setDragging(false)
+            const cleanup = () => {
               window.removeEventListener('mousemove', onMove)
               window.removeEventListener('mouseup', onUp)
             }
+            const onUp = () => {
+              cleanup()
+              dragCleanupRef.current = null
+              setDragging(false)
+              savePreviewWidth(previewPctRef.current)
+            }
+            dragCleanupRef.current = cleanup
             window.addEventListener('mousemove', onMove)
             window.addEventListener('mouseup', onUp)
-          }
-
-          const closeTab = (id) => {
-            setTabs((prev) => {
-              const next = prev.filter(x => x.id !== id)
-              if (activeTabId === id) setActiveTabId(next.length > 0 ? next[next.length - 1].id : null)
-              return next
-            })
           }
 
           const copyText = (text, tag) => {
             try {
               void navigator.clipboard.writeText(text)
               setCopiedTag(tag)
-              window.setTimeout(() => setCopiedTag(''), 1400)
+              if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
+              copiedTimerRef.current = window.setTimeout(() => {
+                copiedTimerRef.current = null
+                if (mountedRef.current) setCopiedTag('')
+              }, 1400)
             } catch {}
           }
 
           React.useEffect(() => {
-            if (isAnalyticsRoute) return
             let active = true
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
             const load = async () => {
               try {
                 const res = await fetch(LAUNCH_PATH, {
                   method: 'POST',
                   credentials: 'same-origin',
                   headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ path: route, externalBase }),
+                  body: JSON.stringify({ path: iframeRoute }),
+                  signal: controller?.signal,
                 })
                 if (!res.ok) throw new Error(`HTTP ${res.status}`)
                 const data = await res.json()
@@ -2071,41 +2630,58 @@ window.__ModuleLoader__.load({
                     url: data.url,
                     externalUrl: data.externalUrl || data.url,
                     online: data.online !== false,
-                    upstreamBase: data.upstreamBase || externalBase,
+                    upstreamBase: data.upstreamBase || data.baseUrl || '',
                   })
                   return
                 }
-              } catch {}
+              } catch (err) {
+                if (err?.name === 'AbortError') return
+              }
               if (active) {
-                const fallback = `${externalBase}${route}`
-                setTarget({ url: fallback, externalUrl: fallback, online: false, upstreamBase: externalBase })
+                setTarget({ url: '', externalUrl: '', online: false, upstreamBase: '' })
               }
             }
             void load()
             return () => {
               active = false
+              if (controller) {
+                try {
+                  controller.abort()
+                } catch {}
+              }
             }
-          }, [route, nonce, externalBase])
+          }, [iframeRoute, nonce])
 
-          const handlePreviewMdLink = (href) => {
+          const handleReload = () => {
+            if (
+              !isAnalyticsRoute &&
+              observedRoute &&
+              observedRoute.startsWith('/') &&
+              observedRoute !== ANALYTICS_ROUTE &&
+              observedRoute !== iframeRoute
+            ) {
+              setRoute(observedRoute)
+              setIframeRoute(observedRoute)
+              saveRoute(observedRoute)
+            }
+            setNonce(n => n + 1)
+          }
+
+          const activeTabPath = activeTab?.path || ''
+          const handlePreviewMdLink = React.useCallback((href) => {
             if (!href) return
             let clean = href
             let line = null
             let endLine = null
-            if (clean.startsWith('file://')) {
-              try {
-                const u = new URL(clean)
-                clean = decodeURIComponent(u.pathname)
-                const hm = (u.hash || '').match(/^#L(\d+)(?:-L?(\d+))?$/i)
-                if (hm) {
-                  line = Number(hm[1])
-                  endLine = hm[2] ? Number(hm[2]) : line
-                }
-              } catch {}
+            const parsedFile = parseFileUri(clean)
+            if (parsedFile) {
+              clean = parsedFile.path
+              line = parsedFile.line
+              endLine = parsedFile.endLine
             }
-            const dir = activeTab?.path ? activeTab.path.replace(/[\\/][^\\/]+$/, '') : activeCwd
+            const dir = activeTabPath ? activeTabPath.replace(/[\\/][^\\/]+$/, '') : activeCwd
             void openPreviewFile(clean, line, endLine, dir)
-          }
+          }, [activeTabPath, openPreviewFile])
 
           const renderPreviewBody = () => {
             if (!activeTab) return null
@@ -2134,107 +2710,22 @@ window.__ModuleLoader__.load({
                 ),
               )
             }
-            if (activeTab.kind === 'markdown' && mdMode === 'rendered') {
-              return h('div', { className: 'dsh-persona-md' }, renderMarkdown(activeTab.content || '', handlePreviewMdLink))
+            if (activeTab.kind === 'markdown' && activeMdMode === 'rendered') {
+              return h(PreviewMarkdownView, {
+                tabId: activeTab.id,
+                content: activeTab.content || '',
+                onLink: handlePreviewMdLink,
+                t,
+              })
             }
-            const lines = String(activeTab.content || '').replace(/\r\n/g, '\n').split('\n')
-            const hlStart = activeTab.line || 0
-            const hlEnd = activeTab.endLine || hlStart
-            return h(
-              'div',
-              { className: 'dsh-persona-code', ref: codeBodyRef },
-              lines.map((ln, idx) => {
-                const num = idx + 1
-                const hl = hlStart > 0 && num >= hlStart && num <= hlEnd
-                return h(
-                  'div',
-                  { key: num, className: 'dsh-persona-code-line', 'data-ln': num, 'data-hl': hl ? 'true' : 'false' },
-                  h('span', { className: 'dsh-persona-code-ln' }, String(num)),
-                  h('span', { className: 'dsh-persona-code-txt' }, ln || ' '),
-                )
-              }),
-            )
-          }
-
-          const renderTelemetryBar = () => {
-            if (!telemetry || !telemetry.hasSession) return null
-            const src = telemetry.source === 'agy' ? 'agy' : telemetry.source === 'codex' ? 'codex' : 'persona'
-            const srcLabel = src === 'agy' ? 'AGY' : src === 'codex' ? 'Codex' : 'Persona'
-            const turn = telemetry.turn || null
-            const live = Boolean(telemetry.status === 'working' || turn?.live)
-            const liveElapsedMs = live && turn?.ts ? Math.max(turn.elapsedMs || 0, nowTick - turn.ts) : turn?.totalMs ?? null
-            const ctxPct = typeof telemetry.contextPercent === 'number' ? telemetry.contextPercent : null
-            const ctxLevel = ctxPct !== null && ctxPct >= 85 ? 'high' : ctxPct !== null && ctxPct >= 70 ? 'warn' : 'ok'
-            const metricNodes = []
-            const pushMetric = (key, label, value, accent) => {
-              if (metricNodes.length > 0) metricNodes.push(h('span', { key: `sep-${key}`, className: 'dsh-persona-tel-sep', 'aria-hidden': 'true' }))
-              metricNodes.push(
-                h(
-                  'span',
-                  { key, className: 'dsh-persona-tel-metric', 'data-accent': accent || undefined },
-                  label ? h('span', null, label) : null,
-                  h('strong', null, value),
-                ),
-              )
-            }
-
-            if (turn) {
-              if (turn.ttftMs !== null && turn.ttftMs !== undefined) {
-                pushMetric('ttft', t('tel.ttft'), formatMs(turn.ttftMs))
-              } else if (live && liveElapsedMs !== null) {
-                pushMetric('thinking', t('tel.thinking'), formatMs(liveElapsedMs), 'live')
-              }
-              if (typeof turn.tokPerSec === 'number' && turn.tokPerSec > 0) {
-                pushMetric('tps', null, `${turn.tokPerSec.toFixed(1)} tok/s`, 'speed')
-              }
-              if (live && turn.ttftMs !== null && liveElapsedMs !== null) {
-                pushMetric('elapsed', t('tel.running'), formatMs(liveElapsedMs), 'live')
-              } else if (!live && typeof turn.totalMs === 'number' && turn.totalMs > 0) {
-                pushMetric('total', null, formatMs(turn.totalMs))
-              }
-              if (typeof turn.deltaTokens === 'number' && turn.deltaTokens > 0) {
-                pushMetric('delta', null, `+${formatTokens(turn.deltaTokens)} tok`)
-              }
-            } else if (telemetry.outputTokens > 0) {
-              pushMetric('totalOut', t('tel.totalOut'), formatTokens(telemetry.outputTokens))
-            }
-
-            return h(
-              'div',
-              { className: 'dsh-persona-telemetry', role: 'status', 'aria-live': 'polite' },
-              h(
-                'div',
-                { className: 'dsh-persona-tel-group' },
-                h('span', { className: 'dsh-persona-tel-dot', 'data-live': live ? 'true' : 'false', 'aria-hidden': 'true' }),
-                h('span', { className: 'dsh-unified-ws-badge', 'data-source': src }, srcLabel),
-                telemetry.model && h('span', { className: 'dsh-persona-tel-model', title: telemetry.model }, telemetry.model),
-              ),
-              h(
-                'div',
-                { className: 'dsh-persona-tel-group' },
-                metricNodes,
-                ctxPct !== null &&
-                  metricNodes.length > 0 &&
-                  h('span', { className: 'dsh-persona-tel-sep', 'aria-hidden': 'true' }),
-                ctxPct !== null &&
-                  h(
-                    'span',
-                    { className: 'dsh-persona-tel-ctx', title: buildContextTooltip(t, telemetry) },
-                    h('span', null, `${t('tel.context')} ${ctxPct}%`),
-                    h(
-                      'span',
-                      { className: 'dsh-persona-tel-bar', 'aria-hidden': 'true' },
-                      h('span', {
-                        className: 'dsh-persona-tel-bar-fill',
-                        'data-level': ctxLevel,
-                        style: { width: `${Math.max(2, Math.min(100, ctxPct))}%` },
-                      }),
-                    ),
-                    telemetry.contextWindow > 0 &&
-                      h('span', null, `(${formatTokens(telemetry.contextTokens)} / ${formatTokens(telemetry.contextWindow)})`),
-                  ),
-              ),
-            )
+            return h(PreviewCodeView, {
+              tabId: activeTab.id,
+              content: activeTab.content || '',
+              line: activeTab.line || 0,
+              endLine: activeTab.endLine || 0,
+              codeBodyRef,
+              t,
+            })
           }
 
           return h(
@@ -2268,82 +2759,94 @@ window.__ModuleLoader__.load({
                   {
                     type: 'button',
                     className: 'dsh-persona-panel-btn',
-                    onClick: () => setNonce(n => n + 1),
+                    onClick: handleReload,
                   },
                   t('action.reload'),
                 ),
-                h(
-                  'a',
-                  {
-                    className: 'dsh-persona-panel-btn',
-                    href: target ? target.externalUrl : `${externalBase}${route}`,
-                    target: '_blank',
-                    rel: 'noreferrer',
-                  },
-                  `${t('action.openExternal')} ↗`,
-                ),
+                !isAnalyticsRoute &&
+                  target?.externalUrl &&
+                  h(
+                    'a',
+                    {
+                      className: 'dsh-persona-panel-btn',
+                      href: target.externalUrl,
+                      target: '_blank',
+                      rel: 'noreferrer',
+                    },
+                    `${t('action.openExternal')} ↗`,
+                  ),
               ),
             ),
-            !isAnalyticsRoute && renderTelemetryBar(),
+            !isAnalyticsRoute && h(TelemetryBar, { telemetry, t }),
             h(
               'div',
               { className: 'dsh-persona-panel-split', ref: splitRef },
               h(
                 'div',
                 { className: 'dsh-persona-panel-stage' },
-                isAnalyticsRoute
-                  ? h(AnalyticsDashboard, { key: `an-${nonce}`, t, compact: false })
-                  : target && target.online === false
-                    ? h(
+                isAnalyticsRoute && h(AnalyticsDashboard, { key: `an-${nonce}`, t, compact: false }),
+                !isAnalyticsRoute &&
+                  target &&
+                  target.online === false &&
+                  h(
+                    'div',
+                    { className: 'dsh-persona-offline' },
+                    h(
+                      'div',
+                      { className: 'dsh-persona-offline-card' },
+                      h('div', { className: 'dsh-persona-offline-title' }, t('offline.title')),
+                      h('div', { className: 'dsh-persona-offline-desc' }, t('offline.desc')),
+                      target.upstreamBase &&
+                        h('div', { className: 'dsh-persona-offline-meta' }, `${t('offline.endpoint')}: ${target.upstreamBase}`),
+                      h(
                         'div',
-                        { className: 'dsh-persona-offline' },
+                        { className: 'dsh-persona-offline-actions' },
                         h(
-                          'div',
-                          { className: 'dsh-persona-offline-card' },
-                          h('div', { className: 'dsh-persona-offline-title' }, t('offline.title')),
-                          h('div', { className: 'dsh-persona-offline-desc' }, t('offline.desc')),
-                          h('div', { className: 'dsh-persona-offline-meta' }, `${t('offline.endpoint')}: ${target.upstreamBase || externalBase}`),
-                          h(
-                            'div',
-                            { className: 'dsh-persona-offline-actions' },
-                            h(
-                              'button',
-                              {
-                                type: 'button',
-                                className: 'dsh-persona-offline-btn',
-                                'data-primary': 'true',
-                                onClick: () => setNonce(n => n + 1),
-                              },
-                              t('offline.retry'),
-                            ),
-                            h(
-                              'button',
-                              {
-                                type: 'button',
-                                className: 'dsh-persona-offline-btn',
-                                onClick: () => setSharedRoute(ANALYTICS_ROUTE, 'persona:analytics'),
-                              },
-                              t('offline.openStats'),
-                            ),
-                          ),
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-persona-offline-btn',
+                            'data-primary': 'true',
+                            onClick: () => setNonce(n => n + 1),
+                          },
+                          t('offline.retry'),
                         ),
-                      )
-                    : target
-                      ? h('iframe', {
-                          key: `${target.url}#${nonce}`,
-                          className: 'dsh-persona-panel-frame',
-                          'data-dragging': dragging ? 'true' : 'false',
-                          src: target.url,
-                          title: t('panel.title'),
-                          allow: 'clipboard-read; clipboard-write; fullscreen',
-                        })
-                      : h('div', { className: 'dsh-persona-panel-loading', role: 'status' }, t('status.loading')),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-persona-offline-btn',
+                            onClick: () => setSharedRoute(ANALYTICS_ROUTE, 'persona:analytics'),
+                          },
+                          t('offline.openStats'),
+                        ),
+                      ),
+                    ),
+                  ),
+                target &&
+                  target.online !== false &&
+                  target.url &&
+                  h('iframe', {
+                    ref: iframeRef,
+                    key: `${target.url}#${nonce}`,
+                    className: 'dsh-persona-panel-frame',
+                    'data-dragging': dragging ? 'true' : 'false',
+                    'aria-hidden': isAnalyticsRoute ? 'true' : undefined,
+                    style: { display: isAnalyticsRoute ? 'none' : undefined },
+                    src: target.url,
+                    title: t('panel.title'),
+                    referrerPolicy: 'no-referrer',
+                    allow: 'clipboard-read; clipboard-write; fullscreen',
+                  }),
+                !isAnalyticsRoute &&
+                  (!target || (!target.url && target.online !== false)) &&
+                  h('div', { className: 'dsh-persona-panel-loading', role: 'status' }, t('status.loading')),
               ),
-              activeTab && h('div', { className: 'dsh-persona-splitter', onMouseDown: startDrag, title: '拖动调整宽度' }),
+              activeTab && h('div', { className: 'dsh-persona-splitter', onMouseDown: startDrag, title: t('preview.resizeHandle') }),
               activeTab &&
                 h(
                   'div',
-                  { className: 'dsh-persona-preview', style: { width: `${previewPct}%` } },
+                  { className: 'dsh-persona-preview', ref: previewPanelRef, tabIndex: -1, style: { width: `${previewPct}%` } },
                   tabs.length > 1 &&
                     h(
                       'div',
@@ -2392,10 +2895,10 @@ window.__ModuleLoader__.load({
                           {
                             type: 'button',
                             className: 'dsh-persona-preview-btn',
-                            'aria-pressed': mdMode === 'rendered',
-                            onClick: () => setMdMode(m => (m === 'rendered' ? 'source' : 'rendered')),
+                            'aria-pressed': activeMdMode === 'rendered',
+                            onClick: toggleActiveMdMode,
                           },
-                          mdMode === 'rendered' ? t('preview.source') : t('preview.rendered'),
+                          activeMdMode === 'rendered' ? t('preview.source') : t('preview.rendered'),
                         ),
                       h(
                         'button',
@@ -2447,12 +2950,36 @@ window.__ModuleLoader__.load({
           const [selectedKey, setSelectedKey] = React.useState(() => activeKey)
           const [busyKey, setBusyKey] = React.useState('')
           const [toastMsg, setToastMsg] = React.useState('')
+          const [visibleCount, setVisibleCount] = React.useState(SIDEBAR_PAGE_SIZE)
           const toastTimerRef = React.useRef(null)
+          const mountedRef = React.useRef(true)
+          const sessionsReqSeqRef = React.useRef(0)
+          const sessionsAbortRef = React.useRef(null)
+
+          React.useEffect(() => {
+            mountedRef.current = true
+            return () => {
+              mountedRef.current = false
+              if (toastTimerRef.current !== null) {
+                window.clearTimeout(toastTimerRef.current)
+                toastTimerRef.current = null
+              }
+              if (sessionsAbortRef.current) {
+                try {
+                  sessionsAbortRef.current.abort()
+                } catch {}
+                sessionsAbortRef.current = null
+              }
+            }
+          }, [])
 
           const showToast = React.useCallback((msg) => {
             setToastMsg(msg)
-            if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
-            toastTimerRef.current = window.setTimeout(() => setToastMsg(''), 3200)
+            if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
+            toastTimerRef.current = window.setTimeout(() => {
+              toastTimerRef.current = null
+              if (mountedRef.current) setToastMsg('')
+            }, 3200)
           }, [])
 
           const changeSource = (next) => {
@@ -2477,34 +3004,59 @@ window.__ModuleLoader__.load({
             }
           }, [])
 
-          const mapExt = (s, archived) => ({
-            key: `${s.source}:${s.machineId}:${s.id}`,
-            id: s.id,
-            machineId: s.machineId || 'mac',
-            source: s.source,
-            assistant: Boolean(s.assistant),
-            title: s.title,
-            cwd: s.cwd || '',
-            workspace: s.workspace || folderName(s.cwd || ''),
-            status: s.status || 'done',
-            updatedAt: Number(s.updatedAt) || 0,
-            route: s.route,
-            archived: Boolean(archived || s.archived),
-            canArchive: s.canArchive !== false,
-          })
+          const [defaultMachineId, setDefaultMachineId] = React.useState('')
 
-          const loadExternal = React.useCallback(async () => {
+          const mapExt = (s, archived, fallbackMachineId = '') => {
+            const machineId = s.machineId || fallbackMachineId || ''
+            return {
+              key: `${s.source}:${machineId}:${s.id}`,
+              id: s.id,
+              machineId,
+              source: s.source,
+              assistant: Boolean(s.assistant),
+              title: s.title,
+              cwd: s.cwd || '',
+              workspace: s.workspace || folderName(s.cwd || '', t('ws.ungrouped')),
+              status: s.status || 'done',
+              updatedAt: Number(s.updatedAt) || 0,
+              route: s.route,
+              archived: Boolean(archived || s.archived),
+              canArchive: s.canArchive !== false,
+            }
+          }
+
+          const loadExternal = React.useCallback(async (opts = {}) => {
+            const includeArchived = opts?.includeArchived === true
+            const seq = ++sessionsReqSeqRef.current
+            if (sessionsAbortRef.current) {
+              try {
+                sessionsAbortRef.current.abort()
+              } catch {}
+            }
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+            sessionsAbortRef.current = controller
             try {
-              const res = await fetch(SESSIONS_PATH, { credentials: 'same-origin', cache: 'no-store' })
+              const url = includeArchived ? `${SESSIONS_PATH}?includeArchived=1` : SESSIONS_PATH
+              const res = await fetch(url, {
+                credentials: 'same-origin',
+                cache: 'no-store',
+                signal: controller?.signal,
+              })
               if (!res.ok) throw new Error(`HTTP ${res.status}`)
               const data = await res.json()
-              const items = Array.isArray(data?.sessions) ? data.sessions.map(s => mapExt(s, false)) : []
-              const archItems = Array.isArray(data?.archivedSessions) ? data.archivedSessions.map(s => mapExt(s, true)) : []
+              if (!mountedRef.current || seq !== sessionsReqSeqRef.current) return
+              const serverMachineId = typeof data?.machineId === 'string' ? data.machineId : ''
+              if (serverMachineId) setDefaultMachineId(serverMachineId)
+              const items = Array.isArray(data?.sessions) ? data.sessions.map(s => mapExt(s, false, serverMachineId)) : []
               setExtList(items)
-              setExtArchived(archItems)
+              if (includeArchived || data?.archivedLoaded === true) {
+                const archItems = Array.isArray(data?.archivedSessions) ? data.archivedSessions.map(s => mapExt(s, true, serverMachineId)) : []
+                setExtArchived(archItems)
+              }
               setMainWorking(Boolean(data?.mainWorking))
               setOffline(Boolean(data?.error))
-            } catch {
+            } catch (err) {
+              if (err?.name === 'AbortError' || !mountedRef.current || seq !== sessionsReqSeqRef.current) return
               setOffline(true)
             }
           }, [])
@@ -2512,16 +3064,43 @@ window.__ModuleLoader__.load({
           const hasWorkingExternal = mainWorking || extList.some(item => item.status === 'working')
 
           React.useEffect(() => {
-            void loadExternal()
-          }, [loadExternal])
-
-          React.useEffect(() => {
             const intervalMs = hasWorkingExternal ? 5_000 : 20_000
-            const timer = window.setInterval(() => {
-              void loadExternal()
-            }, intervalMs)
-            return () => window.clearInterval(timer)
-          }, [loadExternal, hasWorkingExternal])
+            let timer = null
+            const startPolling = () => {
+              if (timer !== null) return
+              timer = window.setInterval(() => {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+                void loadExternal({ includeArchived: showArchived })
+              }, intervalMs)
+            }
+            const stopPolling = () => {
+              if (timer !== null) {
+                window.clearInterval(timer)
+                timer = null
+              }
+            }
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                stopPolling()
+              } else {
+                void loadExternal({ includeArchived: showArchived })
+                startPolling()
+              }
+            }
+            if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+              void loadExternal({ includeArchived: showArchived })
+              startPolling()
+            }
+            if (typeof document !== 'undefined') {
+              document.addEventListener('visibilitychange', onVisibility)
+            }
+            return () => {
+              stopPolling()
+              if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibility)
+              }
+            }
+          }, [loadExternal, hasWorkingExternal, showArchived])
 
           const hasAgy = React.useMemo(
             () => extList.some(item => item.source === 'agy') || extArchived.some(item => item.source === 'agy'),
@@ -2582,8 +3161,18 @@ window.__ModuleLoader__.load({
               }
               return (b.updatedAt || 0) - (a.updatedAt || 0)
             })
-            return filtered.slice(0, 80)
+            return filtered
           }, [dshList, extList, extArchived, effectiveSource, query, showArchived])
+
+          React.useEffect(() => {
+            setVisibleCount(SIDEBAR_PAGE_SIZE)
+          }, [effectiveSource, query, showArchived])
+
+          const visibleItems = React.useMemo(
+            () => merged.slice(0, visibleCount),
+            [merged, visibleCount],
+          )
+          const remainingCount = Math.max(0, merged.length - visibleItems.length)
 
           const handleOpen = (item) => {
             if (item.source === 'dsh') {
@@ -2606,14 +3195,14 @@ window.__ModuleLoader__.load({
                 const res = nextArchived
                   ? await nav.archiveDshSession(item.id, false)
                   : await nav.unarchiveDshSession(item.id)
-                if (!res?.ok) showToast(res?.error || '操作失败')
+                if (!res?.ok) showToast(res?.error || t('ws.actionFailed'))
               } else {
                 const res = await fetch(ARCHIVE_PATH, {
                   method: 'POST',
                   credentials: 'same-origin',
                   headers: { 'content-type': 'application/json' },
                   body: JSON.stringify({
-                    machineId: item.machineId || 'mac',
+                    machineId: item.machineId || defaultMachineId || '',
                     sessionId: item.id,
                     archived: nextArchived,
                     assistant: Boolean(item.assistant),
@@ -2621,13 +3210,13 @@ window.__ModuleLoader__.load({
                 })
                 const data = await res.json().catch(() => ({}))
                 if (!res.ok || !data?.ok) {
-                  showToast(data?.error || `归档失败 (HTTP ${res.status})`)
+                  showToast(data?.error || t('ws.archiveHttpError').replace('{status}', String(res.status)))
                 } else {
-                  await loadExternal()
+                  await loadExternal({ includeArchived: true })
                 }
               }
             } catch {
-              showToast('归档请求失败')
+              showToast(t('ws.archiveRequestFailed'))
             } finally {
               setBusyKey('')
             }
@@ -2641,8 +3230,6 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const badgeLabel = (src) => (src === 'dsh' ? 'DSH' : src === 'agy' ? 'AGY' : src === 'claude' ? 'Claude' : 'Codex')
-
           return h(
             'div',
             { className: 'dsh-unified-ws' },
@@ -2652,7 +3239,7 @@ window.__ModuleLoader__.load({
                 {
                   className: 'dsh-unified-ws-filter',
                   role: 'group',
-                  'aria-label': 'Source filter',
+                  'aria-label': t('ws.sourceFilter'),
                   style: { gridTemplateColumns: `repeat(${visibleSources.length}, minmax(0, 1fr))` },
                 },
                 visibleSources.map(item =>
@@ -2710,7 +3297,7 @@ window.__ModuleLoader__.load({
                   {
                     type: 'button',
                     className: 'dsh-unified-ws-iconbtn',
-                    onClick: () => void loadExternal(),
+                    onClick: () => void loadExternal({ includeArchived: showArchived }),
                     title: t('action.reload'),
                   },
                   '↻',
@@ -2740,44 +3327,58 @@ window.__ModuleLoader__.load({
               offline && source !== 'dsh' && h('div', { className: 'dsh-unified-ws-notice' }, t('ws.offline')),
               merged.length === 0
                 ? h('div', { className: 'dsh-unified-ws-empty' }, showArchived ? t('ws.emptyArchived') : t('ws.empty'))
-                : merged.map((item) =>
-                    h(
-                      'div',
-                      { key: item.key, className: 'dsh-unified-ws-row-wrap' },
+                : h(
+                    React.Fragment,
+                    null,
+                    visibleItems.map((item) =>
                       h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'dsh-unified-ws-row',
-                          'data-active': selectedKey === item.key ? 'true' : 'false',
-                          'data-offline': item.status === 'offline' ? 'true' : 'false',
-                          title: `${item.title}\n${item.cwd || item.workspace}`,
-                          onClick: () => handleOpen(item),
-                        },
-                        item.status === 'working' && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
-                        h('span', { className: 'dsh-unified-ws-badge', 'data-source': item.source }, badgeLabel(item.source)),
-                        h(
-                          'div',
-                          { className: 'dsh-unified-ws-row-main' },
-                          h('span', { className: 'dsh-unified-ws-row-title' }, item.title),
-                          h('span', { className: 'dsh-unified-ws-row-sub' }, item.workspace),
-                        ),
-                        h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(item.updatedAt)),
-                      ),
-                      item.canArchive &&
+                        'div',
+                        { key: item.key, className: 'dsh-unified-ws-row-wrap' },
                         h(
                           'button',
                           {
                             type: 'button',
-                            className: 'dsh-unified-ws-row-arch',
-                            disabled: busyKey === item.key,
-                            title: item.archived ? t('ws.unarchive') : t('ws.archive'),
-                            'aria-label': item.archived ? t('ws.unarchive') : t('ws.archive'),
-                            onClick: (ev) => void handleToggleArchive(ev, item),
+                            className: 'dsh-unified-ws-row',
+                            'data-active': selectedKey === item.key ? 'true' : 'false',
+                            'data-offline': item.status === 'offline' ? 'true' : 'false',
+                            title: `${item.title}\n${item.cwd || item.workspace}`,
+                            onClick: () => handleOpen(item),
                           },
-                          item.archived ? '↩' : '▤',
+                          item.status === 'working' && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                          h('span', { className: 'dsh-unified-ws-badge', 'data-source': item.source }, formatSourceLabel(item.source)),
+                          h(
+                            'div',
+                            { className: 'dsh-unified-ws-row-main' },
+                            h('span', { className: 'dsh-unified-ws-row-title' }, item.title),
+                            h('span', { className: 'dsh-unified-ws-row-sub' }, item.workspace),
+                          ),
+                          h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(item.updatedAt, t)),
                         ),
+                        item.canArchive &&
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'dsh-unified-ws-row-arch',
+                              disabled: busyKey === item.key,
+                              title: item.archived ? t('ws.unarchive') : t('ws.archive'),
+                              'aria-label': item.archived ? t('ws.unarchive') : t('ws.archive'),
+                              onClick: (ev) => void handleToggleArchive(ev, item),
+                            },
+                            item.archived ? '↩' : '▤',
+                          ),
+                      ),
                     ),
+                    remainingCount > 0 &&
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-unified-ws-loadmore',
+                          onClick: () => setVisibleCount(c => c + SIDEBAR_PAGE_SIZE),
+                        },
+                        t('ws.loadMore').replace('{remaining}', String(remainingCount)),
+                      ),
                   ),
             ),
           )
@@ -2852,16 +3453,18 @@ window.__ModuleLoader__.load({
           ),
         )
 
-        // Default landing on startup: open Persona Main Session only when local Persona is online
+        // Default landing on startup: open Persona Main Session only when enabled, online, and user has not navigated
         ctx.effect(() => {
+          if (!isAutoLandingEnabled() || userNavigated) return () => {}
           let cancelled = false
           const timer = window.setTimeout(async () => {
+            if (cancelled || userNavigated || !isAutoLandingEnabled()) return
             try {
               const res = await fetch(SESSIONS_PATH, { credentials: 'same-origin', cache: 'no-store' })
               if (!res.ok) return
               const data = await res.json()
-              if (!cancelled && data?.online === true) {
-                openExternalSession('/', 'persona:main')
+              if (!cancelled && !userNavigated && isAutoLandingEnabled() && data?.online === true) {
+                openExternalSession('/', 'persona:main', '', { userInitiated: false })
               }
             } catch {}
           }, 0)

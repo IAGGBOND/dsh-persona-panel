@@ -1,0 +1,563 @@
+import path from 'node:path'
+import { appendFile, mkdir, readFile, rename, stat } from 'node:fs/promises'
+import {
+  DEFAULT_GHOST_GRACE_MS,
+  DEFAULT_MACHINE_ID,
+  DEFAULT_MAX_LAST_TURNS,
+  DEFAULT_MAX_SNAPSHOTS,
+  DEFAULT_MAX_TELEMETRY_BYTES,
+  DEFAULT_SNAPSHOT_TTL_MS,
+  TELEMETRY_FILE,
+  classifySource,
+  toPositiveInt,
+} from './constants.mjs'
+import { fetchRawPersonaSessions } from './sessions.mjs'
+import { extractErrorCode, logWarn } from './logger.mjs'
+
+function normalizeBreakdown(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  return {
+    source: typeof raw.source === 'string' ? raw.source : 'estimated',
+    systemAndRules: toPositiveInt(raw.system_and_rules),
+    toolsAndMcp: toPositiveInt(raw.tools_and_mcp),
+    conversation: toPositiveInt(raw.conversation),
+    toolOutputs: toPositiveInt(raw.tool_outputs),
+    free: toPositiveInt(raw.free),
+  }
+}
+
+export function extractSendTarget(method, rawUrl) {
+  if (String(method || '').toUpperCase() !== 'POST' || typeof rawUrl !== 'string') return null
+  const pathname = rawUrl.split('?')[0]
+  const m0 = pathname.match(/^\/api\/v1\/sessions\/[^/]+\/([^/]+)\/(?:messages|send|prompt|input)(?:\/|$)/)
+  if (m0) {
+    try {
+      return { kind: 'session', sessionId: decodeURIComponent(m0[1]) }
+    } catch {
+      return { kind: 'session', sessionId: m0[1] }
+    }
+  }
+  const m1 = pathname.match(/^\/api\/v1\/machines\/[^/]+\/sessions\/([^/]+)\/(?:messages|send|prompt|input)(?:\/|$)/)
+  if (m1) {
+    try {
+      return { kind: 'session', sessionId: decodeURIComponent(m1[1]) }
+    } catch {
+      return { kind: 'session', sessionId: m1[1] }
+    }
+  }
+  const m2 = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/(?:messages|send|prompt|input)(?:\/|$)/)
+  if (m2) {
+    try {
+      return { kind: 'session', sessionId: decodeURIComponent(m2[1]) }
+    } catch {
+      return { kind: 'session', sessionId: m2[1] }
+    }
+  }
+  if (/^\/api\/v1\/assistant\/(?:turns|conversations)(?:\/|$)/.test(pathname)) {
+    return { kind: 'main', sessionId: '__main__' }
+  }
+  return null
+}
+
+function pruneMapByTtlAndCap(map, maxEntries, ttlMs, now, getTs, protectedKeys = null) {
+  if (ttlMs > 0) {
+    for (const [k, v] of map.entries()) {
+      if (protectedKeys && protectedKeys.has(k)) continue
+      const ts = Number(getTs(v)) || 0
+      if (ts > 0 && now - ts > ttlMs) {
+        map.delete(k)
+      }
+    }
+  }
+  if (maxEntries > 0 && map.size > maxEntries) {
+    const entries = []
+    for (const [k, v] of map.entries()) {
+      if (protectedKeys && protectedKeys.has(k)) continue
+      entries.push([k, Number(getTs(v)) || 0])
+    }
+    entries.sort((a, b) => a[1] - b[1])
+    let toRemove = map.size - maxEntries
+    for (const [k] of entries) {
+      if (toRemove <= 0) break
+      map.delete(k)
+      toRemove -= 1
+    }
+  }
+}
+
+export function createTelemetryTracker(options = {}) {
+  const telemetryFile = options.telemetryFile || TELEMETRY_FILE
+  const telemetryDir = path.dirname(telemetryFile)
+  const fetchRaw = options.fetchRaw || fetchRawPersonaSessions
+  const ghostGraceMs = typeof options.ghostGraceMs === 'number' && options.ghostGraceMs >= 0
+    ? options.ghostGraceMs
+    : DEFAULT_GHOST_GRACE_MS
+  const maxSnapshots = typeof options.maxSnapshots === 'number' && options.maxSnapshots > 0
+    ? options.maxSnapshots
+    : DEFAULT_MAX_SNAPSHOTS
+  const maxLastTurns = typeof options.maxLastTurns === 'number' && options.maxLastTurns > 0
+    ? options.maxLastTurns
+    : DEFAULT_MAX_LAST_TURNS
+  const snapshotTtlMs = typeof options.snapshotTtlMs === 'number' && options.snapshotTtlMs >= 0
+    ? options.snapshotTtlMs
+    : DEFAULT_SNAPSHOT_TTL_MS
+  const maxTelemetryBytes = typeof options.maxTelemetryBytes === 'number' && options.maxTelemetryBytes > 0
+    ? options.maxTelemetryBytes
+    : DEFAULT_MAX_TELEMETRY_BYTES
+
+  const snapshots = new Map()
+  const activeTurns = new Map()
+  const lastTurnBySession = new Map()
+  const pendingSends = new Map()
+  let mainSessionId = null
+  let pollTimer = null
+  let polling = false
+  let closed = false
+  let lastFetchAt = 0
+  let persistChain = Promise.resolve()
+
+  async function loadPersistedHistory() {
+    try {
+      const content = await readFile(telemetryFile, 'utf8')
+      const lines = content.trim().split('\n').slice(-Math.min(maxLastTurns, 200))
+      let badLines = 0
+      for (const line of lines) {
+        if (!line.trim()) continue
+        try {
+          const rec = JSON.parse(line)
+          if (rec && typeof rec.sessionId === 'string' && rec.sessionId) {
+            lastTurnBySession.set(rec.sessionId, rec)
+            if (rec.isMain === true) lastTurnBySession.set('__main__', rec)
+          }
+        } catch {
+          badLines += 1
+        }
+      }
+      if (badLines > 0) {
+        logWarn('telemetry.load', 'Skipped malformed JSONL lines while loading telemetry history', {
+          code: 'JSON_PARSE',
+          reason: `skipped_${badLines}`,
+        }, options)
+      }
+      const protectedTurnKeys = new Set(['__main__'])
+      if (mainSessionId) protectedTurnKeys.add(mainSessionId)
+      pruneMapByTtlAndCap(lastTurnBySession, maxLastTurns, 0, Date.now(), r => r?.ts || 0, protectedTurnKeys)
+    } catch (err) {
+      const code = extractErrorCode(err)
+      if (code !== 'ENOENT') {
+        logWarn('telemetry.load', 'Failed to load persisted telemetry history', { code }, options)
+      }
+    }
+  }
+
+  function persistTurn(record) {
+    const task = persistChain.then(async () => {
+      try {
+        await mkdir(telemetryDir, { recursive: true })
+        try {
+          const info = await stat(telemetryFile)
+          if (info.size >= maxTelemetryBytes) {
+            await rename(telemetryFile, `${telemetryFile}.1`)
+          }
+        } catch (err) {
+          const code = extractErrorCode(err)
+          if (code !== 'ENOENT') {
+            logWarn('telemetry.rotate', 'Failed to inspect or rotate telemetry log', { code }, options)
+          }
+        }
+        await appendFile(telemetryFile, `${JSON.stringify(record)}\n`, 'utf8')
+      } catch (err) {
+        logWarn('telemetry.persist', 'Failed to persist telemetry record', { code: extractErrorCode(err) }, options)
+      }
+    })
+    persistChain = task.catch(() => {})
+    return task
+  }
+
+  function clearPoll() {
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer)
+      pollTimer = null
+    }
+  }
+
+  function schedulePoll(delayMs) {
+    if (closed) return
+    clearPoll()
+    pollTimer = setTimeout(async () => {
+      pollTimer = null
+      await pollNow()
+    }, delayMs)
+  }
+
+  function noteSend(target) {
+    if (!target || !target.sessionId) return
+    const now = Date.now()
+    const snap = target.kind === 'main' && mainSessionId
+      ? snapshots.get(mainSessionId)
+      : snapshots.get(target.sessionId)
+    pendingSends.set(target.sessionId, {
+      t0: now,
+      startTokens: snap ? snap.outputTokens : null,
+      baselineText: snap ? snap.lastText : null,
+    })
+    schedulePoll(500)
+  }
+
+  function finalizeTurn(sessionId, turn, snap, now, ghostClosed = false) {
+    const tEnd = now
+    const totalMs = Math.max(1, tEnd - turn.t0)
+    const outputTokens = snap ? snap.outputTokens : turn.startTokens
+    const deltaTokens = Math.max(0, outputTokens - turn.startTokens)
+    const decodeMs = turn.t1 !== null ? Math.max(1, tEnd - turn.t1) : totalMs
+    const tokPerSec = deltaTokens > 0 ? Number((deltaTokens / (decodeMs / 1000)).toFixed(1)) : null
+    const record = {
+      ts: tEnd,
+      source: turn.source || snap?.source || 'persona',
+      sessionId,
+      machineId: snap?.machineId || turn.machineId || DEFAULT_MACHINE_ID,
+      title: snap?.title || turn.title || sessionId.slice(0, 20),
+      model: snap?.model || turn.model || '',
+      isMain: Boolean(snap?.isMain || turn.isMain),
+      ttftMs: turn.ttftMs,
+      totalMs,
+      decodeMs,
+      deltaTokens,
+      tokPerSec,
+      outputTokens,
+      contextTokens: snap?.contextTokens ?? 0,
+      contextWindow: snap?.contextWindow ?? 0,
+      contextPercent: snap?.contextPercent ?? null,
+      ...(ghostClosed ? { ghostClosed: true } : {}),
+    }
+    lastTurnBySession.set(sessionId, record)
+    if (record.isMain) lastTurnBySession.set('__main__', record)
+    void persistTurn(record)
+    return record
+  }
+
+  function ingestRawSessions(rawList, now = Date.now()) {
+    if (!Array.isArray(rawList)) return
+    for (const [k, p] of pendingSends.entries()) {
+      if (now - p.t0 > 20_000) pendingSends.delete(k)
+    }
+
+    let fallbackMainId = null
+    let fallbackMainUpdated = -1
+    const seenIds = new Set()
+
+    for (const item of rawList) {
+      const sessionId = typeof item?.session_id === 'string' ? item.session_id : ''
+      if (!sessionId) continue
+      seenIds.add(sessionId)
+      const rawTitle = typeof item?.title === 'string' ? item.title.trim() : ''
+      const isPrimaryMain = item?.assistant === true && rawTitle === 'Persona'
+      const updatedMs = Date.parse(item?.updated_at ?? item?.seen_at ?? '') || 0
+      if (isPrimaryMain) {
+        mainSessionId = sessionId
+      } else if (item?.assistant === true && updatedMs > fallbackMainUpdated) {
+        fallbackMainId = sessionId
+        fallbackMainUpdated = updatedMs
+      }
+
+      const prev = snapshots.get(sessionId) || null
+      const outputTokens = toPositiveInt(item?.output_tokens)
+      const contextTokens = toPositiveInt(item?.context_tokens)
+      const contextWindow = toPositiveInt(item?.context_window)
+      const contextPercent = contextWindow > 0
+        ? Math.min(100, Number(((contextTokens / contextWindow) * 100).toFixed(1)))
+        : null
+      const status = typeof item?.status === 'string' ? item.status : 'idle'
+      const model = typeof item?.model === 'string' ? item.model.trim() : ''
+      const source = classifySource(item, { includePersona: true }) || (isPrimaryMain ? 'persona' : 'other')
+      const machineId = typeof item?.machine_id === 'string' && item.machine_id ? item.machine_id : DEFAULT_MACHINE_ID
+      const cwd = typeof item?.workspace_cwd === 'string' && item.workspace_cwd.trim()
+        ? item.workspace_cwd.trim()
+        : (typeof item?.cwd === 'string' ? item.cwd.trim() : '')
+      const lastText = typeof item?.last_text === 'string' ? item.last_text : ''
+      const stateSinceMs = Date.parse(item?.state_since ?? '') || 0
+
+      const snap = {
+        sessionId,
+        machineId,
+        source,
+        assistant: item?.assistant === true,
+        cwd,
+        title: rawTitle || sessionId.slice(0, 20),
+        model,
+        status,
+        isMain: isPrimaryMain,
+        outputTokens,
+        contextTokens,
+        contextWindow,
+        contextPercent,
+        contextBreakdown: normalizeBreakdown(item?.context_breakdown),
+        lastText,
+        stateSinceMs,
+        updatedAt: updatedMs,
+        lastSeenAt: now,
+      }
+      snapshots.set(sessionId, snap)
+
+      if (status === 'working') {
+        let turn = activeTurns.get(sessionId)
+        if (!turn) {
+          const pending = pendingSends.get(sessionId) || (isPrimaryMain ? pendingSends.get('__main__') : null)
+          if (pending) {
+            pendingSends.delete(sessionId)
+            if (isPrimaryMain) pendingSends.delete('__main__')
+          }
+          let t0 = now
+          if (pending && now - pending.t0 <= 20_000) {
+            t0 = pending.t0
+          } else if (stateSinceMs > 0 && stateSinceMs <= now && now - stateSinceMs <= 120_000) {
+            t0 = stateSinceMs
+          }
+          const startTokens = pending?.startTokens ?? prev?.outputTokens ?? outputTokens
+          const baselineText = pending?.baselineText ?? prev?.lastText ?? lastText
+          turn = {
+            t0,
+            t1: null,
+            ttftMs: null,
+            startTokens,
+            baselineText,
+            model,
+            source,
+            title: snap.title,
+            machineId,
+            isMain: isPrimaryMain,
+            lastSeenAt: now,
+            missingSince: null,
+          }
+          activeTurns.set(sessionId, turn)
+        } else {
+          turn.lastSeenAt = now
+          turn.missingSince = null
+          if (!turn.model && model) {
+            turn.model = model
+          }
+        }
+
+        if (turn.t1 === null) {
+          const tokenAdvanced = outputTokens > turn.startTokens
+          const textAdvanced = Boolean(lastText) && lastText !== turn.baselineText
+          if (tokenAdvanced || textAdvanced) {
+            turn.t1 = now
+            turn.ttftMs = Math.max(0, turn.t1 - turn.t0)
+          }
+        }
+      } else if (activeTurns.has(sessionId)) {
+        const turn = activeTurns.get(sessionId)
+        activeTurns.delete(sessionId)
+        finalizeTurn(sessionId, turn, snap, now, false)
+      }
+    }
+
+    for (const [sessionId, turn] of Array.from(activeTurns.entries())) {
+      if (seenIds.has(sessionId)) continue
+      if (turn.missingSince === null || turn.missingSince === undefined) {
+        turn.missingSince = now
+      }
+      if (now - turn.missingSince >= ghostGraceMs) {
+        activeTurns.delete(sessionId)
+        const snap = snapshots.get(sessionId) || null
+        if (snap) snap.status = 'idle'
+        finalizeTurn(sessionId, turn, snap, now, true)
+      }
+    }
+
+    if (!mainSessionId && fallbackMainId) {
+      mainSessionId = fallbackMainId
+    }
+
+    const protectedSnapKeys = new Set(activeTurns.keys())
+    if (mainSessionId) protectedSnapKeys.add(mainSessionId)
+    pruneMapByTtlAndCap(snapshots, maxSnapshots, snapshotTtlMs, now, s => s?.lastSeenAt || s?.updatedAt || 0, protectedSnapKeys)
+
+    const protectedTurnKeys = new Set(['__main__'])
+    if (mainSessionId) protectedTurnKeys.add(mainSessionId)
+    pruneMapByTtlAndCap(lastTurnBySession, maxLastTurns, snapshotTtlMs, now, r => r?.ts || 0, protectedTurnKeys)
+
+    if (activeTurns.size > 0 || pendingSends.size > 0) {
+      let youngestMs = Infinity
+      for (const turn of activeTurns.values()) {
+        youngestMs = Math.min(youngestMs, Math.max(0, now - turn.t0))
+      }
+      for (const pending of pendingSends.values()) {
+        youngestMs = Math.min(youngestMs, Math.max(0, now - pending.t0))
+      }
+      schedulePoll(youngestMs < 15_000 ? 600 : 1200)
+    } else {
+      clearPoll()
+    }
+  }
+
+  async function pollNow() {
+    if (closed || polling) return
+    polling = true
+    try {
+      const result = await fetchRaw()
+      lastFetchAt = Date.now()
+      if (Array.isArray(result?.rawList)) {
+        ingestRawSessions(result.rawList, lastFetchAt)
+      }
+    } catch (err) {
+      logWarn('telemetry.poll', 'Telemetry poll failed', { code: extractErrorCode(err) }, options)
+    } finally {
+      polling = false
+    }
+  }
+
+  function resolveSessionIdFromRoute(route) {
+    if (typeof route !== 'string') return null
+    const pathname = route.split('?')[0].split('#')[0]
+    if (pathname === '/' || pathname === '/a') {
+      return mainSessionId || '__main__'
+    }
+    const sm = pathname.match(/^\/s\/[^/]+\/([^/]+)/)
+    if (sm) {
+      try {
+        return decodeURIComponent(sm[1])
+      } catch {
+        return sm[1]
+      }
+    }
+    const pm = pathname.match(/^\/persona\/([^/]+)/)
+    if (pm) {
+      try {
+        return decodeURIComponent(pm[1])
+      } catch {
+        return pm[1]
+      }
+    }
+    return null
+  }
+
+  async function getRouteTelemetry(route) {
+    const now = Date.now()
+    if (now - lastFetchAt > 1200 || snapshots.size === 0) {
+      await pollNow()
+    }
+    const resolvedId = resolveSessionIdFromRoute(route)
+    if (!resolvedId) {
+      return { ok: true, hasSession: false }
+    }
+    const snap = resolvedId === '__main__'
+      ? (mainSessionId ? snapshots.get(mainSessionId) : null)
+      : snapshots.get(resolvedId)
+    const lastRec = lastTurnBySession.get(resolvedId) || (resolvedId === mainSessionId ? lastTurnBySession.get('__main__') : null) || null
+
+    if (!snap) {
+      if (lastRec) {
+        return {
+          ok: true,
+          hasSession: true,
+          sessionId: lastRec.sessionId,
+          source: lastRec.source,
+          title: lastRec.title,
+          model: lastRec.model,
+          status: 'idle',
+          outputTokens: lastRec.outputTokens || 0,
+          contextTokens: lastRec.contextTokens || 0,
+          contextWindow: lastRec.contextWindow || 0,
+          contextPercent: lastRec.contextPercent ?? null,
+          contextBreakdown: null,
+          turn: {
+            live: false,
+            ttftMs: lastRec.ttftMs ?? null,
+            totalMs: lastRec.totalMs ?? null,
+            deltaTokens: lastRec.deltaTokens ?? 0,
+            tokPerSec: lastRec.tokPerSec ?? null,
+            ts: lastRec.ts ?? null,
+          },
+        }
+      }
+      return { ok: true, hasSession: false }
+    }
+
+    const active = activeTurns.get(snap.sessionId) || null
+    let turn = null
+    if (active) {
+      const elapsedMs = Math.max(0, Date.now() - active.t0)
+      const deltaTokens = Math.max(0, snap.outputTokens - active.startTokens)
+      const decodeMs = active.t1 !== null ? Math.max(1, Date.now() - active.t1) : Math.max(1, elapsedMs)
+      const tokPerSec = deltaTokens > 0 ? Number((deltaTokens / (decodeMs / 1000)).toFixed(1)) : null
+      turn = {
+        live: true,
+        elapsedMs,
+        ttftMs: active.ttftMs,
+        deltaTokens,
+        tokPerSec,
+        totalMs: null,
+        ts: active.t0,
+      }
+    } else if (lastRec) {
+      turn = {
+        live: false,
+        elapsedMs: null,
+        ttftMs: lastRec.ttftMs ?? null,
+        deltaTokens: lastRec.deltaTokens ?? 0,
+        tokPerSec: lastRec.tokPerSec ?? null,
+        totalMs: lastRec.totalMs ?? null,
+        ts: lastRec.ts ?? null,
+      }
+    }
+
+    return {
+      ok: true,
+      hasSession: true,
+      sessionId: snap.sessionId,
+      source: snap.source,
+      title: snap.title,
+      model: snap.model,
+      status: snap.status,
+      outputTokens: snap.outputTokens,
+      contextTokens: snap.contextTokens,
+      contextWindow: snap.contextWindow,
+      contextPercent: snap.contextPercent,
+      contextBreakdown: snap.contextBreakdown,
+      turn,
+    }
+  }
+
+  function getKnownCwds() {
+    const cwds = new Set()
+    for (const snap of snapshots.values()) {
+      if (snap?.cwd && path.isAbsolute(snap.cwd)) {
+        cwds.add(snap.cwd)
+      }
+    }
+    return Array.from(cwds)
+  }
+
+  function hasKnownSession(sessionId, machineId = '', isAssistant = false) {
+    if (!sessionId) return false
+    const snap = snapshots.get(sessionId)
+    if (!snap) return false
+    if (Boolean(snap.assistant) !== Boolean(isAssistant)) return false
+    if (!isAssistant && machineId && snap.machineId !== machineId) return false
+    return true
+  }
+
+  void loadPersistedHistory()
+
+  return {
+    noteSend,
+    ingestRawSessions,
+    getRouteTelemetry,
+    getKnownCwds,
+    hasKnownSession,
+    pollNow,
+    flushPersisted: () => persistChain,
+    getStats: () => ({
+      snapshotsSize: snapshots.size,
+      activeTurnsSize: activeTurns.size,
+      lastTurnsSize: lastTurnBySession.size,
+      hasPollTimer: pollTimer !== null,
+    }),
+    close: () => {
+      closed = true
+      clearPoll()
+    },
+  }
+}
