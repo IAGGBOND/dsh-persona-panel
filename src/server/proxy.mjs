@@ -9,6 +9,7 @@ import {
   DEFAULT_PROXY_PORT_MAX,
   DEFAULT_PROXY_WS_CONNECT_TIMEOUT_MS,
   DEFAULT_PROXY_WS_IDLE_TIMEOUT_MS,
+  PROXY_AUTH_PLACEHOLDER_TOKEN,
 } from './constants.mjs'
 import {
   buildFrameAncestorsCsp,
@@ -21,6 +22,21 @@ import { readLocalPersonaConfig } from './config.mjs'
 import { injectGlassThemeHtml } from './boot-inject.mjs'
 import { extractSendTarget } from './telemetry.mjs'
 import { extractErrorCode, logWarn } from './logger.mjs'
+
+export function rewriteUpstreamPathWithToken(rawUrl, realToken) {
+  if (!realToken || typeof rawUrl !== 'string' || !rawUrl.includes('token=')) {
+    return rawUrl
+  }
+  try {
+    const parsed = new URL(rawUrl, 'http://127.0.0.1')
+    const current = parsed.searchParams.get('token')
+    if (current === PROXY_AUTH_PLACEHOLDER_TOKEN) {
+      parsed.searchParams.set('token', realToken)
+      return `${parsed.pathname}${parsed.search}`
+    }
+  } catch {}
+  return rawUrl
+}
 
 export function startGlassProxy(tracker = null, options = {}) {
   const readConfig = options.readConfig || readLocalPersonaConfig
@@ -119,11 +135,12 @@ export function startGlassProxy(tracker = null, options = {}) {
     }
 
     const requestFn = cfg.protocol === 'https:' ? https.request : http.request
+    const upstreamPath = rewriteUpstreamPathWithToken(req.url, cfg.token)
     const reqOptions = {
       hostname: cfg.host,
       port: cfg.port,
       method: req.method,
-      path: req.url,
+      path: upstreamPath,
       headers: reqHeaders,
     }
     if (cfg.protocol === 'https:' && options.tlsOptions) {
@@ -308,7 +325,8 @@ export function startGlassProxy(tracker = null, options = {}) {
     const onConnect = () => {
       upstream.setTimeout(wsIdleTimeoutMs)
       socket.setTimeout(wsIdleTimeoutMs)
-      const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`]
+      const upstreamWsPath = rewriteUpstreamPathWithToken(req.url, cfg.token)
+      const lines = [`${req.method} ${upstreamWsPath} HTTP/${req.httpVersion}`]
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
         const key = req.rawHeaders[i]
         const lower = key.toLowerCase()

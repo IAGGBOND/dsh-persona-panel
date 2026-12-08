@@ -14,6 +14,7 @@ export const DEFAULT_UPSTREAM_PORT = 18660
 export const DEFAULT_PROXY_PORT = 18661
 export const DEFAULT_PROXY_PORT_MAX = 18680
 export const DEFAULT_MACHINE_ID = hostname() || 'local'
+export const PROXY_AUTH_PLACEHOLDER_TOKEN = '__dsh_proxy_auth__'
 
 export const PERSONA_HUB_CONFIG = path.join(homedir(), '.persona', 'hub.json')
 export const TELEMETRY_DIR = path.join(homedir(), '.dsh', 'data', 'dsh-persona-panel')

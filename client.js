@@ -50,6 +50,8 @@ window.__ModuleLoader__.load({
         'tab.analytics': '统计',
         'action.reload': '刷新',
         'action.newChat': '新建对话',
+        'action.newDshChat': '新建 DSH 快问',
+        'action.newPersonaTask': '新建 Persona 长任务',
         'action.openExternal': '浏览器打开',
         'status.loading': '正在使用本机 Token 连接 Persona…',
         'offline.title': '未检测到本地 Persona 服务',
@@ -141,6 +143,8 @@ window.__ModuleLoader__.load({
         'tab.analytics': 'Stats',
         'action.reload': 'Reload',
         'action.newChat': 'New chat',
+        'action.newDshChat': 'New DSH quick chat',
+        'action.newPersonaTask': 'New Persona task',
         'action.openExternal': 'Open in browser',
         'status.loading': 'Connecting to Persona with local token…',
         'offline.title': 'Local Persona service not detected',
@@ -840,6 +844,13 @@ window.__ModuleLoader__.load({
 .dsh-unified-ws-iconbtn:hover {
   background: rgba(255, 255, 255, 0.1);
   color: rgba(241, 243, 247, 0.95);
+}
+.dsh-unified-ws-iconbtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.dsh-unified-ws-persona-btn {
+  color: rgba(164, 212, 255, 0.88);
 }
 .dsh-unified-ws-scroll {
   flex: 1 1 auto;
@@ -1695,6 +1706,7 @@ window.__ModuleLoader__.load({
         let activeCwd = ''
         let userNavigated = false
         const routeListeners = new Set()
+        const observedRouteListeners = new Set()
         const setSharedRoute = (nextPath, nextKey = '', nextCwd = '', opts = {}) => {
           if (opts?.userInitiated !== false) userNavigated = true
           activeRoute = nextPath
@@ -1702,6 +1714,12 @@ window.__ModuleLoader__.load({
           activeCwd = typeof nextCwd === 'string' ? nextCwd.trim() : ''
           saveRoute(nextPath)
           for (const listener of routeListeners) listener(nextPath, nextKey)
+        }
+        const notifyObservedRoute = (nextPath) => {
+          if (typeof nextPath !== 'string' || !nextPath.startsWith('/') || nextPath.startsWith('//')) return
+          activeRoute = nextPath
+          saveRoute(nextPath)
+          for (const listener of observedRouteListeners) listener(nextPath)
         }
         const openExternalSession = (routePath, key = '', cwd = '', opts = {}) => {
           setSharedRoute(routePath, key, cwd, opts)
@@ -2318,6 +2336,15 @@ window.__ModuleLoader__.load({
           const copiedTimerRef = React.useRef(null)
           const previewReqSeqRef = React.useRef(0)
           const previewAbortRef = React.useRef(null)
+          const frameReadyRef = React.useRef(false)
+          const pendingNavPathRef = React.useRef('')
+          const launchPathRef = React.useRef(iframeRoute)
+          const targetRef = React.useRef(null)
+          const iframeRouteRef = React.useRef(iframeRoute)
+          const observedRouteRef = React.useRef(observedRoute)
+          const routeRef = React.useRef(route)
+          const wakeProbeTimerRef = React.useRef(null)
+          const lastWakeProbeAtRef = React.useRef(0)
           const expectedProxyOrigin = React.useMemo(() => {
             if (!target?.url) return ''
             try {
@@ -2326,11 +2353,26 @@ window.__ModuleLoader__.load({
               return ''
             }
           }, [target?.url])
+          const expectedProxyOriginRef = React.useRef(expectedProxyOrigin)
+
+          targetRef.current = target
+          iframeRouteRef.current = iframeRoute
+          observedRouteRef.current = observedRoute
+          routeRef.current = route
+          expectedProxyOriginRef.current = expectedProxyOrigin
+
+          const clearWakeProbeTimer = React.useCallback(() => {
+            if (wakeProbeTimerRef.current !== null) {
+              window.clearTimeout(wakeProbeTimerRef.current)
+              wakeProbeTimerRef.current = null
+            }
+          }, [])
 
           React.useEffect(() => {
             mountedRef.current = true
             return () => {
               mountedRef.current = false
+              clearWakeProbeTimer()
               if (dragCleanupRef.current) {
                 dragCleanupRef.current()
                 dragCleanupRef.current = null
@@ -2346,7 +2388,54 @@ window.__ModuleLoader__.load({
                 previewAbortRef.current = null
               }
             }
+          }, [clearWakeProbeTimer])
+
+          const buildExternalUrlForPath = React.useCallback((externalBase, nextPath) => {
+            if (!externalBase) return ''
+            const cleanBase = externalBase.replace(/\/+$/, '')
+            const suffix = !nextPath || nextPath === '/' ? '' : nextPath
+            return `${cleanBase}${suffix}`
           }, [])
+
+          const triggerFrameRebuild = React.useCallback((nextPath) => {
+            const safePath = typeof nextPath === 'string' && nextPath.startsWith('/') && nextPath !== ANALYTICS_ROUTE
+              ? nextPath
+              : (observedRouteRef.current && observedRouteRef.current !== ANALYTICS_ROUTE ? observedRouteRef.current : '/')
+            frameReadyRef.current = false
+            pendingNavPathRef.current = ''
+            launchPathRef.current = safePath
+            setNonce(n => n + 1)
+          }, [])
+
+          const navigateIframe = React.useCallback((nextPath) => {
+            if (!nextPath || !nextPath.startsWith('/') || nextPath === ANALYTICS_ROUTE) return
+            const curTarget = targetRef.current
+            if (curTarget?.externalBase) {
+              const nextExtUrl = buildExternalUrlForPath(curTarget.externalBase, nextPath)
+              setTarget((prev) => (prev && prev.externalUrl !== nextExtUrl ? { ...prev, externalUrl: nextExtUrl } : prev))
+            }
+            const origin = expectedProxyOriginRef.current
+            const frameWin = iframeRef.current?.contentWindow
+            if (curTarget && curTarget.online !== false && curTarget.url && origin) {
+              if (frameWin && frameReadyRef.current) {
+                try {
+                  frameWin.postMessage({ type: 'dsh-persona-navigate', path: nextPath }, origin)
+                  pendingNavPathRef.current = ''
+                  return
+                } catch {
+                  triggerFrameRebuild(nextPath)
+                  return
+                }
+              }
+              pendingNavPathRef.current = nextPath
+              return
+            }
+            if (curTarget && curTarget.online === false) {
+              triggerFrameRebuild(nextPath)
+              return
+            }
+            pendingNavPathRef.current = nextPath
+          }, [buildExternalUrlForPath, triggerFrameRebuild])
 
           React.useEffect(() => {
             const onChange = (nextPath) => {
@@ -2354,13 +2443,14 @@ window.__ModuleLoader__.load({
               if (nextPath !== ANALYTICS_ROUTE) {
                 setIframeRoute(nextPath)
                 setObservedRoute(nextPath)
+                navigateIframe(nextPath)
               }
             }
             routeListeners.add(onChange)
             return () => {
               routeListeners.delete(onChange)
             }
-          }, [])
+          }, [navigateIframe])
 
           const openPreviewFile = React.useCallback(async (rawPath, line = null, endLine = null, baseCwd = '') => {
             const seq = ++previewReqSeqRef.current
@@ -2421,6 +2511,25 @@ window.__ModuleLoader__.load({
               if (!expectedProxyOrigin || ev.origin !== expectedProxyOrigin) return
               const msg = ev?.data
               if (!msg || typeof msg !== 'object') return
+              if (msg.type === 'dsh-persona-pong') {
+                frameReadyRef.current = true
+                clearWakeProbeTimer()
+                return
+              }
+              if (msg.type === 'dsh-persona-ready') {
+                frameReadyRef.current = true
+                clearWakeProbeTimer()
+                if (pendingNavPathRef.current) {
+                  const queued = pendingNavPathRef.current
+                  pendingNavPathRef.current = ''
+                  try {
+                    frameWin.postMessage({ type: 'dsh-persona-navigate', path: queued }, expectedProxyOrigin)
+                  } catch {
+                    triggerFrameRebuild(queued)
+                  }
+                }
+                return
+              }
               if (
                 msg.type === 'dsh-persona-route' &&
                 typeof msg.pathname === 'string' &&
@@ -2428,7 +2537,25 @@ window.__ModuleLoader__.load({
                 !msg.pathname.startsWith('//') &&
                 msg.pathname.length <= 2048
               ) {
-                setObservedRoute(msg.pathname)
+                frameReadyRef.current = true
+                const fullPath =
+                  typeof msg.path === 'string' &&
+                  msg.path.startsWith('/') &&
+                  !msg.path.startsWith('//') &&
+                  msg.path.length <= 2048
+                    ? msg.path
+                    : msg.pathname
+                setObservedRoute(fullPath)
+                setIframeRoute(fullPath)
+                if (routeRef.current !== ANALYTICS_ROUTE) {
+                  setRoute(fullPath)
+                }
+                const curTarget = targetRef.current
+                if (curTarget?.externalBase) {
+                  const nextExtUrl = buildExternalUrlForPath(curTarget.externalBase, fullPath)
+                  setTarget((prev) => (prev && prev.externalUrl !== nextExtUrl ? { ...prev, externalUrl: nextExtUrl } : prev))
+                }
+                notifyObservedRoute(fullPath)
                 return
               }
               if (msg.type !== 'dsh-persona-preview') return
@@ -2439,7 +2566,7 @@ window.__ModuleLoader__.load({
             }
             window.addEventListener('message', onMessage)
             return () => window.removeEventListener('message', onMessage)
-          }, [openPreviewFile, expectedProxyOrigin])
+          }, [openPreviewFile, expectedProxyOrigin, clearWakeProbeTimer, triggerFrameRebuild, buildExternalUrlForPath])
 
           const isAnalyticsRoute = route === ANALYTICS_ROUTE
           const isTelemetryLive = Boolean(!isAnalyticsRoute && telemetry?.hasSession && (telemetry.status === 'working' || telemetry.turn?.live))
@@ -2614,23 +2741,27 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             let active = true
             const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+            const initialPath = launchPathRef.current || '/'
+            frameReadyRef.current = false
             const load = async () => {
               try {
                 const res = await fetch(LAUNCH_PATH, {
                   method: 'POST',
                   credentials: 'same-origin',
                   headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ path: iframeRoute }),
+                  body: JSON.stringify({ path: initialPath }),
                   signal: controller?.signal,
                 })
                 if (!res.ok) throw new Error(`HTTP ${res.status}`)
                 const data = await res.json()
                 if (active && typeof data?.url === 'string') {
+                  const extBase = data.upstreamBase || data.baseUrl || ''
                   setTarget({
                     url: data.url,
                     externalUrl: data.externalUrl || data.url,
+                    externalBase: extBase,
                     online: data.online !== false,
-                    upstreamBase: data.upstreamBase || data.baseUrl || '',
+                    upstreamBase: extBase,
                   })
                   return
                 }
@@ -2638,7 +2769,7 @@ window.__ModuleLoader__.load({
                 if (err?.name === 'AbortError') return
               }
               if (active) {
-                setTarget({ url: '', externalUrl: '', online: false, upstreamBase: '' })
+                setTarget({ url: '', externalUrl: '', externalBase: '', online: false, upstreamBase: '' })
               }
             }
             void load()
@@ -2650,9 +2781,106 @@ window.__ModuleLoader__.load({
                 } catch {}
               }
             }
-          }, [iframeRoute, nonce])
+          }, [nonce])
+
+          React.useEffect(() => {
+            let wakeController = null
+            const probeAndReconnect = async () => {
+              if (!mountedRef.current) return
+              const now = Date.now()
+              if (now - lastWakeProbeAtRef.current < 2000) return
+              lastWakeProbeAtRef.current = now
+              if (wakeController) {
+                try {
+                  wakeController.abort()
+                } catch {}
+              }
+              wakeController = typeof AbortController !== 'undefined' ? new AbortController() : null
+              const resumePath = observedRouteRef.current && observedRouteRef.current !== ANALYTICS_ROUTE
+                ? observedRouteRef.current
+                : (iframeRouteRef.current || '/')
+              try {
+                const res = await fetch(LAUNCH_PATH, {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ path: resumePath }),
+                  signal: wakeController?.signal,
+                })
+                if (!res.ok) throw new Error(`HTTP ${res.status}`)
+                const data = await res.json()
+                if (!mountedRef.current) return
+                if (data?.online === false || typeof data?.url !== 'string') {
+                  setTarget((prev) => ({
+                    url: prev?.url || '',
+                    externalUrl: prev?.externalUrl || '',
+                    externalBase: prev?.externalBase || data?.upstreamBase || data?.baseUrl || '',
+                    online: false,
+                    upstreamBase: data?.upstreamBase || data?.baseUrl || prev?.upstreamBase || '',
+                  }))
+                  return
+                }
+                let nextOrigin = ''
+                try {
+                  nextOrigin = new URL(data.url).origin
+                } catch {}
+                const curTarget = targetRef.current
+                const curOrigin = expectedProxyOriginRef.current
+                if (!curTarget || curTarget.online === false || !curTarget.url || (nextOrigin && nextOrigin !== curOrigin)) {
+                  triggerFrameRebuild(resumePath)
+                  return
+                }
+                const frameWin = iframeRef.current?.contentWindow
+                if (!frameWin || !curOrigin || !frameReadyRef.current) {
+                  triggerFrameRebuild(resumePath)
+                  return
+                }
+                clearWakeProbeTimer()
+                wakeProbeTimerRef.current = window.setTimeout(() => {
+                  wakeProbeTimerRef.current = null
+                  if (mountedRef.current) {
+                    triggerFrameRebuild(resumePath)
+                  }
+                }, 2500)
+                try {
+                  frameWin.postMessage({ type: 'dsh-persona-ping' }, curOrigin)
+                } catch {
+                  clearWakeProbeTimer()
+                  triggerFrameRebuild(resumePath)
+                }
+              } catch (err) {
+                if (err?.name === 'AbortError' || !mountedRef.current) return
+                setTarget((prev) => (prev ? { ...prev, online: false } : { url: '', externalUrl: '', externalBase: '', online: false, upstreamBase: '' }))
+              }
+            }
+            const onOnline = () => {
+              void probeAndReconnect()
+            }
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+                void probeAndReconnect()
+              }
+            }
+            window.addEventListener('online', onOnline)
+            if (typeof document !== 'undefined') {
+              document.addEventListener('visibilitychange', onVisibility)
+            }
+            return () => {
+              clearWakeProbeTimer()
+              window.removeEventListener('online', onOnline)
+              if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibility)
+              }
+              if (wakeController) {
+                try {
+                  wakeController.abort()
+                } catch {}
+              }
+            }
+          }, [clearWakeProbeTimer, triggerFrameRebuild])
 
           const handleReload = () => {
+            let reloadPath = iframeRoute
             if (
               !isAnalyticsRoute &&
               observedRoute &&
@@ -2660,12 +2888,29 @@ window.__ModuleLoader__.load({
               observedRoute !== ANALYTICS_ROUTE &&
               observedRoute !== iframeRoute
             ) {
+              reloadPath = observedRoute
               setRoute(observedRoute)
               setIframeRoute(observedRoute)
               saveRoute(observedRoute)
             }
-            setNonce(n => n + 1)
+            triggerFrameRebuild(reloadPath)
           }
+
+          const handleIframeLoad = React.useCallback(() => {
+            if (!pendingNavPathRef.current) return
+            const frameWin = iframeRef.current?.contentWindow
+            const origin = expectedProxyOriginRef.current
+            if (frameWin && origin) {
+              const queued = pendingNavPathRef.current
+              pendingNavPathRef.current = ''
+              frameReadyRef.current = true
+              try {
+                frameWin.postMessage({ type: 'dsh-persona-navigate', path: queued }, origin)
+              } catch {
+                triggerFrameRebuild(queued)
+              }
+            }
+          }, [triggerFrameRebuild])
 
           const activeTabPath = activeTab?.path || ''
           const handlePreviewMdLink = React.useCallback((href) => {
@@ -2828,12 +3073,13 @@ window.__ModuleLoader__.load({
                   target.url &&
                   h('iframe', {
                     ref: iframeRef,
-                    key: `${target.url}#${nonce}`,
+                    key: `persona-frame-${nonce}`,
                     className: 'dsh-persona-panel-frame',
                     'data-dragging': dragging ? 'true' : 'false',
                     'aria-hidden': isAnalyticsRoute ? 'true' : undefined,
                     style: { display: isAnalyticsRoute ? 'none' : undefined },
                     src: target.url,
+                    onLoad: handleIframeLoad,
                     title: t('panel.title'),
                     referrerPolicy: 'no-referrer',
                     allow: 'clipboard-read; clipboard-write; fullscreen',
@@ -3004,6 +3250,39 @@ window.__ModuleLoader__.load({
             }
           }, [])
 
+          const extListRef = React.useRef(extList)
+          const extArchivedRef = React.useRef(extArchived)
+          extListRef.current = extList
+          extArchivedRef.current = extArchived
+
+          React.useEffect(() => {
+            const onObserved = (nextPath) => {
+              if (!nextPath || typeof nextPath !== 'string') return
+              const pathnameOnly = nextPath.split('?')[0]
+              if (pathnameOnly === '/') {
+                activeKey = 'persona:main'
+                setSelectedKey('persona:main')
+                return
+              }
+              if (pathnameOnly === '/j/new' || pathnameOnly === '/persona/new') {
+                activeKey = 'persona:new'
+                setSelectedKey('persona:new')
+                return
+              }
+              const pool = [...extListRef.current, ...extArchivedRef.current]
+              const matched = pool.find(item => item.route === nextPath || item.route === pathnameOnly)
+              if (matched) {
+                activeKey = matched.key
+                activeCwd = matched.cwd || ''
+                setSelectedKey(matched.key)
+              }
+            }
+            observedRouteListeners.add(onObserved)
+            return () => {
+              observedRouteListeners.delete(onObserved)
+            }
+          }, [])
+
           const [defaultMachineId, setDefaultMachineId] = React.useState('')
 
           const mapExt = (s, archived, fallbackMachineId = '') => {
@@ -3087,15 +3366,21 @@ window.__ModuleLoader__.load({
                 startPolling()
               }
             }
+            const onOnline = () => {
+              void loadExternal({ includeArchived: showArchived })
+              startPolling()
+            }
             if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
               void loadExternal({ includeArchived: showArchived })
               startPolling()
             }
+            window.addEventListener('online', onOnline)
             if (typeof document !== 'undefined') {
               document.addEventListener('visibilitychange', onVisibility)
             }
             return () => {
               stopPolling()
+              window.removeEventListener('online', onOnline)
               if (typeof document !== 'undefined') {
                 document.removeEventListener('visibilitychange', onVisibility)
               }
@@ -3222,12 +3507,13 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const handleNew = () => {
-            if (offline || effectiveSource === 'dsh') {
-              nav.startDshSession()
-            } else {
-              openExternalSession('/j/new', 'persona:new')
-            }
+          const handleNewDsh = () => {
+            nav.startDshSession()
+          }
+
+          const handleNewPersonaTask = () => {
+            if (offline) return
+            openExternalSession('/j/new', 'persona:new')
           }
 
           return h(
@@ -3287,10 +3573,23 @@ window.__ModuleLoader__.load({
                   {
                     type: 'button',
                     className: 'dsh-unified-ws-iconbtn',
-                    onClick: handleNew,
-                    title: t('action.newChat'),
+                    onClick: handleNewDsh,
+                    title: t('action.newDshChat'),
+                    'aria-label': t('action.newDshChat'),
                   },
                   '+',
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-unified-ws-iconbtn dsh-unified-ws-persona-btn',
+                    disabled: offline,
+                    onClick: handleNewPersonaTask,
+                    title: t('action.newPersonaTask'),
+                    'aria-label': t('action.newPersonaTask'),
+                  },
+                  '✦',
                 ),
                 h(
                   'button',
