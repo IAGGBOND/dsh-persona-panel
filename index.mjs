@@ -5,7 +5,7 @@ import tls from 'node:tls'
 import path from 'node:path'
 import { homedir, hostname } from 'node:os'
 import { realpathSync } from 'node:fs'
-import { appendFile, mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, realpath, rename, stat } from 'node:fs/promises'
 
 export const name = 'dsh-persona-panel-host'
 export const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
@@ -17,6 +17,8 @@ export const ANALYTICS_PATH = '/api/dsh-persona-panel/analytics'
 
 const DEFAULT_UPSTREAM_HOST = '127.0.0.1'
 const DEFAULT_UPSTREAM_PORT = 18660
+const DEFAULT_PROXY_PORT = 18661
+const DEFAULT_PROXY_PORT_MAX = 18680
 const DEFAULT_MACHINE_ID = hostname() || 'local'
 const PERSONA_HUB_CONFIG = path.join(homedir(), '.persona', 'hub.json')
 const TELEMETRY_DIR = path.join(homedir(), '.dsh', 'data', 'dsh-persona-panel')
@@ -24,6 +26,17 @@ const TELEMETRY_FILE = path.join(TELEMETRY_DIR, 'telemetry.jsonl')
 const DSH_LEDGER_FILE = path.join(homedir(), '.dsh', 'data', 'dsh-home', 'ledger.json')
 const MAX_TEXT_BYTES = 1024 * 1024
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+const DEFAULT_GHOST_GRACE_MS = 30_000
+const DEFAULT_MAX_SNAPSHOTS = 500
+const DEFAULT_MAX_LAST_TURNS = 500
+const DEFAULT_SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000
+const DEFAULT_MAX_TELEMETRY_BYTES = 5 * 1024 * 1024
+const DEFAULT_MAX_PROXY_HTML_BYTES = 5 * 1024 * 1024
+const DEFAULT_PROXY_HTTP_TIMEOUT_MS = 30_000
+const DEFAULT_PROXY_WS_CONNECT_TIMEOUT_MS = 15_000
+const DEFAULT_PROXY_WS_IDLE_TIMEOUT_MS = 300_000
+const DEFAULT_HUB_CONFIG_CACHE_TTL_MS = 2_000
+const MAX_PARSE_CACHE_ENTRIES = 32
 const IMAGE_MIME = new Map([
   ['.png', 'image/png'],
   ['.jpg', 'image/jpeg'],
@@ -47,7 +60,7 @@ export function normalizeHttpOrigin(raw) {
 
 export function buildDarkBootScript(parentOrigin = '') {
   const safeOrigin = normalizeHttpOrigin(parentOrigin)
-  return `<script>(function(){try{var TARGET_ORIGIN=${JSON.stringify(safeOrigin)};function postToParent(msg){if(!TARGET_ORIGIN||!window.parent||window.parent===window)return false;try{window.parent.postMessage(msg,TARGET_ORIGIN);return true;}catch{return false;}}localStorage.setItem("persona.theme","dark");localStorage.removeItem("persona.surface-style");var d=document.documentElement;d.classList.add("dark");delete d.dataset.surfaceStyle;delete d.dataset.desktopGlass;function applyGlassVars(){var s=d.style;var vars=[["color-scheme","dark"],["background","transparent"],["background-color","transparent"],["--page","transparent"],["--canvas","transparent"],["--tone-page","transparent"],["--tone-canvas","transparent"],["--startup-light-canvas","transparent"],["--startup-dark-canvas","transparent"],["--surface","rgba(18, 20, 26, 0.34)"],["--inset","rgba(14, 16, 22, 0.26)"],["--field","rgba(18, 20, 26, 0.46)"],["--hover","rgba(255, 255, 255, 0.08)"],["--hover-2","rgba(255, 255, 255, 0.13)"],["--line","rgba(255, 255, 255, 0.11)"],["--line-strong","rgba(255, 255, 255, 0.18)"],["--sidebar-group-bg","rgba(16, 18, 24, 0.28)"],["--stripe-bg","rgba(18, 20, 26, 0.32)"],["--ink","rgba(241, 243, 247, 0.94)"],["--ink-2","rgba(224, 229, 238, 0.78)"],["--ink-3","rgba(206, 213, 226, 0.6)"]];for(var i=0;i<vars.length;i++)s.setProperty(vars[i][0],vars[i][1],"important");}applyGlassVars();function syncSidebar(){var p=location.pathname||"/";var hide=p.startsWith("/s/")||p.startsWith("/t/");d.dataset.dshHideSidebar=hide?"1":"0";postToParent({type:"dsh-persona-route",pathname:p});}syncSidebar();["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(){var r=orig.apply(this,arguments);syncSidebar();applyGlassVars();return r;};}});addEventListener("popstate",function(){syncSidebar();applyGlassVars();});addEventListener("DOMContentLoaded",applyGlassVars);var FILE_EXT_RE=/\\.(md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|json|jsonc|yml|yaml|toml|ini|conf|cfg|css|scss|less|html|htm|xml|svg|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|sh|zsh|bash|fish|sql|graphql|proto|tf|vue|svelte|csv|log|png|jpg|jpeg|webp|gif|avif)$/i;var NAMED_FILE_RE=/^(?:Makefile|Dockerfile|Containerfile|Jenkinsfile|Procfile|README|LICENSE|CHANGELOG|AGENTS\\.md|CLAUDE\\.md|\\.[A-Za-z0-9_.-]+)$/i;function stripLineRange(text){var line=null,endLine=null;var hm=text.match(/^(.*?)#L(\\d+)(?:-L?(\\d+))?$/i);if(hm){text=hm[1];line=Number(hm[2]);endLine=hm[3]?Number(hm[3]):line;}else{var cm=text.match(/^(.*?):(\\d+)(?:-(\\d+))?(?::\\d+)?$/);if(cm){text=cm[1];line=Number(cm[2]);endLine=cm[3]?Number(cm[3]):line;}}return{text:text,line:line,endLine:endLine};}function parseHref(href,labelText){if(!href||typeof href!=="string")return null;var raw=href.trim();if(!raw||raw==="#"||/^javascript:/i.test(raw)||/^mailto:/i.test(raw))return null;if(raw.startsWith("file://")){try{var fu=new URL(raw);var fp=decodeURIComponent(fu.pathname);var hm=(fu.hash||"").match(/^#L(\\d+)(?:-L?(\\d+))?$/i);var l=hm?Number(hm[1]):null,el=hm?(hm[2]?Number(hm[2]):l):null;return fp?{path:fp,line:l,endLine:el,cwd:""}:null;}catch{return null;}}try{var u=new URL(raw,location.origin);if(u.pathname.indexOf("/file/download")>=0||u.pathname.indexOf("/file/raw")>=0){var qp=u.searchParams.get("path")||"";var qcwd=u.searchParams.get("cwd")||"";if(qp){var fromLbl=stripLineRange(String(labelText||"").trim());return{path:qp,cwd:qcwd,line:fromLbl.line,endLine:fromLbl.endLine};}}}catch{}if(/^https?:\\/\\//i.test(raw))return null;return parseTextPath(raw);}function parseTextPath(raw){if(!raw||typeof raw!=="string")return null;var text=raw.trim().replace(/^["'\`(\\[<]+|["'\`)\\]>,.;:]+$/g,"");if(!text||text.length>512||/[\\r\\n]/.test(text))return null;if(/^https?:\\/\\//i.test(text)||/^mailto:/i.test(text))return null;var parsed=stripLineRange(text);text=parsed.text;if(!text)return null;var base=text.split(/[\\/]/).pop()||text;var looksLikePath=text.startsWith("/")||text.startsWith("~/")||text.startsWith("./")||text.startsWith("../")||/^[A-Za-z]:[\\/]/.test(text)||(/[\\/]/.test(text)&&!/\\s{2,}/.test(text));var looksLikeFile=FILE_EXT_RE.test(base)||NAMED_FILE_RE.test(base);if(!looksLikeFile&&!(looksLikePath&&text.startsWith("/")))return null;if(!looksLikePath&&/\\s/.test(text))return null;return{path:text,cwd:"",line:parsed.line,endLine:parsed.endLine};}function emitPreview(spec){if(!spec||!spec.path)return false;return postToParent({type:"dsh-persona-preview",path:spec.path,cwd:spec.cwd||"",line:spec.line||null,endLine:spec.endLine||null});}document.addEventListener("click",function(ev){if(ev.defaultPrevented||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button!==0)return;var target=ev.target&&ev.target.nodeType===1?ev.target:ev.target&&ev.target.parentElement;if(!target)return;if(target.closest("input,textarea,select,[contenteditable=true]"))return;var link=target.closest("a");if(link){var href=link.getAttribute("href")||"";var hint=link.getAttribute("title")||link.getAttribute("aria-label")||link.textContent||"";var spec=parseHref(href,hint)||(!href?parseTextPath(hint)||parseTextPath(link.textContent||""):null);if(spec&&emitPreview(spec)){ev.preventDefault();ev.stopPropagation();return;}}var refBtn=target.closest("button.inline-reference,.inline-reference");if(refBtn){var rHint=refBtn.getAttribute("data-path")||refBtn.getAttribute("title")||refBtn.getAttribute("aria-label")||refBtn.textContent||"";var rSpec=parseTextPath(rHint);if(rSpec&&emitPreview(rSpec)){ev.preventDefault();ev.stopPropagation();return;}}var code=target.closest("code");if(code&&!code.closest("pre")){var cSpec=parseTextPath(code.textContent||"");if(cSpec&&emitPreview(cSpec)){ev.preventDefault();ev.stopPropagation();return;}}},true);}catch{}})();</script>`
+  return `<script>(function(){try{var TARGET_ORIGIN=${JSON.stringify(safeOrigin)};function postToParent(msg){if(!TARGET_ORIGIN||!window.parent||window.parent===window)return false;try{window.parent.postMessage(msg,TARGET_ORIGIN);return true;}catch{return false;}}localStorage.setItem("persona.theme","dark");localStorage.removeItem("persona.surface-style");var d=document.documentElement;d.classList.add("dark");delete d.dataset.surfaceStyle;delete d.dataset.desktopGlass;function applyGlassVars(){var s=d.style;var vars=[["color-scheme","dark"],["background","transparent"],["background-color","transparent"],["--page","transparent"],["--canvas","transparent"],["--tone-page","transparent"],["--tone-canvas","transparent"],["--startup-light-canvas","transparent"],["--startup-dark-canvas","transparent"],["--surface","rgba(18, 20, 26, 0.34)"],["--inset","rgba(14, 16, 22, 0.26)"],["--field","rgba(18, 20, 26, 0.46)"],["--hover","rgba(255, 255, 255, 0.08)"],["--hover-2","rgba(255, 255, 255, 0.13)"],["--line","rgba(255, 255, 255, 0.11)"],["--line-strong","rgba(255, 255, 255, 0.18)"],["--sidebar-group-bg","rgba(16, 18, 24, 0.28)"],["--stripe-bg","rgba(18, 20, 26, 0.32)"],["--ink","rgba(241, 243, 247, 0.94)"],["--ink-2","rgba(224, 229, 238, 0.78)"],["--ink-3","rgba(206, 213, 226, 0.6)"]];for(var i=0;i<vars.length;i++)s.setProperty(vars[i][0],vars[i][1],"important");}applyGlassVars();function syncSidebar(){var p=location.pathname||"/";var hide=p.startsWith("/s/")||p.startsWith("/t/");d.dataset.dshHideSidebar=hide?"1":"0";postToParent({type:"dsh-persona-route",pathname:p});}syncSidebar();["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(){var r=orig.apply(this,arguments);syncSidebar();applyGlassVars();return r;};}});addEventListener("popstate",function(){syncSidebar();applyGlassVars();});addEventListener("DOMContentLoaded",applyGlassVars);var FILE_EXT_RE=/\\.(md|mdx|txt|ts|tsx|js|jsx|mjs|cjs|json|jsonc|yml|yaml|toml|ini|conf|cfg|css|scss|less|html|htm|xml|svg|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|sh|zsh|bash|fish|sql|graphql|proto|tf|vue|svelte|csv|log|png|jpg|jpeg|webp|gif|avif)$/i;var NAMED_FILE_RE=/^(?:Makefile|Dockerfile|Containerfile|Jenkinsfile|Procfile|README|LICENSE|CHANGELOG|AGENTS\\.md|CLAUDE\\.md|\\.[A-Za-z0-9_.-]+)$/i;var PERSONA_ROUTE_RE=/^\\/(?:$|a(?:\\/|$)|s\\/|t\\/|j\\/|inbox(?:\\/|$)|todos?(?:\\/|$)|persona(?:\\/|$)|settings?(?:\\/|$)|terminal(?:\\/|$)|api\\/|assets\\/|static\\/|login(?:\\/|$)|auth(?:\\/|$)|__analytics__(?:\\/|$))/i;var LOCAL_ABS_PREFIX_RE=/^\\/(?:Users|home|tmp|var|opt|etc|Volumes|private|mnt|srv|workspace|workspaces|root|Applications|Library)\\//;function stripLineRange(text){var line=null,endLine=null;var hm=text.match(/^(.*?)#L(\\d+)(?:-L?(\\d+))?$/i);if(hm){text=hm[1];line=Number(hm[2]);endLine=hm[3]?Number(hm[3]):line;}else{var cm=text.match(/^(.*?):(\\d+)(?:-(\\d+))?(?::\\d+)?$/);if(cm){text=cm[1];line=Number(cm[2]);endLine=cm[3]?Number(cm[3]):line;}}return{text:text,line:line,endLine:endLine};}function hasFileShape(p){var base=p.split(/[\\/]/).pop()||p;return FILE_EXT_RE.test(base)||NAMED_FILE_RE.test(base);}function parseHref(href,labelText){if(!href||typeof href!=="string")return null;var raw=href.trim();if(!raw||raw.startsWith("#")||/^(?:javascript|mailto|tel|data|blob):/i.test(raw))return null;if(/^file:\\/\\//i.test(raw)){try{var fu=new URL(raw);var fp=decodeURIComponent(fu.pathname);if(/^\\/[A-Za-z]:\\//.test(fp))fp=fp.slice(1);var hm=(fu.hash||"").match(/^#L(\\d+)(?:-L?(\\d+))?$/i);var l=hm?Number(hm[1]):null,el=hm?(hm[2]?Number(hm[2]):l):null;return fp?{path:fp,line:l,endLine:el,cwd:""}:null;}catch{return null;}}try{var u=new URL(raw,location.origin);if(u.pathname.indexOf("/file/download")>=0||u.pathname.indexOf("/file/raw")>=0){var qp=u.searchParams.get("path")||"";var qcwd=u.searchParams.get("cwd")||"";if(qp){var fromLbl=stripLineRange(String(labelText||"").trim());return{path:qp,cwd:qcwd,line:fromLbl.line,endLine:fromLbl.endLine};}}if(/^https?:\\/\\//i.test(raw))return null;if(raw.startsWith("/")){if(PERSONA_ROUTE_RE.test(u.pathname))return null;var stripped=stripLineRange(raw);var pathOnly=stripped.text.split("?")[0];if(!hasFileShape(pathOnly)&&!LOCAL_ABS_PREFIX_RE.test(pathOnly))return null;if(!hasFileShape(pathOnly))return null;return{path:pathOnly,cwd:"",line:stripped.line,endLine:stripped.endLine};}}catch{}if(/^https?:\\/\\//i.test(raw))return null;return parseTextPath(raw);}function parseTextPath(raw){if(!raw||typeof raw!=="string")return null;var text=raw.trim().replace(/^["'\`(\\[<]+|["'\`)\\]>,.;:]+$/g,"");if(!text||text.length>512||/[\\r\\n]/.test(text))return null;if(text.startsWith("#")||/^(?:https?:|mailto:|tel:|javascript:|data:|blob:)/i.test(text))return null;var parsed=stripLineRange(text);text=parsed.text;if(!text)return null;if(text.startsWith("/")&&PERSONA_ROUTE_RE.test(text))return null;var looksLikePath=text.startsWith("/")||text.startsWith("~/")||text.startsWith("./")||text.startsWith("../")||/^[A-Za-z]:[\\/]/.test(text)||(/[\\/]/.test(text)&&!/\\s{2,}/.test(text));var looksLikeFile=hasFileShape(text);if(!looksLikeFile&&!(text.startsWith("/")&&LOCAL_ABS_PREFIX_RE.test(text)))return null;if(!looksLikePath&&/\\s/.test(text))return null;return{path:text,cwd:"",line:parsed.line,endLine:parsed.endLine};}function emitPreview(spec){if(!spec||!spec.path)return false;return postToParent({type:"dsh-persona-preview",path:spec.path,cwd:spec.cwd||"",line:spec.line||null,endLine:spec.endLine||null});}document.addEventListener("click",function(ev){if(ev.defaultPrevented||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button!==0)return;var target=ev.target&&ev.target.nodeType===1?ev.target:ev.target&&ev.target.parentElement;if(!target)return;if(target.closest("input,textarea,select,[contenteditable=true]"))return;var link=target.closest("a");if(link){var href=link.getAttribute("href")||"";var hint=link.getAttribute("title")||link.getAttribute("aria-label")||link.textContent||"";var spec=parseHref(href,hint)||(!href?parseTextPath(hint)||parseTextPath(link.textContent||""):null);if(spec&&emitPreview(spec)){ev.preventDefault();ev.stopPropagation();return;}}var refBtn=target.closest("button.inline-reference,.inline-reference");if(refBtn){var rHint=refBtn.getAttribute("data-path")||refBtn.getAttribute("title")||refBtn.getAttribute("aria-label")||refBtn.textContent||"";var rSpec=parseTextPath(rHint);if(rSpec&&emitPreview(rSpec)){ev.preventDefault();ev.stopPropagation();return;}}var code=target.closest("code");if(code&&!code.closest("pre")){var cSpec=parseTextPath(code.textContent||"");if(cSpec&&emitPreview(cSpec)){ev.preventDefault();ev.stopPropagation();return;}}},true);}catch{}})();</script>`
 }
 
 const GLASS_THEME_INJECT = `<style id="dsh-persona-glass-theme">
@@ -263,9 +276,23 @@ function parseListenAddress(listen) {
   return { host, port: portNum }
 }
 
+const hubConfigCache = new Map()
+
+export function clearPersonaConfigCache() {
+  hubConfigCache.clear()
+}
+
 export async function readLocalPersonaConfig(options = {}) {
   const env = options.env || process.env
   const configPath = options.configPath || PERSONA_HUB_CONFIG
+  const statImpl = options.statImpl || stat
+  const readFileImpl = options.readFileImpl || readFile
+  const bypassCache = options.bypassCache === true
+  const cacheTtlMs = typeof options.cacheTtlMs === 'number' && options.cacheTtlMs >= 0
+    ? options.cacheTtlMs
+    : DEFAULT_HUB_CONFIG_CACHE_TTL_MS
+  const now = typeof options.now === 'number' ? options.now : Date.now()
+
   let protocol = 'http:'
   let host = DEFAULT_UPSTREAM_HOST
   let port = DEFAULT_UPSTREAM_PORT
@@ -273,8 +300,32 @@ export async function readLocalPersonaConfig(options = {}) {
   let remoteBlocked = false
 
   try {
-    const raw = await readFile(configPath, 'utf8')
-    const parsed = JSON.parse(raw)
+    let parsed = null
+    const cached = !bypassCache ? hubConfigCache.get(configPath) : null
+    if (cached && cacheTtlMs > 0 && now - cached.checkedAt < cacheTtlMs) {
+      parsed = cached.parsed
+    } else {
+      const info = await statImpl(configPath)
+      if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+        cached.checkedAt = now
+        parsed = cached.parsed
+      } else {
+        const raw = await readFileImpl(configPath, 'utf8')
+        parsed = JSON.parse(raw)
+        if (!bypassCache) {
+          if (hubConfigCache.size >= MAX_PARSE_CACHE_ENTRIES && !hubConfigCache.has(configPath)) {
+            const firstKey = hubConfigCache.keys().next().value
+            if (firstKey !== undefined) hubConfigCache.delete(firstKey)
+          }
+          hubConfigCache.set(configPath, {
+            mtimeMs: info.mtimeMs,
+            size: info.size,
+            checkedAt: now,
+            parsed,
+          })
+        }
+      }
+    }
     if (typeof parsed?.token === 'string' && parsed.token.trim()) {
       token = parsed.token.trim()
     }
@@ -283,7 +334,9 @@ export async function readLocalPersonaConfig(options = {}) {
       host = listen.host
       port = listen.port
     }
-  } catch {}
+  } catch {
+    if (!bypassCache) hubConfigCache.delete(configPath)
+  }
 
   const envUrl = typeof env.PERSONA_URL === 'string' ? env.PERSONA_URL.trim() : ''
   if (envUrl) {
@@ -393,10 +446,52 @@ export function extractSendTarget(method, rawUrl) {
   return null
 }
 
+function pruneMapByTtlAndCap(map, maxEntries, ttlMs, now, getTs, protectedKeys = null) {
+  if (ttlMs > 0) {
+    for (const [k, v] of map.entries()) {
+      if (protectedKeys && protectedKeys.has(k)) continue
+      const ts = Number(getTs(v)) || 0
+      if (ts > 0 && now - ts > ttlMs) {
+        map.delete(k)
+      }
+    }
+  }
+  if (maxEntries > 0 && map.size > maxEntries) {
+    const entries = []
+    for (const [k, v] of map.entries()) {
+      if (protectedKeys && protectedKeys.has(k)) continue
+      entries.push([k, Number(getTs(v)) || 0])
+    }
+    entries.sort((a, b) => a[1] - b[1])
+    let toRemove = map.size - maxEntries
+    for (const [k] of entries) {
+      if (toRemove <= 0) break
+      map.delete(k)
+      toRemove -= 1
+    }
+  }
+}
+
 export function createTelemetryTracker(options = {}) {
   const telemetryFile = options.telemetryFile || TELEMETRY_FILE
   const telemetryDir = path.dirname(telemetryFile)
   const fetchRaw = options.fetchRaw || fetchRawPersonaSessions
+  const ghostGraceMs = typeof options.ghostGraceMs === 'number' && options.ghostGraceMs >= 0
+    ? options.ghostGraceMs
+    : DEFAULT_GHOST_GRACE_MS
+  const maxSnapshots = typeof options.maxSnapshots === 'number' && options.maxSnapshots > 0
+    ? options.maxSnapshots
+    : DEFAULT_MAX_SNAPSHOTS
+  const maxLastTurns = typeof options.maxLastTurns === 'number' && options.maxLastTurns > 0
+    ? options.maxLastTurns
+    : DEFAULT_MAX_LAST_TURNS
+  const snapshotTtlMs = typeof options.snapshotTtlMs === 'number' && options.snapshotTtlMs >= 0
+    ? options.snapshotTtlMs
+    : DEFAULT_SNAPSHOT_TTL_MS
+  const maxTelemetryBytes = typeof options.maxTelemetryBytes === 'number' && options.maxTelemetryBytes > 0
+    ? options.maxTelemetryBytes
+    : DEFAULT_MAX_TELEMETRY_BYTES
+
   const snapshots = new Map()
   const activeTurns = new Map()
   const lastTurnBySession = new Map()
@@ -406,11 +501,12 @@ export function createTelemetryTracker(options = {}) {
   let polling = false
   let closed = false
   let lastFetchAt = 0
+  let persistChain = Promise.resolve()
 
   async function loadPersistedHistory() {
     try {
       const content = await readFile(telemetryFile, 'utf8')
-      const lines = content.trim().split('\n').slice(-200)
+      const lines = content.trim().split('\n').slice(-Math.min(maxLastTurns, 200))
       for (const line of lines) {
         if (!line.trim()) continue
         try {
@@ -421,14 +517,27 @@ export function createTelemetryTracker(options = {}) {
           }
         } catch {}
       }
+      const protectedTurnKeys = new Set(['__main__'])
+      if (mainSessionId) protectedTurnKeys.add(mainSessionId)
+      pruneMapByTtlAndCap(lastTurnBySession, maxLastTurns, 0, Date.now(), r => r?.ts || 0, protectedTurnKeys)
     } catch {}
   }
 
-  async function persistTurn(record) {
-    try {
-      await mkdir(telemetryDir, { recursive: true })
-      await appendFile(telemetryFile, `${JSON.stringify(record)}\n`, 'utf8')
-    } catch {}
+  function persistTurn(record) {
+    const task = persistChain.then(async () => {
+      try {
+        await mkdir(telemetryDir, { recursive: true })
+        try {
+          const info = await stat(telemetryFile)
+          if (info.size >= maxTelemetryBytes) {
+            await rename(telemetryFile, `${telemetryFile}.1`)
+          }
+        } catch {}
+        await appendFile(telemetryFile, `${JSON.stringify(record)}\n`, 'utf8')
+      } catch {}
+    })
+    persistChain = task.catch(() => {})
+    return task
   }
 
   function clearPoll() {
@@ -459,6 +568,38 @@ export function createTelemetryTracker(options = {}) {
       baselineText: snap ? snap.lastText : null,
     })
     schedulePoll(500)
+  }
+
+  function finalizeTurn(sessionId, turn, snap, now, ghostClosed = false) {
+    const tEnd = now
+    const totalMs = Math.max(1, tEnd - turn.t0)
+    const outputTokens = snap ? snap.outputTokens : turn.startTokens
+    const deltaTokens = Math.max(0, outputTokens - turn.startTokens)
+    const decodeMs = turn.t1 !== null ? Math.max(1, tEnd - turn.t1) : totalMs
+    const tokPerSec = deltaTokens > 0 ? Number((deltaTokens / (decodeMs / 1000)).toFixed(1)) : null
+    const record = {
+      ts: tEnd,
+      source: turn.source || snap?.source || 'persona',
+      sessionId,
+      machineId: snap?.machineId || turn.machineId || DEFAULT_MACHINE_ID,
+      title: snap?.title || turn.title || sessionId.slice(0, 20),
+      model: snap?.model || turn.model || '',
+      isMain: Boolean(snap?.isMain || turn.isMain),
+      ttftMs: turn.ttftMs,
+      totalMs,
+      decodeMs,
+      deltaTokens,
+      tokPerSec,
+      outputTokens,
+      contextTokens: snap?.contextTokens ?? 0,
+      contextWindow: snap?.contextWindow ?? 0,
+      contextPercent: snap?.contextPercent ?? null,
+      ...(ghostClosed ? { ghostClosed: true } : {}),
+    }
+    lastTurnBySession.set(sessionId, record)
+    if (record.isMain) lastTurnBySession.set('__main__', record)
+    void persistTurn(record)
+    return record
   }
 
   function ingestRawSessions(rawList, now = Date.now()) {
@@ -521,6 +662,7 @@ export function createTelemetryTracker(options = {}) {
         lastText,
         stateSinceMs,
         updatedAt: updatedMs,
+        lastSeenAt: now,
       }
       snapshots.set(sessionId, snap)
 
@@ -551,10 +693,16 @@ export function createTelemetryTracker(options = {}) {
             title: snap.title,
             machineId,
             isMain: isPrimaryMain,
+            lastSeenAt: now,
+            missingSince: null,
           }
           activeTurns.set(sessionId, turn)
-        } else if (!turn.model && model) {
-          turn.model = model
+        } else {
+          turn.lastSeenAt = now
+          turn.missingSince = null
+          if (!turn.model && model) {
+            turn.model = model
+          }
         }
 
         if (turn.t1 === null) {
@@ -568,38 +716,36 @@ export function createTelemetryTracker(options = {}) {
       } else if (activeTurns.has(sessionId)) {
         const turn = activeTurns.get(sessionId)
         activeTurns.delete(sessionId)
-        const tEnd = now
-        const totalMs = Math.max(1, tEnd - turn.t0)
-        const deltaTokens = Math.max(0, outputTokens - turn.startTokens)
-        const decodeMs = turn.t1 !== null ? Math.max(1, tEnd - turn.t1) : totalMs
-        const tokPerSec = deltaTokens > 0 ? Number((deltaTokens / (decodeMs / 1000)).toFixed(1)) : null
-        const record = {
-          ts: tEnd,
-          source: turn.source || source,
-          sessionId,
-          machineId,
-          title: snap.title || turn.title,
-          model: model || turn.model,
-          isMain: isPrimaryMain || turn.isMain,
-          ttftMs: turn.ttftMs,
-          totalMs,
-          decodeMs,
-          deltaTokens,
-          tokPerSec,
-          outputTokens,
-          contextTokens,
-          contextWindow,
-          contextPercent,
-        }
-        lastTurnBySession.set(sessionId, record)
-        if (record.isMain) lastTurnBySession.set('__main__', record)
-        void persistTurn(record)
+        finalizeTurn(sessionId, turn, snap, now, false)
+      }
+    }
+
+    // P1-1: Auto-close ghost active turns missing from seenIds past grace period
+    for (const [sessionId, turn] of Array.from(activeTurns.entries())) {
+      if (seenIds.has(sessionId)) continue
+      if (turn.missingSince === null || turn.missingSince === undefined) {
+        turn.missingSince = now
+      }
+      if (now - turn.missingSince >= ghostGraceMs) {
+        activeTurns.delete(sessionId)
+        const snap = snapshots.get(sessionId) || null
+        if (snap) snap.status = 'idle'
+        finalizeTurn(sessionId, turn, snap, now, true)
       }
     }
 
     if (!mainSessionId && fallbackMainId) {
       mainSessionId = fallbackMainId
     }
+
+    // P1-1: Evict expired/overflow entries from snapshots & lastTurnBySession
+    const protectedSnapKeys = new Set(activeTurns.keys())
+    if (mainSessionId) protectedSnapKeys.add(mainSessionId)
+    pruneMapByTtlAndCap(snapshots, maxSnapshots, snapshotTtlMs, now, s => s?.lastSeenAt || s?.updatedAt || 0, protectedSnapKeys)
+
+    const protectedTurnKeys = new Set(['__main__'])
+    if (mainSessionId) protectedTurnKeys.add(mainSessionId)
+    pruneMapByTtlAndCap(lastTurnBySession, maxLastTurns, snapshotTtlMs, now, r => r?.ts || 0, protectedTurnKeys)
 
     if (activeTurns.size > 0 || pendingSends.size > 0) {
       let youngestMs = Infinity
@@ -769,6 +915,13 @@ export function createTelemetryTracker(options = {}) {
     getKnownCwds,
     hasKnownSession,
     pollNow,
+    flushPersisted: () => persistChain,
+    getStats: () => ({
+      snapshotsSize: snapshots.size,
+      activeTurnsSize: activeTurns.size,
+      lastTurnsSize: lastTurnBySession.size,
+      hasPollTimer: pollTimer !== null,
+    }),
     close: () => {
       closed = true
       clearPoll()
@@ -863,12 +1016,14 @@ async function fetchArchivedPersonaSessions(cfg) {
   return out
 }
 
-async function readExternalSessions(tracker = null) {
+async function readExternalSessions(tracker = null, options = {}) {
+  const includeArchived = options.includeArchived === true
   const cfg = await readLocalPersonaConfig()
   if (cfg.remoteBlocked) {
     return {
       sessions: [],
       archivedSessions: [],
+      archivedLoaded: includeArchived,
       authenticated: false,
       online: false,
       error: 'remote-upstream-blocked',
@@ -880,6 +1035,7 @@ async function readExternalSessions(tracker = null) {
     return {
       sessions: [],
       archivedSessions: [],
+      archivedLoaded: includeArchived,
       authenticated: false,
       online: false,
       error: 'unauthenticated',
@@ -892,6 +1048,7 @@ async function readExternalSessions(tracker = null) {
     return {
       sessions: [],
       archivedSessions: [],
+      archivedLoaded: includeArchived,
       authenticated: true,
       online: false,
       error: fetched.error,
@@ -913,17 +1070,20 @@ async function readExternalSessions(tracker = null) {
     const norm = normalizeExternalItem(item, false)
     if (norm) sessions.push(norm)
   }
-  const rawArchived = await fetchArchivedPersonaSessions(cfg)
   const archivedSessions = []
-  for (const item of rawArchived) {
-    const norm = normalizeExternalItem(item, true)
-    if (norm) archivedSessions.push(norm)
+  if (includeArchived) {
+    const rawArchived = await fetchArchivedPersonaSessions(cfg)
+    for (const item of rawArchived) {
+      const norm = normalizeExternalItem(item, true)
+      if (norm) archivedSessions.push(norm)
+    }
+    archivedSessions.sort((a, b) => b.updatedAt - a.updatedAt)
   }
   sessions.sort((a, b) => b.updatedAt - a.updatedAt)
-  archivedSessions.sort((a, b) => b.updatedAt - a.updatedAt)
   return {
     sessions,
     archivedSessions,
+    archivedLoaded: includeArchived,
     mainWorking,
     authenticated: true,
     online: true,
@@ -1011,44 +1171,126 @@ function localDateKey(ms) {
   return `${y}-${m}-${day}`
 }
 
+function startOfLocalDay(ms) {
+  const d = new Date(ms)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
 function percentile(sortedNums, p) {
   if (!sortedNums || sortedNums.length === 0) return null
   const idx = Math.min(sortedNums.length - 1, Math.max(0, Math.ceil((p / 100) * sortedNums.length) - 1))
   return Math.round(sortedNums[idx])
 }
 
+const telemetryParseCache = new Map()
+const ledgerParseCache = new Map()
+
+export function clearAnalyticsCache() {
+  telemetryParseCache.clear()
+  ledgerParseCache.clear()
+}
+
+function setBoundedCache(cache, key, value) {
+  if (cache.size >= MAX_PARSE_CACHE_ENTRIES && !cache.has(key)) {
+    const firstKey = cache.keys().next().value
+    if (firstKey !== undefined) cache.delete(firstKey)
+  }
+  cache.set(key, value)
+}
+
+async function readCachedTelemetryRecords(telemetryFile, statImpl, readFileImpl) {
+  try {
+    const info = await statImpl(telemetryFile)
+    const cached = telemetryParseCache.get(telemetryFile)
+    if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+      return cached.records
+    }
+    const raw = await readFileImpl(telemetryFile, 'utf8')
+    const lines = raw.trim().split('\n')
+    const records = []
+    for (const line of lines) {
+      if (!line.trim()) continue
+      try {
+        const rec = JSON.parse(line)
+        if (rec && typeof rec === 'object') records.push(rec)
+      } catch {}
+    }
+    setBoundedCache(telemetryParseCache, telemetryFile, {
+      mtimeMs: info.mtimeMs,
+      size: info.size,
+      records,
+    })
+    return records
+  } catch {
+    telemetryParseCache.delete(telemetryFile)
+    return []
+  }
+}
+
+async function readCachedLedger(ledgerFile, statImpl, readFileImpl) {
+  try {
+    const info = await statImpl(ledgerFile)
+    const cached = ledgerParseCache.get(ledgerFile)
+    if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+      return cached.ledger
+    }
+    const rawLedger = await readFileImpl(ledgerFile, 'utf8')
+    const ledger = JSON.parse(rawLedger)
+    setBoundedCache(ledgerParseCache, ledgerFile, {
+      mtimeMs: info.mtimeMs,
+      size: info.size,
+      ledger,
+    })
+    return ledger
+  } catch {
+    ledgerParseCache.delete(ledgerFile)
+    return null
+  }
+}
+
 export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
   const telemetryFile = options.telemetryFile || TELEMETRY_FILE
   const ledgerFile = options.ledgerFile || DSH_LEDGER_FILE
+  const statImpl = options.statImpl || stat
+  const readFileImpl = options.readFileImpl || readFile
   const now = typeof options.now === 'number' ? options.now : Date.now()
   const normalizedRange = ['today', '7d', '30d', 'all'].includes(range) ? range : '7d'
 
   let cutoffMs = 0
   let cutoffDate = ''
   if (normalizedRange === 'today') {
-    const d = new Date(now)
-    d.setHours(0, 0, 0, 0)
-    cutoffMs = d.getTime()
-    cutoffDate = localDateKey(now)
+    cutoffMs = startOfLocalDay(now)
+    cutoffDate = localDateKey(cutoffMs)
   } else if (normalizedRange === '7d') {
-    cutoffMs = now - 7 * 86_400_000
-    cutoffDate = localDateKey(now - 6 * 86_400_000)
+    cutoffMs = startOfLocalDay(now - 6 * 86_400_000)
+    cutoffDate = localDateKey(cutoffMs)
   } else if (normalizedRange === '30d') {
-    cutoffMs = now - 30 * 86_400_000
-    cutoffDate = localDateKey(now - 29 * 86_400_000)
+    cutoffMs = startOfLocalDay(now - 29 * 86_400_000)
+    cutoffDate = localDateKey(cutoffMs)
   }
 
   const bySource = {
     dsh: { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 },
     agy: { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 },
     codex: { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 },
+    claude: { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 },
     persona: { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 },
   }
   const dailyMap = new Map()
   const ensureDay = (date) => {
     let row = dailyMap.get(date)
     if (!row) {
-      row = { date, dshTokens: 0, agyTokens: 0, codexTokens: 0, personaTokens: 0, totalTokens: 0, totalTurns: 0 }
+      row = {
+        date,
+        dshTokens: 0,
+        agyTokens: 0,
+        codexTokens: 0,
+        claudeTokens: 0,
+        personaTokens: 0,
+        totalTokens: 0,
+        totalTurns: 0,
+      }
       dailyMap.set(date, row)
     }
     return row
@@ -1078,72 +1320,62 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
   const allTokPerSecs = []
   const recentTurns = []
 
-  // 1. Read Persona/AGY/Codex telemetry JSONL
-  try {
-    const raw = await readFile(telemetryFile, 'utf8')
-    const lines = raw.trim().split('\n')
-    for (const line of lines) {
-      if (!line.trim()) continue
-      let rec
-      try {
-        rec = JSON.parse(line)
-      } catch {
-        continue
-      }
-      const ts = Number(rec?.ts) || 0
-      if (cutoffMs > 0 && ts < cutoffMs) continue
-      const src = ['agy', 'codex', 'persona'].includes(rec?.source) ? rec.source : 'persona'
-      const model = typeof rec?.model === 'string' && rec.model.trim() ? rec.model.trim() : src.toUpperCase()
-      const deltaTokens = toPositiveInt(rec?.deltaTokens)
-      const totalMs = toPositiveInt(rec?.totalMs)
-      const ttftMs = typeof rec?.ttftMs === 'number' && Number.isFinite(rec.ttftMs) && rec.ttftMs >= 0 ? rec.ttftMs : null
-      const tokPerSec = typeof rec?.tokPerSec === 'number' && Number.isFinite(rec.tokPerSec) && rec.tokPerSec > 0 ? rec.tokPerSec : null
-      const ctxPct = typeof rec?.contextPercent === 'number' && Number.isFinite(rec.contextPercent) ? rec.contextPercent : null
+  // 1. Read Persona/AGY/Codex/Claude telemetry JSONL (cached by mtimeMs + size)
+  const telemetryRecords = await readCachedTelemetryRecords(telemetryFile, statImpl, readFileImpl)
+  for (const rec of telemetryRecords) {
+    const ts = Number(rec?.ts) || 0
+    if (cutoffMs > 0 && ts < cutoffMs) continue
+    const src = ['agy', 'codex', 'claude', 'persona'].includes(rec?.source) ? rec.source : 'persona'
+    const model = typeof rec?.model === 'string' && rec.model.trim() ? rec.model.trim() : src.toUpperCase()
+    const deltaTokens = toPositiveInt(rec?.deltaTokens)
+    const totalMs = toPositiveInt(rec?.totalMs)
+    const ttftMs = typeof rec?.ttftMs === 'number' && Number.isFinite(rec.ttftMs) && rec.ttftMs >= 0 ? rec.ttftMs : null
+    const tokPerSec = typeof rec?.tokPerSec === 'number' && Number.isFinite(rec.tokPerSec) && rec.tokPerSec > 0 ? rec.tokPerSec : null
+    const ctxPct = typeof rec?.contextPercent === 'number' && Number.isFinite(rec.contextPercent) ? rec.contextPercent : null
 
-      bySource[src].turns += 1
-      bySource[src].outputTokens += deltaTokens
+    bySource[src].turns += 1
+    bySource[src].outputTokens += deltaTokens
 
-      const m = ensureModel(src, model)
-      m.turns += 1
-      m.totalOutputTokens += deltaTokens
-      m.totalMsSum += totalMs
-      if (ttftMs !== null) {
-        m.ttfts.push(ttftMs)
-        allTtfts.push(ttftMs)
-      }
-      if (tokPerSec !== null) {
-        m.tokPerSecs.push(tokPerSec)
-        allTokPerSecs.push(tokPerSec)
-      }
-      if (ctxPct !== null) m.ctxPcts.push(ctxPct)
-
-      if (ts > 0) {
-        const day = ensureDay(localDateKey(ts))
-        day.totalTurns += 1
-        day.totalTokens += deltaTokens
-        if (src === 'agy') day.agyTokens += deltaTokens
-        else if (src === 'codex') day.codexTokens += deltaTokens
-        else day.personaTokens += deltaTokens
-      }
-
-      recentTurns.push({
-        ts,
-        source: src,
-        title: typeof rec?.title === 'string' ? rec.title : '',
-        model,
-        ttftMs,
-        tokPerSec,
-        totalMs,
-        deltaTokens,
-        contextPercent: ctxPct,
-      })
+    const m = ensureModel(src, model)
+    m.turns += 1
+    m.totalOutputTokens += deltaTokens
+    m.totalMsSum += totalMs
+    if (ttftMs !== null) {
+      m.ttfts.push(ttftMs)
+      allTtfts.push(ttftMs)
     }
-  } catch {}
+    if (tokPerSec !== null) {
+      m.tokPerSecs.push(tokPerSec)
+      allTokPerSecs.push(tokPerSec)
+    }
+    if (ctxPct !== null) m.ctxPcts.push(ctxPct)
 
-  // 2. Read DSH native ledger.json
-  try {
-    const rawLedger = await readFile(ledgerFile, 'utf8')
-    const ledger = JSON.parse(rawLedger)
+    if (ts > 0) {
+      const day = ensureDay(localDateKey(ts))
+      day.totalTurns += 1
+      day.totalTokens += deltaTokens
+      if (src === 'agy') day.agyTokens += deltaTokens
+      else if (src === 'codex') day.codexTokens += deltaTokens
+      else if (src === 'claude') day.claudeTokens += deltaTokens
+      else day.personaTokens += deltaTokens
+    }
+
+    recentTurns.push({
+      ts,
+      source: src,
+      title: typeof rec?.title === 'string' ? rec.title : '',
+      model,
+      ttftMs,
+      tokPerSec,
+      totalMs,
+      deltaTokens,
+      contextPercent: ctxPct,
+    })
+  }
+
+  // 2. Read DSH native ledger.json (cached by mtimeMs + size)
+  const ledger = await readCachedLedger(ledgerFile, statImpl, readFileImpl)
+  if (ledger && typeof ledger === 'object') {
     const sessionsObj = ledger?.sessions && typeof ledger.sessions === 'object' ? ledger.sessions : {}
     let dshTurns = 0
     let dshOutput = 0
@@ -1183,7 +1415,7 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
       dshModel.totalOutputTokens += dshOutput
       dshModel.totalMsSum += dshActiveMs
     }
-  } catch {}
+  }
 
   const models = Array.from(modelMap.values())
     .map((m) => {
@@ -1212,12 +1444,21 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
     .sort((a, b) => b.turns - a.turns || b.totalOutputTokens - a.totalOutputTokens)
 
   const sortedAllTtft = [...allTtfts].sort((a, b) => a - b)
-  const totalTurns = bySource.dsh.turns + bySource.agy.turns + bySource.codex.turns + bySource.persona.turns
-  const totalOutputTokens = bySource.dsh.outputTokens + bySource.agy.outputTokens + bySource.codex.outputTokens + bySource.persona.outputTokens
+  const totalTurns =
+    bySource.dsh.turns +
+    bySource.agy.turns +
+    bySource.codex.turns +
+    bySource.claude.turns +
+    bySource.persona.turns
+  const totalOutputTokens =
+    bySource.dsh.outputTokens +
+    bySource.agy.outputTokens +
+    bySource.codex.outputTokens +
+    bySource.claude.outputTokens +
+    bySource.persona.outputTokens
 
   const daily = Array.from(dailyMap.values())
     .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(-14)
 
   recentTurns.sort((a, b) => b.ts - a.ts)
 
@@ -1276,7 +1517,29 @@ function buildFrameAncestorsCsp(existingCsp, allowedParentOrigins) {
 
 export function startGlassProxy(tracker = null, options = {}) {
   const readConfig = options.readConfig || readLocalPersonaConfig
+  const maxHtmlBytes = typeof options.maxHtmlBytes === 'number' && options.maxHtmlBytes > 0
+    ? options.maxHtmlBytes
+    : DEFAULT_MAX_PROXY_HTML_BYTES
+  const httpTimeoutMs = typeof options.httpTimeoutMs === 'number' && options.httpTimeoutMs > 0
+    ? options.httpTimeoutMs
+    : DEFAULT_PROXY_HTTP_TIMEOUT_MS
+  const wsConnectTimeoutMs = typeof options.wsConnectTimeoutMs === 'number' && options.wsConnectTimeoutMs > 0
+    ? options.wsConnectTimeoutMs
+    : DEFAULT_PROXY_WS_CONNECT_TIMEOUT_MS
+  const wsIdleTimeoutMs = typeof options.wsIdleTimeoutMs === 'number' && options.wsIdleTimeoutMs > 0
+    ? options.wsIdleTimeoutMs
+    : DEFAULT_PROXY_WS_IDLE_TIMEOUT_MS
+  const env = options.env || process.env
+  const envPort = Number(env?.DSH_PERSONA_PROXY_PORT)
+  const preferredPort = typeof options.preferredPort === 'number' && Number.isInteger(options.preferredPort) && options.preferredPort >= 0
+    ? options.preferredPort
+    : (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535 ? envPort : DEFAULT_PROXY_PORT)
+  const maxPort = typeof options.maxPort === 'number' && Number.isInteger(options.maxPort) && options.maxPort >= preferredPort
+    ? options.maxPort
+    : (preferredPort === DEFAULT_PROXY_PORT ? DEFAULT_PROXY_PORT_MAX : Math.min(65535, preferredPort + 19))
+
   const allowedParentOrigins = new Set()
+  const activeUpgradeSockets = new Set()
   let lastParentOrigin = ''
   if (Array.isArray(options.parentOrigins)) {
     for (const origin of options.parentOrigins) {
@@ -1304,6 +1567,17 @@ export function startGlassProxy(tracker = null, options = {}) {
       return refOrigin
     }
     return lastParentOrigin || Array.from(allowedParentOrigins)[0] || ''
+  }
+
+  function buildPassthroughHeaders(upstreamHeaders, extraHeaders = null) {
+    const outHeaders = { ...upstreamHeaders }
+    delete outHeaders['x-frame-options']
+    outHeaders['content-security-policy'] = buildFrameAncestorsCsp(
+      upstreamHeaders['content-security-policy'],
+      allowedParentOrigins,
+    )
+    if (extraHeaders) Object.assign(outHeaders, extraHeaders)
+    return outHeaders
   }
 
   const server = http.createServer(async (req, res) => {
@@ -1349,19 +1623,94 @@ export function startGlassProxy(tracker = null, options = {}) {
       Object.assign(reqOptions, options.tlsOptions)
     }
 
+    let upstreamRes = null
+    let settled = false
+    const cleanupUpstream = () => {
+      if (settled) return
+      settled = true
+      if (upstreamRes && !upstreamRes.destroyed) upstreamRes.destroy()
+      if (!proxyReq.destroyed) proxyReq.destroy()
+    }
+
     const proxyReq = requestFn(
       reqOptions,
       (proxyRes) => {
+        upstreamRes = proxyRes
         const contentType = String(proxyRes.headers['content-type'] ?? '')
+        const contentEncoding = String(proxyRes.headers['content-encoding'] ?? '').trim().toLowerCase()
+        const declaredLen = Number(proxyRes.headers['content-length'] ?? '')
         const isHtml = isHtmlCandidate && contentType.includes('text/html')
+
+        proxyRes.on('error', () => {
+          if (!res.headersSent) {
+            res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
+            res.end(`Persona upstream response error (${upstreamHostHeader})`)
+          } else if (!res.destroyed) {
+            res.destroy()
+          }
+          cleanupUpstream()
+        })
+
         if (!isHtml) {
           res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers)
           proxyRes.pipe(res)
           return
         }
+
+        // Skip injection if upstream returned compressed content
+        if (contentEncoding && contentEncoding !== 'identity') {
+          res.writeHead(
+            proxyRes.statusCode ?? 200,
+            buildPassthroughHeaders(proxyRes.headers, { 'x-dsh-proxy-inject': 'skipped-encoding' }),
+          )
+          proxyRes.pipe(res)
+          return
+        }
+
+        // Skip buffering & injection if declared length exceeds maxHtmlBytes
+        if (Number.isFinite(declaredLen) && declaredLen > maxHtmlBytes) {
+          res.writeHead(
+            proxyRes.statusCode ?? 200,
+            buildPassthroughHeaders(proxyRes.headers, { 'x-dsh-proxy-inject': 'skipped-size-limit' }),
+          )
+          proxyRes.pipe(res)
+          return
+        }
+
         const chunks = []
-        proxyRes.on('data', chunk => chunks.push(chunk))
+        let bufferedBytes = 0
+        let passthrough = false
+
+        proxyRes.on('data', (chunk) => {
+          if (passthrough) {
+            if (!res.writableEnded && !res.destroyed) res.write(chunk)
+            return
+          }
+          bufferedBytes += chunk.length
+          if (bufferedBytes > maxHtmlBytes) {
+            passthrough = true
+            if (!res.headersSent) {
+              const outHeaders = buildPassthroughHeaders(proxyRes.headers, {
+                'x-dsh-proxy-inject': 'skipped-size-limit',
+              })
+              res.writeHead(proxyRes.statusCode ?? 200, outHeaders)
+            }
+            for (const prevChunk of chunks) {
+              if (!res.writableEnded && !res.destroyed) res.write(prevChunk)
+            }
+            chunks.length = 0
+            if (!res.writableEnded && !res.destroyed) res.write(chunk)
+            return
+          }
+          chunks.push(chunk)
+        })
+
         proxyRes.on('end', () => {
+          if (res.writableEnded || res.destroyed) return
+          if (passthrough) {
+            res.end()
+            return
+          }
           const parentOrigin = resolveParentOriginForRequest(req)
           const darkBootScript = buildDarkBootScript(parentOrigin)
           let html = Buffer.concat(chunks).toString('utf8')
@@ -1397,15 +1746,35 @@ export function startGlassProxy(tracker = null, options = {}) {
       },
     )
 
+    proxyReq.setTimeout(httpTimeoutMs, () => {
+      if (!res.headersSent) {
+        res.writeHead(504, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end(`Persona upstream timeout (${upstreamHostHeader})`)
+      }
+      cleanupUpstream()
+    })
+
     proxyReq.on('error', () => {
       if (!res.headersSent) {
         res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
       }
-      res.end(`Persona service is offline (${upstreamHostHeader})`)
+      if (!res.writableEnded && !res.destroyed) {
+        res.end(`Persona service is offline (${upstreamHostHeader})`)
+      }
+      cleanupUpstream()
+    })
+
+    req.on('aborted', cleanupUpstream)
+    req.on('error', cleanupUpstream)
+    res.on('close', () => {
+      if (!res.writableEnded) cleanupUpstream()
     })
 
     req.pipe(proxyReq)
   })
+
+  server.requestTimeout = httpTimeoutMs
+  server.headersTimeout = Math.min(httpTimeoutMs, 15_000)
 
   server.on('upgrade', async (req, socket, head) => {
     if (
@@ -1422,8 +1791,18 @@ export function startGlassProxy(tracker = null, options = {}) {
       socket.destroy()
       return
     }
+    activeUpgradeSockets.add(socket)
     const upstreamHostHeader = formatHostHeader(cfg.host, cfg.port, cfg.protocol)
+    let upstream = null
+    const destroyBoth = () => {
+      activeUpgradeSockets.delete(socket)
+      if (upstream) activeUpgradeSockets.delete(upstream)
+      if (!socket.destroyed) socket.destroy()
+      if (upstream && !upstream.destroyed) upstream.destroy()
+    }
     const onConnect = () => {
+      upstream.setTimeout(wsIdleTimeoutMs)
+      socket.setTimeout(wsIdleTimeoutMs)
       const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`]
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
         const key = req.rawHeaders[i]
@@ -1441,7 +1820,7 @@ export function startGlassProxy(tracker = null, options = {}) {
       upstream.pipe(socket)
       socket.pipe(upstream)
     }
-    const upstream = cfg.protocol === 'https:'
+    upstream = cfg.protocol === 'https:'
       ? tls.connect(
           {
             host: cfg.host,
@@ -1452,23 +1831,64 @@ export function startGlassProxy(tracker = null, options = {}) {
           onConnect,
         )
       : net.connect(cfg.port, cfg.host, onConnect)
-    upstream.on('error', () => socket.destroy())
-    socket.on('error', () => upstream.destroy())
+    activeUpgradeSockets.add(upstream)
+    upstream.setTimeout(wsConnectTimeoutMs)
+    socket.setTimeout(wsConnectTimeoutMs)
+    upstream.on('timeout', destroyBoth)
+    socket.on('timeout', destroyBoth)
+    upstream.on('error', destroyBoth)
+    socket.on('error', destroyBoth)
+    upstream.on('close', destroyBoth)
+    socket.on('close', destroyBoth)
   })
 
   const ready = new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address()
-      port = typeof addr === 'object' && addr !== null ? addr.port : null
-      resolve(port)
-    })
-    server.on('error', () => resolve(null))
+    const candidates = []
+    if (preferredPort > 0) {
+      for (let p = preferredPort; p <= maxPort; p++) {
+        candidates.push(p)
+      }
+    }
+    candidates.push(0)
+
+    let idx = 0
+    const tryListen = () => {
+      if (idx >= candidates.length) {
+        resolve(null)
+        return
+      }
+      const candidate = candidates[idx++]
+      const onError = (err) => {
+        server.removeListener('listening', onListening)
+        if ((err?.code === 'EADDRINUSE' || err?.code === 'EACCES') && idx < candidates.length) {
+          tryListen()
+          return
+        }
+        resolve(null)
+      }
+      const onListening = () => {
+        server.removeListener('error', onError)
+        const addr = server.address()
+        port = typeof addr === 'object' && addr !== null ? addr.port : null
+        resolve(port)
+      }
+      server.once('error', onError)
+      server.once('listening', onListening)
+      server.listen(candidate, '127.0.0.1')
+    }
+    tryListen()
   })
 
   return {
     getPort: async () => (port !== null ? port : ready),
     registerParentOrigin,
     close: () => {
+      for (const s of activeUpgradeSockets) {
+        try {
+          s.destroy()
+        } catch {}
+      }
+      activeUpgradeSockets.clear()
       try {
         server.closeAllConnections?.()
         server.close()
@@ -1983,7 +2403,14 @@ export function apply(ctx) {
           path: SESSIONS_PATH,
           methods: ['GET'],
           requestBody: 'buffered',
-          fetch: async () => Response.json(await readExternalSessions(tracker), { headers: { 'cache-control': 'no-store' } }),
+          fetch: async (request) => {
+            const url = new URL(request.url)
+            const includeArchived = url.searchParams.get('includeArchived') === '1'
+            return Response.json(
+              await readExternalSessions(tracker, { includeArchived }),
+              { headers: { 'cache-control': 'no-store' } },
+            )
+          },
         }),
       'dsh-persona-panel: sessions route',
     )

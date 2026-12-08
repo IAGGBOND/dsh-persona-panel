@@ -77,6 +77,9 @@ window.__ModuleLoader__.load({
         'preview.copied': '已复制',
         'preview.close': '关闭',
         'preview.loading': '正在读取文件…',
+        'preview.truncated': '已显示前 {shown} / {total} 行',
+        'preview.loadMore': '加载更多 (+2000 行)',
+        'preview.showAll': '展开全部',
         'tel.thinking': '思考中',
         'tel.running': '运行中',
         'tel.ttft': 'TTFT',
@@ -149,6 +152,9 @@ window.__ModuleLoader__.load({
         'preview.copied': 'Copied',
         'preview.close': 'Close',
         'preview.loading': 'Loading file…',
+        'preview.truncated': 'Showing {shown} of {total} lines',
+        'preview.loadMore': 'Load more (+2000 lines)',
+        'preview.showAll': 'Show all',
         'tel.thinking': 'Thinking',
         'tel.running': 'Running',
         'tel.ttft': 'TTFT',
@@ -1110,10 +1116,11 @@ window.__ModuleLoader__.load({
   gap: 6px;
   height: 82px;
   padding-top: 6px;
+  overflow-x: auto;
 }
 .dsh-an-bar-col {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 0 22px;
+  min-width: 22px;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -1174,6 +1181,24 @@ window.__ModuleLoader__.load({
   text-align: center;
   font-size: 12px;
   color: rgba(206, 213, 226, 0.58);
+}
+.dsh-persona-preview-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-top: 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: rgba(206, 213, 226, 0.78);
+}
+.dsh-persona-preview-more-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 `
 
@@ -1601,57 +1626,133 @@ window.__ModuleLoader__.load({
           { id: 'all', labelKey: 'an.all' },
         ]
 
+        const PREVIEW_CHUNK_LINES = 2000
+
         function AnalyticsDashboard({ t, compact = false }) {
           const [range, setRange] = React.useState('7d')
           const [data, setData] = React.useState(null)
           const [loading, setLoading] = React.useState(true)
+          const reqSeqRef = React.useRef(0)
+          const abortRef = React.useRef(null)
+          const mountedRef = React.useRef(true)
+
+          React.useEffect(() => {
+            mountedRef.current = true
+            return () => {
+              mountedRef.current = false
+              if (abortRef.current) {
+                try {
+                  abortRef.current.abort()
+                } catch {}
+                abortRef.current = null
+              }
+            }
+          }, [])
 
           const load = React.useCallback(async (r) => {
+            const seq = ++reqSeqRef.current
+            if (abortRef.current) {
+              try {
+                abortRef.current.abort()
+              } catch {}
+            }
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+            abortRef.current = controller
             try {
               const res = await fetch(`${ANALYTICS_PATH}?range=${encodeURIComponent(r)}`, {
                 credentials: 'same-origin',
                 cache: 'no-store',
+                signal: controller?.signal,
               })
               if (!res.ok) return
               const json = await res.json()
-              if (json?.ok) setData(json)
-            } catch {}
-            setLoading(false)
+              if (mountedRef.current && seq === reqSeqRef.current && json?.ok) {
+                setData(json)
+              }
+            } catch {} finally {
+              if (mountedRef.current && seq === reqSeqRef.current) {
+                setLoading(false)
+              }
+            }
           }, [])
 
           React.useEffect(() => {
-            void load(range)
-            const timer = window.setInterval(() => {
+            let timer = null
+            const startPolling = () => {
+              if (timer !== null) return
+              timer = window.setInterval(() => {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+                void load(range)
+              }, 20_000)
+            }
+            const stopPolling = () => {
+              if (timer !== null) {
+                window.clearInterval(timer)
+                timer = null
+              }
+            }
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                stopPolling()
+              } else {
+                void load(range)
+                startPolling()
+              }
+            }
+            if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
               void load(range)
-            }, 20_000)
-            return () => window.clearInterval(timer)
+              startPolling()
+            }
+            if (typeof document !== 'undefined') {
+              document.addEventListener('visibilitychange', onVisibility)
+            }
+            return () => {
+              stopPolling()
+              if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibility)
+              }
+            }
           }, [range, load])
 
           const summary = data?.summary || null
           const models = Array.isArray(data?.models) ? data.models : []
           const daily = Array.isArray(data?.daily) ? data.daily : []
+          const visibleDaily = compact ? daily.slice(-7) : daily
           const recent = Array.isArray(data?.recentTurns) ? data.recentTurns : []
-          const maxDayTokens = Math.max(1, ...daily.map(d => d.totalTokens || 0))
+          const maxDayTokens = Math.max(1, ...visibleDaily.map(d => d.totalTokens || 0))
           const maxTps = Math.max(1, ...models.map(m => m.avgTokPerSec || 0))
-          const srcLabel = (s) => (s === 'dsh' ? 'DSH' : s === 'agy' ? 'AGY' : s === 'codex' ? 'Codex' : 'Persona')
+          const srcLabel = (s) => (
+            s === 'dsh' ? 'DSH'
+              : s === 'agy' ? 'AGY'
+                : s === 'codex' ? 'Codex'
+                  : s === 'claude' ? 'Claude'
+                    : 'Persona'
+          )
 
           const activeTurnParts = []
           const activeOutParts = []
           if (summary) {
-            if (summary.bySource.dsh.turns > 0) activeTurnParts.push(`DSH ${summary.bySource.dsh.turns}`)
-            if (summary.bySource.agy.turns > 0) activeTurnParts.push(`AGY ${summary.bySource.agy.turns}`)
-            if (summary.bySource.codex.turns > 0) activeTurnParts.push(`Codex ${summary.bySource.codex.turns}`)
-            if (summary.bySource.persona.turns > 0) activeTurnParts.push(`Persona ${summary.bySource.persona.turns}`)
-            if (summary.bySource.dsh.outputTokens > 0) activeOutParts.push(`DSH ${formatTokens(summary.bySource.dsh.outputTokens)}`)
-            if (summary.bySource.agy.outputTokens > 0) activeOutParts.push(`AGY ${formatTokens(summary.bySource.agy.outputTokens)}`)
-            if (summary.bySource.codex.outputTokens > 0) activeOutParts.push(`Codex ${formatTokens(summary.bySource.codex.outputTokens)}`)
+            const bs = summary.bySource || {}
+            if ((bs.dsh?.turns || 0) > 0) activeTurnParts.push(`DSH ${bs.dsh.turns}`)
+            if ((bs.agy?.turns || 0) > 0) activeTurnParts.push(`AGY ${bs.agy.turns}`)
+            if ((bs.codex?.turns || 0) > 0) activeTurnParts.push(`Codex ${bs.codex.turns}`)
+            if ((bs.claude?.turns || 0) > 0) activeTurnParts.push(`Claude ${bs.claude.turns}`)
+            if ((bs.persona?.turns || 0) > 0) activeTurnParts.push(`Persona ${bs.persona.turns}`)
+            if ((bs.dsh?.outputTokens || 0) > 0) activeOutParts.push(`DSH ${formatTokens(bs.dsh.outputTokens)}`)
+            if ((bs.agy?.outputTokens || 0) > 0) activeOutParts.push(`AGY ${formatTokens(bs.agy.outputTokens)}`)
+            if ((bs.codex?.outputTokens || 0) > 0) activeOutParts.push(`Codex ${formatTokens(bs.codex.outputTokens)}`)
+            if ((bs.claude?.outputTokens || 0) > 0) activeOutParts.push(`Claude ${formatTokens(bs.claude.outputTokens)}`)
+            if ((bs.persona?.outputTokens || 0) > 0) activeOutParts.push(`Persona ${formatTokens(bs.persona.outputTokens)}`)
           }
-          const hasDshDaily = daily.some(d => (d.dshTokens || 0) > 0)
-          const hasAgyDaily = daily.some(d => (d.agyTokens || 0) > 0)
-          const hasCodexDaily = daily.some(d => (d.codexTokens || 0) > 0)
+          const hasDshDaily = visibleDaily.some(d => (d.dshTokens || 0) > 0)
+          const hasAgyDaily = visibleDaily.some(d => (d.agyTokens || 0) > 0)
+          const hasCodexDaily = visibleDaily.some(d => (d.codexTokens || 0) > 0)
+          const hasClaudeDaily = visibleDaily.some(d => (d.claudeTokens || 0) > 0)
+          const hasPersonaDaily = visibleDaily.some(d => (d.personaTokens || 0) > 0)
           const speedEngines = [
             summary?.bySource?.agy?.turns > 0 ? 'AGY' : null,
             summary?.bySource?.codex?.turns > 0 ? 'Codex' : null,
+            summary?.bySource?.claude?.turns > 0 ? 'Claude' : null,
             summary?.bySource?.persona?.turns > 0 ? 'Persona' : null,
           ].filter(Boolean)
           const speedLabel = speedEngines.length > 0 ? speedEngines.join(' / ') : 'Persona'
@@ -1720,7 +1821,7 @@ window.__ModuleLoader__.load({
                         h('span', { className: 'dsh-an-kpi-sub' }, speedLabel),
                       ),
                     ),
-                    daily.length > 0 &&
+                    visibleDaily.length > 0 &&
                       h(
                         'div',
                         { className: 'dsh-an-card' },
@@ -1734,22 +1835,35 @@ window.__ModuleLoader__.load({
                             hasDshDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(103, 216, 148, 0.85)' } }), 'DSH'),
                             hasAgyDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(100, 202, 217, 0.9)' } }), 'AGY'),
                             hasCodexDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(163, 154, 255, 0.9)' } }), 'Codex'),
+                            hasClaudeDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(245, 169, 108, 0.9)' } }), 'Claude'),
+                            hasPersonaDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(126, 186, 255, 0.9)' } }), 'Persona'),
                           ),
                         ),
                         h(
                           'div',
                           { className: 'dsh-an-bars' },
-                          daily.slice(compact ? -7 : -14).map((d) => {
+                          visibleDaily.map((d) => {
                             const dshH = Math.round(((d.dshTokens || 0) / maxDayTokens) * 100)
                             const agyH = Math.round(((d.agyTokens || 0) / maxDayTokens) * 100)
                             const cdxH = Math.round(((d.codexTokens || 0) / maxDayTokens) * 100)
-                            const tip = `${d.date}\nDSH: ${formatTokens(d.dshTokens)}\nAGY: ${formatTokens(d.agyTokens)}\nCodex: ${formatTokens(d.codexTokens)}`
+                            const cldH = Math.round(((d.claudeTokens || 0) / maxDayTokens) * 100)
+                            const perH = Math.round(((d.personaTokens || 0) / maxDayTokens) * 100)
+                            const tip = [
+                              d.date,
+                              `DSH: ${formatTokens(d.dshTokens || 0)}`,
+                              `AGY: ${formatTokens(d.agyTokens || 0)}`,
+                              `Codex: ${formatTokens(d.codexTokens || 0)}`,
+                              `Claude: ${formatTokens(d.claudeTokens || 0)}`,
+                              `Persona: ${formatTokens(d.personaTokens || 0)}`,
+                            ].join('\n')
                             return h(
                               'div',
                               { key: d.date, className: 'dsh-an-bar-col', title: tip },
                               h(
                                 'div',
                                 { className: 'dsh-an-bar-stack' },
+                                perH > 0 && h('div', { style: { height: `${Math.max(3, perH)}%`, background: 'rgba(126, 186, 255, 0.88)' } }),
+                                cldH > 0 && h('div', { style: { height: `${Math.max(3, cldH)}%`, background: 'rgba(245, 169, 108, 0.88)' } }),
                                 cdxH > 0 && h('div', { style: { height: `${Math.max(3, cdxH)}%`, background: 'rgba(163, 154, 255, 0.88)' } }),
                                 agyH > 0 && h('div', { style: { height: `${Math.max(3, agyH)}%`, background: 'rgba(100, 202, 217, 0.88)' } }),
                                 dshH > 0 && h('div', { style: { height: `${Math.max(3, dshH)}%`, background: 'rgba(103, 216, 148, 0.82)' } }),
@@ -1870,11 +1984,237 @@ window.__ModuleLoader__.load({
           )
         }
 
+        const TelemetryBar = React.memo(function TelemetryBar({ telemetry, t }) {
+          const turn = telemetry?.turn || null
+          const live = Boolean(telemetry?.hasSession && (telemetry.status === 'working' || turn?.live))
+          const [nowTick, setNowTick] = React.useState(() => Date.now())
+
+          React.useEffect(() => {
+            if (!live) return
+            setNowTick(Date.now())
+            const ticker = window.setInterval(() => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+              setNowTick(Date.now())
+            }, 250)
+            return () => window.clearInterval(ticker)
+          }, [live, telemetry?.turn?.ts])
+
+          if (!telemetry || !telemetry.hasSession) return null
+          const src = ['agy', 'codex', 'claude', 'persona'].includes(telemetry.source) ? telemetry.source : 'persona'
+          const srcLabel = src === 'agy' ? 'AGY' : src === 'codex' ? 'Codex' : src === 'claude' ? 'Claude' : 'Persona'
+          const liveElapsedMs = live && turn?.ts ? Math.max(turn.elapsedMs || 0, nowTick - turn.ts) : turn?.totalMs ?? null
+          const ctxPct = typeof telemetry.contextPercent === 'number' ? telemetry.contextPercent : null
+          const ctxLevel = ctxPct !== null && ctxPct >= 85 ? 'high' : ctxPct !== null && ctxPct >= 70 ? 'warn' : 'ok'
+          const metricNodes = []
+          const pushMetric = (key, label, value, accent) => {
+            if (metricNodes.length > 0) metricNodes.push(h('span', { key: `sep-${key}`, className: 'dsh-persona-tel-sep', 'aria-hidden': 'true' }))
+            metricNodes.push(
+              h(
+                'span',
+                { key, className: 'dsh-persona-tel-metric', 'data-accent': accent || undefined },
+                label ? h('span', null, label) : null,
+                h('strong', null, value),
+              ),
+            )
+          }
+
+          if (turn) {
+            if (turn.ttftMs !== null && turn.ttftMs !== undefined) {
+              pushMetric('ttft', t('tel.ttft'), formatMs(turn.ttftMs))
+            } else if (live && liveElapsedMs !== null) {
+              pushMetric('thinking', t('tel.thinking'), formatMs(liveElapsedMs), 'live')
+            }
+            if (typeof turn.tokPerSec === 'number' && turn.tokPerSec > 0) {
+              pushMetric('tps', null, `${turn.tokPerSec.toFixed(1)} tok/s`, 'speed')
+            }
+            if (live && turn.ttftMs !== null && liveElapsedMs !== null) {
+              pushMetric('elapsed', t('tel.running'), formatMs(liveElapsedMs), 'live')
+            } else if (!live && typeof turn.totalMs === 'number' && turn.totalMs > 0) {
+              pushMetric('total', null, formatMs(turn.totalMs))
+            }
+            if (typeof turn.deltaTokens === 'number' && turn.deltaTokens > 0) {
+              pushMetric('delta', null, `+${formatTokens(turn.deltaTokens)} tok`)
+            }
+          } else if (telemetry.outputTokens > 0) {
+            pushMetric('totalOut', t('tel.totalOut'), formatTokens(telemetry.outputTokens))
+          }
+
+          return h(
+            'div',
+            { className: 'dsh-persona-telemetry', role: 'status', 'aria-live': 'polite' },
+            h(
+              'div',
+              { className: 'dsh-persona-tel-group' },
+              h('span', { className: 'dsh-persona-tel-dot', 'data-live': live ? 'true' : 'false', 'aria-hidden': 'true' }),
+              h('span', { className: 'dsh-unified-ws-badge', 'data-source': src }, srcLabel),
+              telemetry.model && h('span', { className: 'dsh-persona-tel-model', title: telemetry.model }, telemetry.model),
+            ),
+            h(
+              'div',
+              { className: 'dsh-persona-tel-group' },
+              metricNodes,
+              ctxPct !== null &&
+                metricNodes.length > 0 &&
+                h('span', { className: 'dsh-persona-tel-sep', 'aria-hidden': 'true' }),
+              ctxPct !== null &&
+                h(
+                  'span',
+                  { className: 'dsh-persona-tel-ctx', title: buildContextTooltip(t, telemetry) },
+                  h('span', null, `${t('tel.context')} ${ctxPct}%`),
+                  h(
+                    'span',
+                    { className: 'dsh-persona-tel-bar', 'aria-hidden': 'true' },
+                    h('span', {
+                      className: 'dsh-persona-tel-bar-fill',
+                      'data-level': ctxLevel,
+                      style: { width: `${Math.max(2, Math.min(100, ctxPct))}%` },
+                    }),
+                  ),
+                  telemetry.contextWindow > 0 &&
+                    h('span', null, `(${formatTokens(telemetry.contextTokens)} / ${formatTokens(telemetry.contextWindow)})`),
+                ),
+            ),
+          )
+        })
+
+        const PreviewMarkdownView = React.memo(function PreviewMarkdownView({ tabId, content, onLink, t }) {
+          const allLines = React.useMemo(
+            () => String(content || '').replace(/\r\n/g, '\n').split('\n'),
+            [content],
+          )
+          const [visibleLimit, setVisibleLimit] = React.useState(PREVIEW_CHUNK_LINES)
+
+          React.useEffect(() => {
+            setVisibleLimit(PREVIEW_CHUNK_LINES)
+          }, [tabId])
+
+          const isTruncated = allLines.length > visibleLimit
+          const displayContent = React.useMemo(
+            () => (isTruncated ? allLines.slice(0, visibleLimit).join('\n') : String(content || '')),
+            [allLines, content, isTruncated, visibleLimit],
+          )
+          const renderedNodes = React.useMemo(
+            () => renderMarkdown(displayContent, onLink),
+            [displayContent, onLink],
+          )
+
+          return h(
+            'div',
+            { className: 'dsh-persona-md' },
+            renderedNodes,
+            isTruncated &&
+              h(
+                'div',
+                { className: 'dsh-persona-preview-more' },
+                h(
+                  'span',
+                  null,
+                  t('preview.truncated')
+                    .replace('{shown}', String(visibleLimit))
+                    .replace('{total}', String(allLines.length)),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-persona-preview-more-actions' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-persona-preview-btn',
+                      onClick: () => setVisibleLimit(v => Math.min(allLines.length, v + PREVIEW_CHUNK_LINES)),
+                    },
+                    t('preview.loadMore'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-persona-preview-btn',
+                      onClick: () => setVisibleLimit(allLines.length),
+                    },
+                    t('preview.showAll'),
+                  ),
+                ),
+              ),
+          )
+        })
+
+        const PreviewCodeView = React.memo(function PreviewCodeView({ tabId, content, line, endLine, codeBodyRef, t }) {
+          const lines = React.useMemo(
+            () => String(content || '').replace(/\r\n/g, '\n').split('\n'),
+            [content],
+          )
+          const [visibleLimit, setVisibleLimit] = React.useState(() =>
+            line && line > PREVIEW_CHUNK_LINES ? Math.min(lines.length, line + 200) : PREVIEW_CHUNK_LINES,
+          )
+
+          React.useEffect(() => {
+            const targetLimit = line && line > PREVIEW_CHUNK_LINES ? Math.min(lines.length, line + 200) : PREVIEW_CHUNK_LINES
+            setVisibleLimit(targetLimit)
+          }, [tabId, line, lines.length])
+
+          const isTruncated = lines.length > visibleLimit
+          const shownLines = React.useMemo(
+            () => (isTruncated ? lines.slice(0, visibleLimit) : lines),
+            [lines, isTruncated, visibleLimit],
+          )
+          const hlStart = line || 0
+          const hlEnd = endLine || hlStart
+
+          return h(
+            'div',
+            { className: 'dsh-persona-code', ref: codeBodyRef },
+            shownLines.map((ln, idx) => {
+              const num = idx + 1
+              const hl = hlStart > 0 && num >= hlStart && num <= hlEnd
+              return h(
+                'div',
+                { key: num, className: 'dsh-persona-code-line', 'data-ln': num, 'data-hl': hl ? 'true' : 'false' },
+                h('span', { className: 'dsh-persona-code-ln' }, String(num)),
+                h('span', { className: 'dsh-persona-code-txt' }, ln || ' '),
+              )
+            }),
+            isTruncated &&
+              h(
+                'div',
+                { className: 'dsh-persona-preview-more' },
+                h(
+                  'span',
+                  null,
+                  t('preview.truncated')
+                    .replace('{shown}', String(visibleLimit))
+                    .replace('{total}', String(lines.length)),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-persona-preview-more-actions' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-persona-preview-btn',
+                      onClick: () => setVisibleLimit(v => Math.min(lines.length, v + PREVIEW_CHUNK_LINES)),
+                    },
+                    t('preview.loadMore'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-persona-preview-btn',
+                      onClick: () => setVisibleLimit(lines.length),
+                    },
+                    t('preview.showAll'),
+                  ),
+                ),
+              ),
+          )
+        })
+
         function PersonaPage({ t }) {
           const [route, setRoute] = React.useState(() => activeRoute)
           const [observedRoute, setObservedRoute] = React.useState(() => activeRoute)
           const [telemetry, setTelemetry] = React.useState(null)
-          const [nowTick, setNowTick] = React.useState(() => Date.now())
           const [nonce, setNonce] = React.useState(0)
           const [target, setTarget] = React.useState(null)
           const [tabs, setTabs] = React.useState([])
@@ -1886,6 +2226,12 @@ window.__ModuleLoader__.load({
           const splitRef = React.useRef(null)
           const codeBodyRef = React.useRef(null)
           const iframeRef = React.useRef(null)
+          const mountedRef = React.useRef(true)
+          const previewPctRef = React.useRef(previewPct)
+          const dragCleanupRef = React.useRef(null)
+          const copiedTimerRef = React.useRef(null)
+          const previewReqSeqRef = React.useRef(0)
+          const previewAbortRef = React.useRef(null)
           const expectedProxyOrigin = React.useMemo(() => {
             if (!target?.url) return ''
             try {
@@ -1894,6 +2240,27 @@ window.__ModuleLoader__.load({
               return ''
             }
           }, [target?.url])
+
+          React.useEffect(() => {
+            mountedRef.current = true
+            return () => {
+              mountedRef.current = false
+              if (dragCleanupRef.current) {
+                dragCleanupRef.current()
+                dragCleanupRef.current = null
+              }
+              if (copiedTimerRef.current !== null) {
+                window.clearTimeout(copiedTimerRef.current)
+                copiedTimerRef.current = null
+              }
+              if (previewAbortRef.current) {
+                try {
+                  previewAbortRef.current.abort()
+                } catch {}
+                previewAbortRef.current = null
+              }
+            }
+          }, [])
 
           React.useEffect(() => {
             const onChange = (nextPath) => {
@@ -1907,6 +2274,15 @@ window.__ModuleLoader__.load({
           }, [])
 
           const openPreviewFile = React.useCallback(async (rawPath, line = null, endLine = null, baseCwd = '') => {
+            const seq = ++previewReqSeqRef.current
+            if (previewAbortRef.current) {
+              try {
+                previewAbortRef.current.abort()
+              } catch {}
+            }
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+            previewAbortRef.current = controller
+
             const cwd = baseCwd || activeCwd
             const tempKey = rawPath
             setTabs((prev) => {
@@ -1920,8 +2296,13 @@ window.__ModuleLoader__.load({
             try {
               const qs = new URLSearchParams({ path: rawPath })
               if (cwd) qs.set('cwd', cwd)
-              const res = await fetch(`${FILE_PATH}?${qs.toString()}`, { credentials: 'same-origin', cache: 'no-store' })
+              const res = await fetch(`${FILE_PATH}?${qs.toString()}`, {
+                credentials: 'same-origin',
+                cache: 'no-store',
+                signal: controller?.signal,
+              })
               const data = await res.json()
+              if (!mountedRef.current || seq !== previewReqSeqRef.current) return
               if (!res.ok || !data?.ok) {
                 const msg = data?.error || `HTTP ${res.status}`
                 setTabs((prev) => prev.map(x => (x.id === tempKey ? { ...x, loading: false, error: msg, path: data?.path || x.path } : x)))
@@ -1934,7 +2315,8 @@ window.__ModuleLoader__.load({
               })
               setActiveTabId(realId)
               if (data.kind === 'markdown') setMdMode(line ? 'source' : 'rendered')
-            } catch {
+            } catch (err) {
+              if (err?.name === 'AbortError' || !mountedRef.current || seq !== previewReqSeqRef.current) return
               setTabs((prev) => prev.map(x => (x.id === tempKey ? { ...x, loading: false, error: '无法读取文件' } : x)))
             }
           }, [])
@@ -1973,36 +2355,75 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             if (isAnalyticsRoute) return
             let cancelled = false
+            let reqSeq = 0
+            let controller = null
+            let timer = null
+
             const pull = async () => {
+              const seq = ++reqSeq
+              if (controller) {
+                try {
+                  controller.abort()
+                } catch {}
+              }
+              controller = typeof AbortController !== 'undefined' ? new AbortController() : null
               try {
                 const qs = new URLSearchParams({ route: observedRoute || '/' })
                 const res = await fetch(`${TELEMETRY_PATH}?${qs.toString()}`, {
                   credentials: 'same-origin',
                   cache: 'no-store',
+                  signal: controller?.signal,
                 })
                 if (!res.ok) return
                 const data = await res.json()
-                if (!cancelled && data && typeof data === 'object') {
+                if (!cancelled && seq === reqSeq && data && typeof data === 'object') {
                   setTelemetry(data)
-                  setNowTick(Date.now())
                 }
               } catch {}
             }
-            void pull()
-            const timer = window.setInterval(() => {
+
+            const startPolling = () => {
+              if (timer !== null) return
+              timer = window.setInterval(() => {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+                void pull()
+              }, isTelemetryLive ? 1200 : 8000)
+            }
+            const stopPolling = () => {
+              if (timer !== null) {
+                window.clearInterval(timer)
+                timer = null
+              }
+            }
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                stopPolling()
+              } else {
+                void pull()
+                startPolling()
+              }
+            }
+
+            if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
               void pull()
-            }, isTelemetryLive ? 1200 : 8000)
+              startPolling()
+            }
+            if (typeof document !== 'undefined') {
+              document.addEventListener('visibilitychange', onVisibility)
+            }
             return () => {
               cancelled = true
-              window.clearInterval(timer)
+              stopPolling()
+              if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibility)
+              }
+              if (controller) {
+                try {
+                  controller.abort()
+                } catch {}
+              }
             }
           }, [observedRoute, isTelemetryLive, isAnalyticsRoute])
-
-          React.useEffect(() => {
-            if (!isTelemetryLive) return
-            const ticker = window.setInterval(() => setNowTick(Date.now()), 250)
-            return () => window.clearInterval(ticker)
-          }, [isTelemetryLive])
 
           React.useEffect(() => {
             const onKeyDown = (ev) => {
@@ -2027,20 +2448,30 @@ window.__ModuleLoader__.load({
 
           const startDrag = (ev) => {
             ev.preventDefault()
+            if (dragCleanupRef.current) {
+              dragCleanupRef.current()
+              dragCleanupRef.current = null
+            }
             setDragging(true)
             const onMove = (moveEv) => {
               const rect = splitRef.current?.getBoundingClientRect()
               if (!rect || rect.width <= 0) return
               const rightPx = rect.right - moveEv.clientX
               const nextPct = Math.max(26, Math.min(72, (rightPx / rect.width) * 100))
+              previewPctRef.current = nextPct
               setPreviewPct(nextPct)
-              savePreviewWidth(nextPct)
             }
-            const onUp = () => {
-              setDragging(false)
+            const cleanup = () => {
               window.removeEventListener('mousemove', onMove)
               window.removeEventListener('mouseup', onUp)
             }
+            const onUp = () => {
+              cleanup()
+              dragCleanupRef.current = null
+              setDragging(false)
+              savePreviewWidth(previewPctRef.current)
+            }
+            dragCleanupRef.current = cleanup
             window.addEventListener('mousemove', onMove)
             window.addEventListener('mouseup', onUp)
           }
@@ -2057,13 +2488,18 @@ window.__ModuleLoader__.load({
             try {
               void navigator.clipboard.writeText(text)
               setCopiedTag(tag)
-              window.setTimeout(() => setCopiedTag(''), 1400)
+              if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
+              copiedTimerRef.current = window.setTimeout(() => {
+                copiedTimerRef.current = null
+                if (mountedRef.current) setCopiedTag('')
+              }, 1400)
             } catch {}
           }
 
           React.useEffect(() => {
             if (isAnalyticsRoute) return
             let active = true
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
             const load = async () => {
               try {
                 const res = await fetch(LAUNCH_PATH, {
@@ -2071,6 +2507,7 @@ window.__ModuleLoader__.load({
                   credentials: 'same-origin',
                   headers: { 'content-type': 'application/json' },
                   body: JSON.stringify({ path: route }),
+                  signal: controller?.signal,
                 })
                 if (!res.ok) throw new Error(`HTTP ${res.status}`)
                 const data = await res.json()
@@ -2083,7 +2520,9 @@ window.__ModuleLoader__.load({
                   })
                   return
                 }
-              } catch {}
+              } catch (err) {
+                if (err?.name === 'AbortError') return
+              }
               if (active) {
                 setTarget({ url: '', externalUrl: '', online: false, upstreamBase: '' })
               }
@@ -2091,10 +2530,16 @@ window.__ModuleLoader__.load({
             void load()
             return () => {
               active = false
+              if (controller) {
+                try {
+                  controller.abort()
+                } catch {}
+              }
             }
-          }, [route, nonce])
+          }, [route, nonce, isAnalyticsRoute])
 
-          const handlePreviewMdLink = (href) => {
+          const activeTabPath = activeTab?.path || ''
+          const handlePreviewMdLink = React.useCallback((href) => {
             if (!href) return
             let clean = href
             let line = null
@@ -2110,9 +2555,9 @@ window.__ModuleLoader__.load({
                 }
               } catch {}
             }
-            const dir = activeTab?.path ? activeTab.path.replace(/[\\/][^\\/]+$/, '') : activeCwd
+            const dir = activeTabPath ? activeTabPath.replace(/[\\/][^\\/]+$/, '') : activeCwd
             void openPreviewFile(clean, line, endLine, dir)
-          }
+          }, [activeTabPath, openPreviewFile])
 
           const renderPreviewBody = () => {
             if (!activeTab) return null
@@ -2142,106 +2587,21 @@ window.__ModuleLoader__.load({
               )
             }
             if (activeTab.kind === 'markdown' && mdMode === 'rendered') {
-              return h('div', { className: 'dsh-persona-md' }, renderMarkdown(activeTab.content || '', handlePreviewMdLink))
+              return h(PreviewMarkdownView, {
+                tabId: activeTab.id,
+                content: activeTab.content || '',
+                onLink: handlePreviewMdLink,
+                t,
+              })
             }
-            const lines = String(activeTab.content || '').replace(/\r\n/g, '\n').split('\n')
-            const hlStart = activeTab.line || 0
-            const hlEnd = activeTab.endLine || hlStart
-            return h(
-              'div',
-              { className: 'dsh-persona-code', ref: codeBodyRef },
-              lines.map((ln, idx) => {
-                const num = idx + 1
-                const hl = hlStart > 0 && num >= hlStart && num <= hlEnd
-                return h(
-                  'div',
-                  { key: num, className: 'dsh-persona-code-line', 'data-ln': num, 'data-hl': hl ? 'true' : 'false' },
-                  h('span', { className: 'dsh-persona-code-ln' }, String(num)),
-                  h('span', { className: 'dsh-persona-code-txt' }, ln || ' '),
-                )
-              }),
-            )
-          }
-
-          const renderTelemetryBar = () => {
-            if (!telemetry || !telemetry.hasSession) return null
-            const src = telemetry.source === 'agy' ? 'agy' : telemetry.source === 'codex' ? 'codex' : 'persona'
-            const srcLabel = src === 'agy' ? 'AGY' : src === 'codex' ? 'Codex' : 'Persona'
-            const turn = telemetry.turn || null
-            const live = Boolean(telemetry.status === 'working' || turn?.live)
-            const liveElapsedMs = live && turn?.ts ? Math.max(turn.elapsedMs || 0, nowTick - turn.ts) : turn?.totalMs ?? null
-            const ctxPct = typeof telemetry.contextPercent === 'number' ? telemetry.contextPercent : null
-            const ctxLevel = ctxPct !== null && ctxPct >= 85 ? 'high' : ctxPct !== null && ctxPct >= 70 ? 'warn' : 'ok'
-            const metricNodes = []
-            const pushMetric = (key, label, value, accent) => {
-              if (metricNodes.length > 0) metricNodes.push(h('span', { key: `sep-${key}`, className: 'dsh-persona-tel-sep', 'aria-hidden': 'true' }))
-              metricNodes.push(
-                h(
-                  'span',
-                  { key, className: 'dsh-persona-tel-metric', 'data-accent': accent || undefined },
-                  label ? h('span', null, label) : null,
-                  h('strong', null, value),
-                ),
-              )
-            }
-
-            if (turn) {
-              if (turn.ttftMs !== null && turn.ttftMs !== undefined) {
-                pushMetric('ttft', t('tel.ttft'), formatMs(turn.ttftMs))
-              } else if (live && liveElapsedMs !== null) {
-                pushMetric('thinking', t('tel.thinking'), formatMs(liveElapsedMs), 'live')
-              }
-              if (typeof turn.tokPerSec === 'number' && turn.tokPerSec > 0) {
-                pushMetric('tps', null, `${turn.tokPerSec.toFixed(1)} tok/s`, 'speed')
-              }
-              if (live && turn.ttftMs !== null && liveElapsedMs !== null) {
-                pushMetric('elapsed', t('tel.running'), formatMs(liveElapsedMs), 'live')
-              } else if (!live && typeof turn.totalMs === 'number' && turn.totalMs > 0) {
-                pushMetric('total', null, formatMs(turn.totalMs))
-              }
-              if (typeof turn.deltaTokens === 'number' && turn.deltaTokens > 0) {
-                pushMetric('delta', null, `+${formatTokens(turn.deltaTokens)} tok`)
-              }
-            } else if (telemetry.outputTokens > 0) {
-              pushMetric('totalOut', t('tel.totalOut'), formatTokens(telemetry.outputTokens))
-            }
-
-            return h(
-              'div',
-              { className: 'dsh-persona-telemetry', role: 'status', 'aria-live': 'polite' },
-              h(
-                'div',
-                { className: 'dsh-persona-tel-group' },
-                h('span', { className: 'dsh-persona-tel-dot', 'data-live': live ? 'true' : 'false', 'aria-hidden': 'true' }),
-                h('span', { className: 'dsh-unified-ws-badge', 'data-source': src }, srcLabel),
-                telemetry.model && h('span', { className: 'dsh-persona-tel-model', title: telemetry.model }, telemetry.model),
-              ),
-              h(
-                'div',
-                { className: 'dsh-persona-tel-group' },
-                metricNodes,
-                ctxPct !== null &&
-                  metricNodes.length > 0 &&
-                  h('span', { className: 'dsh-persona-tel-sep', 'aria-hidden': 'true' }),
-                ctxPct !== null &&
-                  h(
-                    'span',
-                    { className: 'dsh-persona-tel-ctx', title: buildContextTooltip(t, telemetry) },
-                    h('span', null, `${t('tel.context')} ${ctxPct}%`),
-                    h(
-                      'span',
-                      { className: 'dsh-persona-tel-bar', 'aria-hidden': 'true' },
-                      h('span', {
-                        className: 'dsh-persona-tel-bar-fill',
-                        'data-level': ctxLevel,
-                        style: { width: `${Math.max(2, Math.min(100, ctxPct))}%` },
-                      }),
-                    ),
-                    telemetry.contextWindow > 0 &&
-                      h('span', null, `(${formatTokens(telemetry.contextTokens)} / ${formatTokens(telemetry.contextWindow)})`),
-                  ),
-              ),
-            )
+            return h(PreviewCodeView, {
+              tabId: activeTab.id,
+              content: activeTab.content || '',
+              line: activeTab.line || 0,
+              endLine: activeTab.endLine || 0,
+              codeBodyRef,
+              t,
+            })
           }
 
           return h(
@@ -2279,7 +2639,8 @@ window.__ModuleLoader__.load({
                   },
                   t('action.reload'),
                 ),
-                target?.externalUrl &&
+                !isAnalyticsRoute &&
+                  target?.externalUrl &&
                   h(
                     'a',
                     {
@@ -2292,7 +2653,7 @@ window.__ModuleLoader__.load({
                   ),
               ),
             ),
-            !isAnalyticsRoute && renderTelemetryBar(),
+            !isAnalyticsRoute && h(TelemetryBar, { telemetry, t }),
             h(
               'div',
               { className: 'dsh-persona-panel-split', ref: splitRef },
@@ -2458,11 +2819,34 @@ window.__ModuleLoader__.load({
           const [busyKey, setBusyKey] = React.useState('')
           const [toastMsg, setToastMsg] = React.useState('')
           const toastTimerRef = React.useRef(null)
+          const mountedRef = React.useRef(true)
+          const sessionsReqSeqRef = React.useRef(0)
+          const sessionsAbortRef = React.useRef(null)
+
+          React.useEffect(() => {
+            mountedRef.current = true
+            return () => {
+              mountedRef.current = false
+              if (toastTimerRef.current !== null) {
+                window.clearTimeout(toastTimerRef.current)
+                toastTimerRef.current = null
+              }
+              if (sessionsAbortRef.current) {
+                try {
+                  sessionsAbortRef.current.abort()
+                } catch {}
+                sessionsAbortRef.current = null
+              }
+            }
+          }, [])
 
           const showToast = React.useCallback((msg) => {
             setToastMsg(msg)
-            if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
-            toastTimerRef.current = window.setTimeout(() => setToastMsg(''), 3200)
+            if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
+            toastTimerRef.current = window.setTimeout(() => {
+              toastTimerRef.current = null
+              if (mountedRef.current) setToastMsg('')
+            }, 3200)
           }, [])
 
           const changeSource = (next) => {
@@ -2508,20 +2892,38 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const loadExternal = React.useCallback(async () => {
+          const loadExternal = React.useCallback(async (opts = {}) => {
+            const includeArchived = opts?.includeArchived === true
+            const seq = ++sessionsReqSeqRef.current
+            if (sessionsAbortRef.current) {
+              try {
+                sessionsAbortRef.current.abort()
+              } catch {}
+            }
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+            sessionsAbortRef.current = controller
             try {
-              const res = await fetch(SESSIONS_PATH, { credentials: 'same-origin', cache: 'no-store' })
+              const url = includeArchived ? `${SESSIONS_PATH}?includeArchived=1` : SESSIONS_PATH
+              const res = await fetch(url, {
+                credentials: 'same-origin',
+                cache: 'no-store',
+                signal: controller?.signal,
+              })
               if (!res.ok) throw new Error(`HTTP ${res.status}`)
               const data = await res.json()
+              if (!mountedRef.current || seq !== sessionsReqSeqRef.current) return
               const serverMachineId = typeof data?.machineId === 'string' ? data.machineId : ''
               if (serverMachineId) setDefaultMachineId(serverMachineId)
               const items = Array.isArray(data?.sessions) ? data.sessions.map(s => mapExt(s, false, serverMachineId)) : []
-              const archItems = Array.isArray(data?.archivedSessions) ? data.archivedSessions.map(s => mapExt(s, true, serverMachineId)) : []
               setExtList(items)
-              setExtArchived(archItems)
+              if (includeArchived || data?.archivedLoaded === true) {
+                const archItems = Array.isArray(data?.archivedSessions) ? data.archivedSessions.map(s => mapExt(s, true, serverMachineId)) : []
+                setExtArchived(archItems)
+              }
               setMainWorking(Boolean(data?.mainWorking))
               setOffline(Boolean(data?.error))
-            } catch {
+            } catch (err) {
+              if (err?.name === 'AbortError' || !mountedRef.current || seq !== sessionsReqSeqRef.current) return
               setOffline(true)
             }
           }, [])
@@ -2529,16 +2931,43 @@ window.__ModuleLoader__.load({
           const hasWorkingExternal = mainWorking || extList.some(item => item.status === 'working')
 
           React.useEffect(() => {
-            void loadExternal()
-          }, [loadExternal])
-
-          React.useEffect(() => {
             const intervalMs = hasWorkingExternal ? 5_000 : 20_000
-            const timer = window.setInterval(() => {
-              void loadExternal()
-            }, intervalMs)
-            return () => window.clearInterval(timer)
-          }, [loadExternal, hasWorkingExternal])
+            let timer = null
+            const startPolling = () => {
+              if (timer !== null) return
+              timer = window.setInterval(() => {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+                void loadExternal({ includeArchived: showArchived })
+              }, intervalMs)
+            }
+            const stopPolling = () => {
+              if (timer !== null) {
+                window.clearInterval(timer)
+                timer = null
+              }
+            }
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                stopPolling()
+              } else {
+                void loadExternal({ includeArchived: showArchived })
+                startPolling()
+              }
+            }
+            if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+              void loadExternal({ includeArchived: showArchived })
+              startPolling()
+            }
+            if (typeof document !== 'undefined') {
+              document.addEventListener('visibilitychange', onVisibility)
+            }
+            return () => {
+              stopPolling()
+              if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibility)
+              }
+            }
+          }, [loadExternal, hasWorkingExternal, showArchived])
 
           const hasAgy = React.useMemo(
             () => extList.some(item => item.source === 'agy') || extArchived.some(item => item.source === 'agy'),
@@ -2640,7 +3069,7 @@ window.__ModuleLoader__.load({
                 if (!res.ok || !data?.ok) {
                   showToast(data?.error || `归档失败 (HTTP ${res.status})`)
                 } else {
-                  await loadExternal()
+                  await loadExternal({ includeArchived: true })
                 }
               }
             } catch {
@@ -2727,7 +3156,7 @@ window.__ModuleLoader__.load({
                   {
                     type: 'button',
                     className: 'dsh-unified-ws-iconbtn',
-                    onClick: () => void loadExternal(),
+                    onClick: () => void loadExternal({ includeArchived: showArchived }),
                     title: t('action.reload'),
                   },
                   '↻',
