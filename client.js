@@ -28,6 +28,7 @@ window.__ModuleLoader__.load({
     const SIDEBAR_TASKS_DEFAULT_LIMIT = 6
     const HOME_TASKS_DEFAULT_LIMIT = 6
     const HOME_DELIVERIES_DEFAULT_LIMIT = 5
+    const QUOTAS_REFRESH_INTERVAL_MS = 120_000
     const STYLE_ID = 'dsh-persona-panel-styles'
 
     const ROUTES = [
@@ -201,25 +202,52 @@ window.__ModuleLoader__.load({
         'home.healthOk': '正常',
         'home.healthDown': '离线',
         'home.healthStale': '缓存降级',
-        'home.telemetryToggle': '额度、用量与跨引擎统计',
-        'home.telemetryExpand': '展开统计与额度',
-        'home.telemetryCollapse': '收起统计',
-        'home.quotasTitle': '账户余额与模型额度',
+        'home.telemetryToggle': '跨引擎用量与性能统计',
+        'home.telemetryExpand': '展开跨引擎统计',
+        'home.telemetryCollapse': '收起跨引擎统计',
+        'home.quotasTitle': '模型额度与账户余额',
         'home.quotasRefresh': '刷新额度',
-        'home.quotaDsh': 'DSH / DeepSeek 余额',
-        'home.quotaCodex': 'Codex 额度',
-        'home.quotaAntigravity': 'Antigravity 额度',
+        'home.quotasRefreshing': '刷新中…',
+        'home.quotasUpdatedAt': '{time} 更新',
+        'home.quotaCardLoading': '正在同步额度…',
+        'home.quotaDsh': 'DeepSeek',
+        'home.quotaCodex': 'Codex',
+        'home.quotaAntigravity': 'Antigravity',
+        'home.quotaAvailableTotal': '可用总余额',
         'home.quotaRemaining': '剩余 {percent}%',
+        'home.quotaExhausted': '已耗尽',
+        'home.quotaLow': '低额度',
         'home.quotaToppedUp': '充值',
         'home.quotaGranted': '赠送',
         'home.quotaPlan': '方案 {plan}',
         'home.quotaReset': '重置 {time}',
+        'home.quotaResetSoon': '即将重置',
+        'home.quotaResetIn': '{countdown} 后重置 ({clock})',
+        'home.quotaRecoverIn': '{countdown} 后恢复 ({clock})',
+        'home.quotaResetWeekday': '{weekday} {clock} 重置',
+        'home.quotaRecoverWeekday': '{countdown} 后恢复 ({weekday} {clock})',
+        'home.quotaResetDate': '{date} {clock} 重置',
+        'home.quotaNotConfigured': '未登录 / 未配置',
+        'home.quotaNotInstalled': '未安装本地 CLI',
+        'home.quotaTimeout': '查询超时，稍后重试',
+        'home.quotaUnavailable': '暂不可用',
+        'home.weekday0': '周日',
+        'home.weekday1': '周一',
+        'home.weekday2': '周二',
+        'home.weekday3': '周三',
+        'home.weekday4': '周四',
+        'home.weekday5': '周五',
+        'home.weekday6': '周六',
         'home.windowPrimary': '主窗口',
         'home.windowSecondary': '周窗口',
         'home.windowFiveHour': '5 小时',
         'home.windowWeekly': '每周',
+        'home.windowDaily': '每日',
+        'home.windowDays': '{n} 天',
+        'home.windowHours': '{n} 小时',
+        'home.windowMinutes': '{n} 分钟',
         'home.widgetCommandTitle': 'Persona 行动指挥台',
-        'home.widgetCommandDesc': '第一屏：需要你拍板、长任务实时看板、双轨快速发起与系统健康；第二屏：可折叠额度与跨引擎统计。',
+        'home.widgetCommandDesc': '第一屏：模型额度卡片、需要你拍板、长任务实时看板、双轨快速发起与系统健康；第二屏：可折叠跨引擎用量与性能统计。',
       },
       en: {
         'panel.title': 'Persona',
@@ -373,25 +401,52 @@ window.__ModuleLoader__.load({
         'home.healthOk': 'OK',
         'home.healthDown': 'Offline',
         'home.healthStale': 'Stale Cache',
-        'home.telemetryToggle': 'Quotas, Usage & Cross-Engine Telemetry',
-        'home.telemetryExpand': 'Show Quotas & Telemetry',
-        'home.telemetryCollapse': 'Hide Telemetry',
-        'home.quotasTitle': 'Accounts & Model Quotas',
-        'home.quotasRefresh': 'Refresh quotas',
-        'home.quotaDsh': 'DSH / DeepSeek Balance',
-        'home.quotaCodex': 'Codex Limits',
-        'home.quotaAntigravity': 'Antigravity Limits',
+        'home.telemetryToggle': 'Cross-Engine Usage & Performance',
+        'home.telemetryExpand': 'Show Cross-Engine Stats',
+        'home.telemetryCollapse': 'Hide Cross-Engine Stats',
+        'home.quotasTitle': 'Model Quotas & Balances',
+        'home.quotasRefresh': 'Refresh',
+        'home.quotasRefreshing': 'Refreshing…',
+        'home.quotasUpdatedAt': 'Updated {time}',
+        'home.quotaCardLoading': 'Syncing quota…',
+        'home.quotaDsh': 'DeepSeek',
+        'home.quotaCodex': 'Codex',
+        'home.quotaAntigravity': 'Antigravity',
+        'home.quotaAvailableTotal': 'Available Balance',
         'home.quotaRemaining': '{percent}% left',
+        'home.quotaExhausted': 'Exhausted',
+        'home.quotaLow': 'Low',
         'home.quotaToppedUp': 'Topped up',
         'home.quotaGranted': 'Granted',
         'home.quotaPlan': 'Plan {plan}',
         'home.quotaReset': 'Resets {time}',
+        'home.quotaResetSoon': 'Resetting soon',
+        'home.quotaResetIn': 'Resets in {countdown} ({clock})',
+        'home.quotaRecoverIn': 'Recovers in {countdown} ({clock})',
+        'home.quotaResetWeekday': 'Resets {weekday} {clock}',
+        'home.quotaRecoverWeekday': 'Recovers in {countdown} ({weekday} {clock})',
+        'home.quotaResetDate': 'Resets {date} {clock}',
+        'home.quotaNotConfigured': 'Not signed in / configured',
+        'home.quotaNotInstalled': 'Local CLI not installed',
+        'home.quotaTimeout': 'Timed out, retry shortly',
+        'home.quotaUnavailable': 'Temporarily unavailable',
+        'home.weekday0': 'Sun',
+        'home.weekday1': 'Mon',
+        'home.weekday2': 'Tue',
+        'home.weekday3': 'Wed',
+        'home.weekday4': 'Thu',
+        'home.weekday5': 'Fri',
+        'home.weekday6': 'Sat',
         'home.windowPrimary': 'Primary',
         'home.windowSecondary': 'Weekly',
         'home.windowFiveHour': '5-hour',
         'home.windowWeekly': 'Weekly',
+        'home.windowDaily': 'Daily',
+        'home.windowDays': '{n}d',
+        'home.windowHours': '{n}h',
+        'home.windowMinutes': '{n}m',
         'home.widgetCommandTitle': 'Persona Action Command',
-        'home.widgetCommandDesc': 'First screen: decisions, live long tasks, dual-track launch & health; second screen: collapsible quotas & cross-engine telemetry.',
+        'home.widgetCommandDesc': 'First screen: model quota cards, decisions, live long tasks, dual-track launch & health; second screen: collapsible cross-engine telemetry.',
       },
     }
 
@@ -1872,7 +1927,354 @@ window.__ModuleLoader__.load({
   background: rgba(255, 255, 255, 0.12);
 }
 
-/* Second Screen: Collapsible Quotas & Cross-Engine Telemetry */
+/* First Screen: Independent 3-Column Model Quota Cards (v0.12.0) */
+.dsh-home-quotas-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+.dsh-home-quotas-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.dsh-home-quotas-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(246, 249, 255, 0.96);
+  min-width: 0;
+}
+.dsh-home-panel-dot[data-tone="quota"] {
+  background: #5eead4;
+  box-shadow: 0 0 10px rgba(94, 234, 212, 0.6);
+}
+.dsh-home-panel-dot[data-tone="warn"] {
+  background: #fbbf24;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.65);
+}
+.dsh-home-quotas-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.dsh-home-quotas-updated {
+  font-size: 11px;
+  color: rgba(196, 208, 228, 0.64);
+  white-space: nowrap;
+}
+.dsh-home-quotas-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.065);
+  color: rgba(236, 242, 252, 0.9);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.dsh-home-quotas-refresh-btn:hover:not(:disabled) {
+  background: rgba(126, 192, 255, 0.2);
+  border-color: rgba(154, 206, 255, 0.34);
+}
+.dsh-home-quotas-refresh-btn:disabled {
+  opacity: 0.68;
+  cursor: default;
+}
+.dsh-home-quotas-refresh-icon {
+  flex: none;
+}
+.dsh-home-quotas-refresh-icon[data-spinning="true"] {
+  animation: dsh-unified-ws-spin 0.85s linear infinite;
+}
+.dsh-home-quotas-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+  min-width: 0;
+}
+.dsh-home-quota-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.048);
+  border: 1px solid rgba(255, 255, 255, 0.105);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  min-width: 0;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.dsh-home-quota-card[data-tone="exhausted"] {
+  background: linear-gradient(180deg, rgba(248, 113, 113, 0.1), rgba(255, 255, 255, 0.045));
+  border-color: rgba(248, 113, 113, 0.32);
+}
+.dsh-home-quota-card[data-tone="low"] {
+  background: linear-gradient(180deg, rgba(251, 191, 36, 0.08), rgba(255, 255, 255, 0.045));
+  border-color: rgba(251, 191, 36, 0.26);
+}
+.dsh-home-quota-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dsh-home-quota-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.dsh-home-quota-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+}
+.dsh-home-quota-dot[data-provider="antigravity"] {
+  background: #5eead4;
+  box-shadow: 0 0 8px rgba(94, 234, 212, 0.55);
+}
+.dsh-home-quota-dot[data-provider="codex"] {
+  background: #a78bfa;
+  box-shadow: 0 0 8px rgba(167, 139, 250, 0.55);
+}
+.dsh-home-quota-dot[data-provider="dsh"] {
+  background: #60a5fa;
+  box-shadow: 0 0 8px rgba(96, 165, 250, 0.55);
+}
+.dsh-home-quota-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(246, 249, 255, 0.96);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-home-quota-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.dsh-home-quota-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6.5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(226, 234, 248, 0.88);
+  white-space: nowrap;
+}
+.dsh-home-quota-pill[data-tone="plan"] {
+  background: rgba(167, 139, 250, 0.18);
+  border-color: rgba(167, 139, 250, 0.36);
+  color: rgba(233, 224, 255, 0.98);
+}
+.dsh-home-quota-pill[data-tone="exhausted"] {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+}
+.dsh-home-quota-pill[data-tone="low"] {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.44);
+  color: #fde68a;
+}
+.dsh-home-quota-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.dsh-home-quota-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.dsh-home-quota-group + .dsh-home-quota-group {
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.075);
+}
+.dsh-home-quota-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(202, 214, 234, 0.82);
+  letter-spacing: 0.01em;
+}
+.dsh-home-quota-win {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.dsh-home-quota-win-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: rgba(224, 232, 244, 0.88);
+  min-width: 0;
+}
+.dsh-home-quota-win-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  color: rgba(238, 243, 252, 0.94);
+  min-width: 0;
+}
+.dsh-home-quota-win-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.dsh-home-quota-reset {
+  font-size: 10.5px;
+  color: rgba(192, 204, 224, 0.72);
+  white-space: nowrap;
+}
+.dsh-home-quota-win[data-tone="exhausted"] .dsh-home-quota-reset {
+  color: #fca5a5;
+  font-weight: 500;
+}
+.dsh-home-quota-win[data-tone="low"] .dsh-home-quota-reset {
+  color: #fcd34d;
+}
+.dsh-home-quota-pct {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(244, 248, 255, 0.95);
+  white-space: nowrap;
+}
+.dsh-home-quota-win[data-tone="exhausted"] .dsh-home-quota-pct {
+  color: #fca5a5;
+}
+.dsh-home-quota-win[data-tone="low"] .dsh-home-quota-pct {
+  color: #fde68a;
+}
+.dsh-home-quota-bar {
+  position: relative;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.dsh-home-quota-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(94, 234, 212, 0.92), rgba(126, 192, 255, 0.94));
+  transition: width 220ms ease;
+}
+.dsh-home-quota-bar[data-tone="low"] {
+  background: rgba(251, 191, 36, 0.14);
+}
+.dsh-home-quota-bar[data-tone="low"] > span,
+.dsh-home-quota-bar[data-low="true"] > span {
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.96), rgba(249, 115, 22, 0.94));
+}
+.dsh-home-quota-bar[data-tone="exhausted"],
+.dsh-home-quota-bar[data-exhausted="true"] {
+  height: 6px;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(239, 68, 68, 0.34),
+    rgba(239, 68, 68, 0.34) 6px,
+    rgba(239, 68, 68, 0.18) 6px,
+    rgba(239, 68, 68, 0.18) 12px
+  );
+  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.52);
+}
+.dsh-home-quota-bar[data-exhausted="true"] > span {
+  background: rgba(248, 113, 113, 0.95);
+}
+.dsh-home-quota-balance-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0 2px;
+}
+.dsh-home-quota-balance-caption {
+  font-size: 11px;
+  color: rgba(196, 208, 228, 0.72);
+}
+.dsh-home-quota-amount {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  color: rgba(250, 252, 255, 0.98);
+}
+.dsh-home-quota-wallet-bar {
+  display: flex;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+  gap: 1px;
+}
+.dsh-home-quota-wallet-seg-topup {
+  height: 100%;
+  background: rgba(96, 165, 250, 0.92);
+}
+.dsh-home-quota-wallet-seg-grant {
+  height: 100%;
+  background: rgba(110, 231, 183, 0.88);
+}
+.dsh-home-quota-sub {
+  font-size: 11.5px;
+  color: rgba(212, 222, 238, 0.82);
+  word-break: break-word;
+}
+.dsh-home-quota-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 54px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px dashed rgba(255, 255, 255, 0.1);
+  color: rgba(198, 210, 228, 0.64);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+/* Second Screen: Collapsible Cross-Engine Telemetry */
 .dsh-home-telemetry-section {
   display: flex;
   flex-direction: column;
@@ -1904,94 +2306,6 @@ window.__ModuleLoader__.load({
   color: rgba(206, 218, 238, 0.78);
   flex: none;
 }
-.dsh-home-quotas {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
-  min-width: 0;
-}
-.dsh-home-quotas-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: rgba(228, 236, 248, 0.88);
-}
-.dsh-home-quotas-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  min-width: 0;
-}
-.dsh-home-quota-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 11px 13px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  min-width: 0;
-}
-.dsh-home-quota-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-.dsh-home-quota-name {
-  font-size: 12px;
-  font-weight: 600;
-  color: rgba(244, 248, 255, 0.94);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.dsh-home-quota-amount {
-  font-size: 16px;
-  font-weight: 700;
-  color: rgba(250, 252, 255, 0.98);
-  flex: none;
-}
-.dsh-home-quota-sub {
-  font-size: 11px;
-  color: rgba(204, 214, 232, 0.72);
-  word-break: break-word;
-}
-.dsh-home-quota-win {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.dsh-home-quota-win-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 11px;
-  color: rgba(218, 226, 240, 0.84);
-}
-.dsh-home-quota-bar {
-  width: 100%;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  overflow: hidden;
-}
-.dsh-home-quota-bar > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, rgba(126, 192, 255, 0.92), rgba(110, 231, 183, 0.92));
-}
-.dsh-home-quota-bar[data-low="true"] > span {
-  background: linear-gradient(90deg, rgba(251, 191, 36, 0.92), rgba(248, 113, 113, 0.92));
-}
 @container dsh-home (max-width: 520px) {
   .dsh-home-launch-form {
     flex-wrap: wrap;
@@ -2011,9 +2325,12 @@ window.__ModuleLoader__.load({
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@container dsh-home (min-width: 560px) {
+@container dsh-home (min-width: 560px) and (max-width: 859px) {
   .dsh-home-quotas-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dsh-home-quota-card[data-provider="dsh"] {
+    grid-column: 1 / -1;
   }
 }
 @container dsh-home (min-width: 860px) {
@@ -2051,8 +2368,13 @@ window.__ModuleLoader__.load({
     padding: 14px 18px;
     gap: 14px;
   }
+  .dsh-home-quotas-section {
+    padding: 14px 18px;
+    gap: 12px;
+  }
   .dsh-home-quotas-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
   }
 }
 
@@ -2684,20 +3006,134 @@ window.__ModuleLoader__.load({
     }
 
     function formatQuotaReset(value) {
+      const ms = parseQuotaTimestampMs(value)
+      if (ms === null) return ''
+      const d = new Date(ms)
+      return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${formatClockTime(ms)}`
+    }
+
+    function parseQuotaTimestampMs(value) {
       if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
         const ms = value > 1e12 ? value : value * 1000
-        const d = new Date(ms)
-        if (!Number.isNaN(d.getTime())) {
-          return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-        }
+        return Number.isNaN(new Date(ms).getTime()) ? null : ms
       }
       if (typeof value === 'string' && value.trim() !== '') {
-        const d = new Date(value)
-        if (!Number.isNaN(d.getTime())) {
-          return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-        }
+        const ms = Date.parse(value.trim())
+        return Number.isNaN(ms) ? null : ms
       }
-      return ''
+      return null
+    }
+
+    function formatClockTime(ms) {
+      const d = new Date(ms)
+      if (Number.isNaN(d.getTime())) return ''
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    }
+
+    function getQuotaTone(remainingPercent) {
+      const pct = Number(remainingPercent)
+      if (!Number.isFinite(pct) || pct <= 0) return 'exhausted'
+      if (pct <= 20) return 'low'
+      return 'normal'
+    }
+
+    function normalizeAgyGroupLabel(group) {
+      const raw = typeof group === 'string' ? group.trim() : ''
+      if (!raw) return 'Models'
+      if (/claude\s+and\s+gpt/i.test(raw)) return 'Claude & GPT'
+      return raw
+    }
+
+    function groupAntigravityWindows(windows) {
+      const groups = []
+      const map = new Map()
+      for (const win of Array.isArray(windows) ? windows : []) {
+        if (!win || typeof win !== 'object') continue
+        const label = normalizeAgyGroupLabel(win.group)
+        let bucket = map.get(label)
+        if (!bucket) {
+          bucket = { group: label, windows: [] }
+          map.set(label, bucket)
+          groups.push(bucket)
+        }
+        bucket.windows.push(win)
+      }
+      for (const bucket of groups) {
+        bucket.windows.sort((a, b) => {
+          const rank = (id) => (id === 'five-hour' ? 0 : (id === 'weekly' ? 1 : 2))
+          return rank(a.id) - rank(b.id)
+        })
+      }
+      return groups
+    }
+
+    function formatCodexWindowLabel(win, t) {
+      const mins = Number(win?.windowDurationMins)
+      if (Number.isFinite(mins) && mins > 0) {
+        const rounded = Math.round(mins)
+        if (rounded === 300) return t('home.windowFiveHour')
+        if (rounded === 10080) return t('home.windowWeekly')
+        if (rounded === 1440) return t('home.windowDaily')
+        if (rounded % 1440 === 0) return t('home.windowDays').replace('{n}', String(rounded / 1440))
+        if (rounded % 60 === 0) return t('home.windowHours').replace('{n}', String(rounded / 60))
+        return t('home.windowMinutes').replace('{n}', String(rounded))
+      }
+      return win?.id === 'secondary' ? t('home.windowWeekly') : t('home.windowPrimary')
+    }
+
+    function formatQuotaResetDetail(value, t, options = {}) {
+      const targetMs = parseQuotaTimestampMs(value)
+      if (targetMs === null) return ''
+      const nowMs = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
+      const exhausted = options.exhausted === true
+      const diffMs = targetMs - nowMs
+      if (diffMs <= 0) return t('home.quotaResetSoon')
+      const d = new Date(targetMs)
+      const clock = formatClockTime(targetMs)
+      if (diffMs < 24 * 3600_000) {
+        const totalMins = Math.max(1, Math.ceil(diffMs / 60_000))
+        const hours = Math.floor(totalMins / 60)
+        const mins = totalMins % 60
+        const countdown = hours > 0
+          ? (mins > 0 ? `${hours}h${mins}m` : `${hours}h`)
+          : `${mins}m`
+        return t(exhausted ? 'home.quotaRecoverIn' : 'home.quotaResetIn')
+          .replace('{countdown}', countdown)
+          .replace('{clock}', clock)
+      }
+      if (diffMs < 7 * 24 * 3600_000) {
+        const weekday = t(`home.weekday${d.getDay()}`)
+        if (exhausted) {
+          const totalHours = Math.max(1, Math.round(diffMs / 3600_000))
+          const days = Math.floor(totalHours / 24)
+          const remHours = totalHours % 24
+          const countdown = remHours > 0 ? `${days}d${remHours}h` : `${days}d`
+          return t('home.quotaRecoverWeekday')
+            .replace('{countdown}', countdown)
+            .replace('{weekday}', weekday)
+            .replace('{clock}', clock)
+        }
+        return t('home.quotaResetWeekday')
+          .replace('{weekday}', weekday)
+          .replace('{clock}', clock)
+      }
+      const mmdd = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      return t('home.quotaResetDate')
+        .replace('{date}', mmdd)
+        .replace('{clock}', clock)
+    }
+
+    function formatQuotaUnavailableReason(reason, t) {
+      if (reason === 'not-configured' || reason === 'http-401' || reason === 'http-403') {
+        return t('home.quotaNotConfigured')
+      }
+      if (reason === 'not-installed') {
+        return t('home.quotaNotInstalled')
+      }
+      if (reason === 'timeout') {
+        return t('home.quotaTimeout')
+      }
+      return t('home.quotaUnavailable')
     }
 
     // === 6. Plugin Registration & Components ===
@@ -5451,6 +5887,28 @@ window.__ModuleLoader__.load({
           )
         }
 
+        function QuotaRefreshIcon({ spinning = false }) {
+          return h(
+            'svg',
+            {
+              width: 12,
+              height: 12,
+              viewBox: '0 0 16 16',
+              fill: 'none',
+              'aria-hidden': 'true',
+              className: 'dsh-home-quotas-refresh-icon',
+              'data-spinning': spinning ? 'true' : 'false',
+            },
+            h('path', {
+              d: 'M13.4 8a5.4 5.4 0 1 1-1.45-3.7M13.4 2.8v2.5h-2.5',
+              stroke: 'currentColor',
+              strokeWidth: 1.5,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+            }),
+          )
+        }
+
         function HomeCommandCenter({ t, preview = null, standalone = true }) {
           const isPreview = Boolean(preview)
           const liveAttention = useAttention(isPreview)
@@ -5462,18 +5920,25 @@ window.__ModuleLoader__.load({
           const [feedback, setFeedback] = React.useState('')
           const [quotas, setQuotas] = React.useState(null)
           const [quotasLoading, setQuotasLoading] = React.useState(false)
+          const [nowTick, setNowTick] = React.useState(() => Date.now())
           const feedbackTimerRef = React.useRef(null)
-          const quotasFetchedRef = React.useRef(false)
+          const mountedRef = React.useRef(true)
+          const quotasReqSeqRef = React.useRef(0)
 
-          React.useEffect(() => () => {
-            if (feedbackTimerRef.current !== null) {
-              window.clearTimeout(feedbackTimerRef.current)
-              feedbackTimerRef.current = null
+          React.useEffect(() => {
+            mountedRef.current = true
+            return () => {
+              mountedRef.current = false
+              if (feedbackTimerRef.current !== null) {
+                window.clearTimeout(feedbackTimerRef.current)
+                feedbackTimerRef.current = null
+              }
             }
           }, [])
 
           const loadQuotas = React.useCallback(async (fresh = false) => {
             if (isPreview) return
+            const seq = ++quotasReqSeqRef.current
             setQuotasLoading(true)
             try {
               const res = await fetch(fresh ? `${QUOTAS_PATH}?fresh=1` : QUOTAS_PATH, {
@@ -5482,21 +5947,47 @@ window.__ModuleLoader__.load({
               })
               if (!res.ok) return
               const body = await res.json()
-              if (body && body.ok === true) {
+              if (mountedRef.current && seq === quotasReqSeqRef.current && body && body.ok === true) {
                 setQuotas(body)
+                setNowTick(Date.now())
               }
             } catch {
               // Gracefully ignore when quota endpoint is unavailable
             } finally {
-              setQuotasLoading(false)
+              if (mountedRef.current && seq === quotasReqSeqRef.current) {
+                setQuotasLoading(false)
+              }
             }
           }, [isPreview])
 
+          // Mount-immediate fetch + 120s silent refresh + 30s countdown tick
           React.useEffect(() => {
-            if (!telemetryOpen || isPreview || quotasFetchedRef.current) return
-            quotasFetchedRef.current = true
+            if (isPreview) return () => {}
             void loadQuotas(false)
-          }, [telemetryOpen, isPreview, loadQuotas])
+            const pollTimer = window.setInterval(() => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+              void loadQuotas(false)
+            }, QUOTAS_REFRESH_INTERVAL_MS)
+            const tickTimer = window.setInterval(() => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+              setNowTick(Date.now())
+            }, 30_000)
+            const onVisibility = () => {
+              if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') {
+                setNowTick(Date.now())
+              }
+            }
+            if (typeof document !== 'undefined') {
+              document.addEventListener('visibilitychange', onVisibility)
+            }
+            return () => {
+              window.clearInterval(pollTimer)
+              window.clearInterval(tickTimer)
+              if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibility)
+              }
+            }
+          }, [isPreview, loadQuotas])
 
           const showFeedback = (msg) => {
             setFeedback(msg)
@@ -5511,11 +6002,50 @@ window.__ModuleLoader__.load({
             ? (preview?.data || {
                 stale: false,
                 needsYou: [{ id: 'preview-1', kind: 'interaction', title: 'Approve PR merge', summary: 'dsh-persona-panel', route: '/inbox', updatedAt: Date.now() }],
-                activeTasks: [{ id: 'preview-t1', title: 'v0.11.0 Native Command Home', project: 'dsh-persona-panel', status: 'working', stage: 'develop', progress: 65, source: 'persona', route: '/todos', updatedAt: Date.now() }],
-                recentDeliveries: [{ id: 'preview-d1', title: 'v0.10.0 Attention Console', summary: 'Unified sidebar dispatch', route: '/todos', doneAt: Date.now() }],
+                activeTasks: [{ id: 'preview-t1', title: 'v0.12.0 Home Quota Cards', project: 'dsh-persona-panel', status: 'working', stage: 'develop', progress: 65, source: 'persona', route: '/todos', updatedAt: Date.now() }],
+                recentDeliveries: [{ id: 'preview-d1', title: 'v0.11.1 Native Command Home', summary: 'Glass home & Electron CSP', route: '/todos', doneAt: Date.now() }],
                 health: { online: true, proxyOnline: true, latencyMs: 14, onlineMachines: 1, totalMachines: 1, activeEngines: { persona: 1, agy: 1, codex: 0, claude: 0 } },
               })
             : liveAttention
+
+          const effectiveQuotas = React.useMemo(() => {
+            if (!isPreview) return quotas
+            if (preview?.quotas) return preview.quotas
+            const baseNow = Date.now()
+            return {
+              ok: true,
+              generatedAt: baseNow,
+              anyAvailable: true,
+              antigravity: {
+                available: true,
+                provider: 'antigravity',
+                windows: [
+                  { group: 'Gemini Models', id: 'five-hour', remainingPercent: 94, resetsAt: new Date(baseNow + 78 * 60_000).toISOString() },
+                  { group: 'Gemini Models', id: 'weekly', remainingPercent: 91, resetsAt: new Date(baseNow + 4 * 86_400_000 + 6 * 3600_000).toISOString() },
+                  { group: 'Claude and GPT models', id: 'five-hour', remainingPercent: 0, resetsAt: new Date(baseNow + 105 * 60_000).toISOString() },
+                  { group: 'Claude and GPT models', id: 'weekly', remainingPercent: 27, resetsAt: new Date(baseNow + 4 * 86_400_000 + 10 * 3600_000).toISOString() },
+                ],
+              },
+              codex: {
+                available: true,
+                provider: 'codex',
+                plan: 'pro',
+                windows: [
+                  { id: 'primary', usedPercent: 18, remainingPercent: 82, windowDurationMins: 300, resetsAt: Math.floor((baseNow + 140 * 60_000) / 1000) },
+                  { id: 'secondary', usedPercent: 36, remainingPercent: 64, windowDurationMins: 10080, resetsAt: Math.floor((baseNow + 5 * 86_400_000) / 1000) },
+                ],
+              },
+              dsh: {
+                available: true,
+                provider: 'dsh',
+                kind: 'money',
+                currency: 'CNY',
+                total: 68.5,
+                toppedUp: 50,
+                granted: 18.5,
+              },
+            }
+          }, [isPreview, preview?.quotas, quotas])
 
           const needsYou = Array.isArray(data?.needsYou) ? data.needsYou : []
           const activeTasks = React.useMemo(() => {
@@ -5581,118 +6111,279 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const renderQuotaCards = () => {
-            if (!quotas || quotas.anyAvailable !== true) return null
-            const cards = []
-            if (quotas.dsh?.available) {
-              const details = []
-              if (typeof quotas.dsh.toppedUp === 'number') {
-                details.push(`${t('home.quotaToppedUp')} ${formatCurrencyAmount(quotas.dsh.currency, quotas.dsh.toppedUp)}`)
-              }
-              if (typeof quotas.dsh.granted === 'number') {
-                details.push(`${t('home.quotaGranted')} ${formatCurrencyAmount(quotas.dsh.currency, quotas.dsh.granted)}`)
-              }
-              cards.push(
-                h(
-                  'div',
-                  { key: 'dsh', className: 'dsh-home-quota-card', 'data-provider': 'dsh' },
-                  h(
-                    'div',
-                    { className: 'dsh-home-quota-top' },
-                    h('span', { className: 'dsh-home-quota-name' }, t('home.quotaDsh')),
-                    h('span', { className: 'dsh-home-quota-amount' }, formatCurrencyAmount(quotas.dsh.currency, quotas.dsh.total)),
-                  ),
-                  details.length > 0 && h('div', { className: 'dsh-home-quota-sub' }, details.join(' · ')),
-                ),
-              )
-            }
-            if (quotas.codex?.available && Array.isArray(quotas.codex.windows)) {
-              cards.push(
-                h(
-                  'div',
-                  { key: 'codex', className: 'dsh-home-quota-card', 'data-provider': 'codex' },
-                  h(
-                    'div',
-                    { className: 'dsh-home-quota-top' },
-                    h('span', { className: 'dsh-home-quota-name' }, t('home.quotaCodex')),
-                    quotas.codex.plan &&
-                      h('span', { className: 'dsh-home-quota-sub' }, t('home.quotaPlan').replace('{plan}', quotas.codex.plan)),
-                  ),
-                  quotas.codex.windows.map((win) => {
-                    const pct = Math.max(0, Math.min(100, Number(win.remainingPercent) || 0))
-                    const resetStr = formatQuotaReset(win.resetsAt)
-                    const label = win.id === 'secondary' ? t('home.windowSecondary') : t('home.windowPrimary')
-                    return h(
-                      'div',
-                      { key: win.id, className: 'dsh-home-quota-win' },
-                      h(
-                        'div',
-                        { className: 'dsh-home-quota-win-head' },
-                        h('span', null, resetStr ? `${label} · ${t('home.quotaReset').replace('{time}', resetStr)}` : label),
-                        h('span', null, t('home.quotaRemaining').replace('{percent}', String(pct))),
-                      ),
-                      h(
-                        'div',
-                        { className: 'dsh-home-quota-bar', 'data-low': pct <= 20 ? 'true' : 'false' },
-                        h('span', { style: { width: `${pct}%` } }),
-                      ),
-                    )
-                  }),
-                ),
-              )
-            }
-            if (quotas.antigravity?.available && Array.isArray(quotas.antigravity.windows)) {
-              cards.push(
-                h(
-                  'div',
-                  { key: 'antigravity', className: 'dsh-home-quota-card', 'data-provider': 'antigravity' },
-                  h(
-                    'div',
-                    { className: 'dsh-home-quota-top' },
-                    h('span', { className: 'dsh-home-quota-name' }, t('home.quotaAntigravity')),
-                  ),
-                  quotas.antigravity.windows.slice(0, 4).map((win, idx) => {
-                    const pct = Math.max(0, Math.min(100, Number(win.remainingPercent) || 0))
-                    const winLabel = win.id === 'weekly' ? t('home.windowWeekly') : t('home.windowFiveHour')
-                    return h(
-                      'div',
-                      { key: `${win.group}-${win.id}-${idx}`, className: 'dsh-home-quota-win' },
-                      h(
-                        'div',
-                        { className: 'dsh-home-quota-win-head' },
-                        h('span', null, `${win.group} (${winLabel})`),
-                        h('span', null, t('home.quotaRemaining').replace('{percent}', String(pct))),
-                      ),
-                      h(
-                        'div',
-                        { className: 'dsh-home-quota-bar', 'data-low': pct <= 20 ? 'true' : 'false' },
-                        h('span', { style: { width: `${pct}%` } }),
-                      ),
-                    )
-                  }),
-                ),
-              )
-            }
-            if (cards.length === 0) return null
+          const renderQuotaWindowRow = (key, label, remainingPercent, resetsAt) => {
+            const pct = Math.max(0, Math.min(100, Number.isFinite(Number(remainingPercent)) ? Number(remainingPercent) : 0))
+            const tone = getQuotaTone(pct)
+            const exhausted = tone === 'exhausted'
+            const resetDetail = formatQuotaResetDetail(resetsAt, t, { now: nowTick, exhausted })
+            const barWidth = exhausted ? 0 : (tone === 'low' ? Math.max(4, pct) : pct)
             return h(
               'div',
-              { className: 'dsh-home-quotas', 'data-module': 'provider-quotas' },
+              { key, className: 'dsh-home-quota-win', 'data-tone': tone },
+              h(
+                'div',
+                { className: 'dsh-home-quota-win-head' },
+                h(
+                  'span',
+                  { className: 'dsh-home-quota-win-label' },
+                  h('span', null, label),
+                  exhausted &&
+                    h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
+                  tone === 'low' &&
+                    h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'low' }, t('home.quotaLow')),
+                ),
+                h(
+                  'span',
+                  { className: 'dsh-home-quota-win-meta' },
+                  resetDetail && h('span', { className: 'dsh-home-quota-reset' }, resetDetail),
+                  h('span', { className: 'dsh-home-quota-pct' }, t('home.quotaRemaining').replace('{percent}', String(pct))),
+                ),
+              ),
+              h(
+                'div',
+                {
+                  className: 'dsh-home-quota-bar',
+                  'data-tone': tone,
+                  'data-low': pct <= 20 ? 'true' : 'false',
+                  'data-exhausted': exhausted ? 'true' : 'false',
+                },
+                h('span', { style: { width: `${barWidth}%` } }),
+              ),
+            )
+          }
+
+          const worstWindowsTone = (windows) => {
+            let worst = 'normal'
+            for (const win of Array.isArray(windows) ? windows : []) {
+              const tone = getQuotaTone(win?.remainingPercent)
+              if (tone === 'exhausted') return 'exhausted'
+              if (tone === 'low') worst = 'low'
+            }
+            return worst
+          }
+
+          const renderQuotaCards = () => {
+            const initialLoading = !effectiveQuotas && quotasLoading
+            const agy = effectiveQuotas?.antigravity
+            const codex = effectiveQuotas?.codex
+            const dsh = effectiveQuotas?.dsh
+
+            const agyAvailable = Boolean(agy?.available && Array.isArray(agy.windows) && agy.windows.length > 0)
+            const codexAvailable = Boolean(codex?.available && Array.isArray(codex.windows) && codex.windows.length > 0)
+            const dshAvailable = Boolean(dsh?.available && typeof dsh.total === 'number')
+
+            const agyTone = agyAvailable ? worstWindowsTone(agy.windows) : 'normal'
+            const codexTone = codexAvailable ? worstWindowsTone(codex.windows) : 'normal'
+            const dshTone = dshAvailable ? (dsh.total <= 0 ? 'exhausted' : (dsh.total < 5 ? 'low' : 'normal')) : 'normal'
+
+            const sectionDotTone = [agyTone, codexTone, dshTone].includes('exhausted')
+              ? 'alert'
+              : ([agyTone, codexTone, dshTone].includes('low') ? 'warn' : 'quota')
+
+            const agyGroups = agyAvailable ? groupAntigravityWindows(agy.windows) : []
+
+            // 1) Antigravity Card
+            const agyCard = h(
+              'article',
+              {
+                key: 'antigravity',
+                className: 'dsh-home-quota-card',
+                'data-provider': 'antigravity',
+                'data-tone': agyTone,
+              },
+              h(
+                'div',
+                { className: 'dsh-home-quota-top' },
+                h(
+                  'span',
+                  { className: 'dsh-home-quota-brand' },
+                  h('span', { className: 'dsh-home-quota-dot', 'data-provider': 'antigravity' }),
+                  h('span', { className: 'dsh-home-quota-name' }, t('home.quotaAntigravity')),
+                ),
+                h(
+                  'span',
+                  { className: 'dsh-home-quota-badges' },
+                  agyTone === 'exhausted'
+                    ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted'))
+                    : agyTone === 'low'
+                      ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'low' }, t('home.quotaLow'))
+                      : h('span', { className: 'dsh-home-quota-pill' }, 'AGY'),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'dsh-home-quota-body' },
+                initialLoading
+                  ? h('div', { className: 'dsh-home-quota-empty' }, t('home.quotaCardLoading'))
+                  : !agyAvailable
+                    ? h('div', { className: 'dsh-home-quota-empty' }, formatQuotaUnavailableReason(agy?.reason, t))
+                    : agyGroups.map((grp) =>
+                        h(
+                          'div',
+                          { key: grp.group, className: 'dsh-home-quota-group' },
+                          h('div', { className: 'dsh-home-quota-group-title' }, grp.group),
+                          grp.windows.map((win, idx) =>
+                            renderQuotaWindowRow(
+                              `${grp.group}-${win.id}-${idx}`,
+                              win.id === 'weekly' ? t('home.windowWeekly') : t('home.windowFiveHour'),
+                              win.remainingPercent,
+                              win.resetsAt,
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
+            )
+
+            // 2) Codex Card
+            const codexPlanBadge = codex?.plan ? String(codex.plan).trim().toUpperCase() : ''
+            const codexCard = h(
+              'article',
+              {
+                key: 'codex',
+                className: 'dsh-home-quota-card',
+                'data-provider': 'codex',
+                'data-tone': codexTone,
+              },
+              h(
+                'div',
+                { className: 'dsh-home-quota-top' },
+                h(
+                  'span',
+                  { className: 'dsh-home-quota-brand' },
+                  h('span', { className: 'dsh-home-quota-dot', 'data-provider': 'codex' }),
+                  h('span', { className: 'dsh-home-quota-name' }, t('home.quotaCodex')),
+                ),
+                h(
+                  'span',
+                  { className: 'dsh-home-quota-badges' },
+                  codexTone === 'exhausted' &&
+                    h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
+                  codexPlanBadge
+                    ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'plan' }, codexPlanBadge)
+                    : h('span', { className: 'dsh-home-quota-pill' }, 'CLI'),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'dsh-home-quota-body' },
+                initialLoading
+                  ? h('div', { className: 'dsh-home-quota-empty' }, t('home.quotaCardLoading'))
+                  : !codexAvailable
+                    ? h('div', { className: 'dsh-home-quota-empty' }, formatQuotaUnavailableReason(codex?.reason, t))
+                    : codex.windows.map((win, idx) =>
+                        renderQuotaWindowRow(
+                          `${win.id}-${idx}`,
+                          formatCodexWindowLabel(win, t),
+                          win.remainingPercent,
+                          win.resetsAt,
+                        ),
+                      ),
+              ),
+            )
+
+            // 3) DeepSeek Card
+            const dshToppedUp = typeof dsh?.toppedUp === 'number' && Number.isFinite(dsh.toppedUp) ? dsh.toppedUp : null
+            const dshGranted = typeof dsh?.granted === 'number' && Number.isFinite(dsh.granted) ? dsh.granted : null
+            const hasWalletBreakdown = dshAvailable && (dshToppedUp !== null || dshGranted !== null)
+            const walletSum = Math.max(0, (dshToppedUp ?? 0) + (dshGranted ?? 0))
+            const topupRatio = walletSum > 0 ? Math.round(((dshToppedUp ?? 0) / walletSum) * 100) : 0
+            const grantRatio = walletSum > 0 ? Math.max(0, 100 - topupRatio) : 0
+
+            const dshCard = h(
+              'article',
+              {
+                key: 'dsh',
+                className: 'dsh-home-quota-card',
+                'data-provider': 'dsh',
+                'data-tone': dshTone,
+              },
+              h(
+                'div',
+                { className: 'dsh-home-quota-top' },
+                h(
+                  'span',
+                  { className: 'dsh-home-quota-brand' },
+                  h('span', { className: 'dsh-home-quota-dot', 'data-provider': 'dsh' }),
+                  h('span', { className: 'dsh-home-quota-name' }, t('home.quotaDsh')),
+                ),
+                h(
+                  'span',
+                  { className: 'dsh-home-quota-badges' },
+                  dshTone === 'exhausted' &&
+                    h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
+                  h('span', { className: 'dsh-home-quota-pill' }, dshAvailable && dsh.currency ? dsh.currency : 'API'),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'dsh-home-quota-body' },
+                initialLoading
+                  ? h('div', { className: 'dsh-home-quota-empty' }, t('home.quotaCardLoading'))
+                  : !dshAvailable
+                    ? h('div', { className: 'dsh-home-quota-empty' }, formatQuotaUnavailableReason(dsh?.reason, t))
+                    : h(
+                        React.Fragment,
+                        null,
+                        h(
+                          'div',
+                          { className: 'dsh-home-quota-balance-hero' },
+                          h('span', { className: 'dsh-home-quota-balance-caption' }, t('home.quotaAvailableTotal')),
+                          h('span', { className: 'dsh-home-quota-amount' }, formatCurrencyAmount(dsh.currency, dsh.total)),
+                        ),
+                        hasWalletBreakdown && walletSum > 0 &&
+                          h(
+                            'div',
+                            { className: 'dsh-home-quota-wallet-bar', 'aria-hidden': 'true' },
+                            topupRatio > 0 && h('span', { className: 'dsh-home-quota-wallet-seg-topup', style: { width: `${topupRatio}%` } }),
+                            grantRatio > 0 && h('span', { className: 'dsh-home-quota-wallet-seg-grant', style: { width: `${grantRatio}%` } }),
+                          ),
+                        hasWalletBreakdown &&
+                          h(
+                            'div',
+                            { className: 'dsh-home-quota-sub' },
+                            `${t('home.quotaToppedUp')} ${formatCurrencyAmount(dsh.currency, dshToppedUp ?? 0)} · ${t('home.quotaGranted')} ${formatCurrencyAmount(dsh.currency, dshGranted ?? 0)}`,
+                          ),
+                      ),
+              ),
+            )
+
+            const updatedClock = effectiveQuotas?.generatedAt ? formatClockTime(effectiveQuotas.generatedAt) : ''
+            const updatedLabel = quotasLoading
+              ? t('home.quotasRefreshing')
+              : (updatedClock ? t('home.quotasUpdatedAt').replace('{time}', updatedClock) : '')
+
+            return h(
+              'section',
+              { className: 'dsh-home-glass dsh-home-quotas-section', 'data-module': 'provider-quotas' },
               h(
                 'div',
                 { className: 'dsh-home-quotas-head' },
-                h('span', null, t('home.quotasTitle')),
                 h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dsh-home-quote-btn',
-                    disabled: quotasLoading,
-                    onClick: () => void loadQuotas(true),
-                  },
-                  t('home.quotasRefresh'),
+                  'span',
+                  { className: 'dsh-home-quotas-title' },
+                  h('span', { className: 'dsh-home-panel-dot', 'data-tone': sectionDotTone }),
+                  h('span', null, t('home.quotasTitle')),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-home-quotas-tools' },
+                  updatedLabel && h('span', { className: 'dsh-home-quotas-updated' }, updatedLabel),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-home-quotas-refresh-btn',
+                      'data-action': 'refresh-quotas',
+                      disabled: isPreview || quotasLoading,
+                      onClick: () => void loadQuotas(true),
+                    },
+                    h(QuotaRefreshIcon, { spinning: quotasLoading }),
+                    h('span', null, t('home.quotasRefresh')),
+                  ),
                 ),
               ),
-              h('div', { className: 'dsh-home-quotas-grid' }, cards),
+              h('div', { className: 'dsh-home-quotas-grid' }, [agyCard, codexCard, dshCard]),
             )
           }
 
@@ -5771,6 +6462,8 @@ window.__ModuleLoader__.load({
                 ),
               ),
               feedback && h('div', { className: 'dsh-home-feedback', role: 'status' }, feedback),
+              // First Screen Hero Strip: Independent 3-Column Model Quota Cards (Antigravity + Codex + DeepSeek)
+              renderQuotaCards(),
               // First Screen Adaptive Columns (Compact single-column by default; 5:7 split at >= 860px container)
               h(
                 'div',
@@ -5997,7 +6690,7 @@ window.__ModuleLoader__.load({
                   ),
                 ),
               ),
-              // Second Screen: Collapsible Quotas + Cross-Engine Telemetry (Transparent glass, no dark box)
+              // Second Screen: Collapsible Cross-Engine Telemetry (Transparent glass, no dark box)
               h(
                 'section',
                 {
@@ -6021,12 +6714,7 @@ window.__ModuleLoader__.load({
                 ),
                 telemetryOpen &&
                   !isPreview &&
-                  h(
-                    React.Fragment,
-                    null,
-                    renderQuotaCards(),
-                    h(AnalyticsDashboard, { t, compact: true }),
-                  ),
+                  h(AnalyticsDashboard, { t, compact: true }),
               ),
             ),
           )

@@ -6,6 +6,7 @@ import {
   FILE_PATH,
   LAUNCH_PATH,
   PLUGIN_NAME,
+  PLUGIN_VERSION,
   PROMOTE_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
   QUOTAS_PATH,
@@ -60,8 +61,11 @@ import {
   getQuotasSnapshot,
   parseAccountBalance,
   parseAntigravityUsage,
+  parseAntigravityUsageJson,
   parseCodexRateLimits,
   parsePlatformBalance,
+  readAntigravityQuota,
+  resolveDeepSeekKeys,
 } from './src/server/quotas.mjs'
 import { startGlassProxy } from './src/server/proxy.mjs'
 import {
@@ -74,6 +78,7 @@ import { extractErrorCode, logWarn } from './src/server/logger.mjs'
 
 export const name = PLUGIN_NAME
 export {
+  PLUGIN_VERSION,
   LAUNCH_PATH,
   SESSIONS_PATH,
   FILE_PATH,
@@ -116,6 +121,9 @@ export {
   parsePlatformBalance,
   parseCodexRateLimits,
   parseAntigravityUsage,
+  parseAntigravityUsageJson,
+  readAntigravityQuota,
+  resolveDeepSeekKeys,
   startGlassProxy,
   isSensitivePath,
   resolveAllowedRoots,

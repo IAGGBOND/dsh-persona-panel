@@ -2,6 +2,7 @@ import path from 'node:path'
 import { homedir, hostname } from 'node:os'
 
 export const PLUGIN_NAME = 'dsh-persona-panel-host'
+export const PLUGIN_VERSION = '0.12.0'
 export const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
 export const SESSIONS_PATH = '/api/dsh-persona-panel/sessions'
 export const FILE_PATH = '/api/dsh-persona-panel/file'
@@ -37,7 +38,7 @@ export const DEFAULT_PROXY_WS_CONNECT_TIMEOUT_MS = 15_000
 export const DEFAULT_PROXY_WS_IDLE_TIMEOUT_MS = 300_000
 export const DEFAULT_HUB_CONFIG_CACHE_TTL_MS = 2_000
 export const DEFAULT_ATTENTION_CACHE_TTL_MS = 5_000
-export const DEFAULT_QUOTAS_CACHE_TTL_MS = 5 * 60 * 1000
+export const DEFAULT_QUOTAS_CACHE_TTL_MS = 90_000
 export const MAX_PARSE_CACHE_ENTRIES = 32
 
 export const IMAGE_MIME = new Map([

@@ -3,7 +3,7 @@ import { accessSync, constants as fsConstants } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
-import { DEFAULT_QUOTAS_CACHE_TTL_MS } from './constants.mjs'
+import { DEFAULT_QUOTAS_CACHE_TTL_MS, PLUGIN_VERSION } from './constants.mjs'
 import { extractErrorCode, logWarn } from './logger.mjs'
 
 const CLI_TIMEOUT_MS = 8_000
@@ -133,14 +133,89 @@ export function parseCodexRateLimits(body) {
 
 function usageWindowId(label) {
   if (/weekly/iu.test(label)) return 'weekly'
-  if (/five\s+hour/iu.test(label)) return 'five-hour'
+  if (/(?:five[-_\s]*hour|\b5\s*h\b)/iu.test(label)) return 'five-hour'
   return null
 }
 
+function usageBucketWindowId(bucket) {
+  const win = typeof bucket?.window === 'string' ? bucket.window.trim() : ''
+  if (/^weekly$/iu.test(win)) return 'weekly'
+  if (/^(?:5h|five[-_\s]*hour)$/iu.test(win)) return 'five-hour'
+  const byName = usageWindowId(typeof bucket?.name === 'string' ? bucket.name : '')
+  if (byName) return byName
+  const rawId = typeof bucket?.id === 'string' ? bucket.id.trim() : ''
+  if (/(?:^|[-_])weekly$/iu.test(rawId)) return 'weekly'
+  if (/(?:^|[-_])(?:5h|five[-_]?hour)$/iu.test(rawId)) return 'five-hour'
+  return null
+}
+
+function fractionToRemainingPercent(fraction) {
+  const frac = finiteNumber(fraction)
+  if (frac === null || frac < 0 || frac > 1) return null
+  if (frac === 0) return 0
+  if (frac < 0.01) return 1
+  return Math.min(100, Math.max(1, Math.round(frac * 100)))
+}
+
+function isValidIsoTimestamp(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/u.test(value) && !Number.isNaN(Date.parse(value))
+}
+
 /**
- * 解析 `agy usage` 制表符输出
+ * 解析 `agy usage --json` 结构化输出（提取 groups[].buckets[] 精确 remaining_fraction 与 reset_time）
  */
-export function parseAntigravityUsage(text) {
+export function parseAntigravityUsageJson(payload) {
+  let obj = payload
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim()
+    if (!trimmed.startsWith('{')) return unavailable('antigravity', 'bad-response')
+    try {
+      obj = JSON.parse(trimmed)
+    } catch {
+      return unavailable('antigravity', 'bad-response')
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return unavailable('antigravity', 'bad-response')
+  }
+  const groups = obj?.command?.data?.groups ?? obj?.data?.groups ?? obj?.groups
+  if (!Array.isArray(groups)) {
+    if (typeof obj?.response === 'string' && obj.response.trim() !== '') {
+      return parseAntigravityUsageTsv(obj.response)
+    }
+    return unavailable('antigravity', 'bad-response')
+  }
+  const windows = []
+  for (const grp of groups) {
+    const group = typeof grp?.name === 'string' ? grp.name.trim() : ''
+    if (!group || !Array.isArray(grp?.buckets)) continue
+    for (const bucket of grp.buckets) {
+      const id = usageBucketWindowId(bucket)
+      const remainingPercent = fractionToRemainingPercent(bucket?.remaining_fraction)
+      const resetsAt = typeof bucket?.reset_time === 'string' ? bucket.reset_time.trim() : ''
+      if (!id || remainingPercent === null || !isValidIsoTimestamp(resetsAt)) continue
+      windows.push({
+        group,
+        id,
+        remainingPercent,
+        resetsAt,
+      })
+    }
+  }
+  if (windows.length === 0) {
+    if (typeof obj?.response === 'string' && obj.response.trim() !== '') {
+      return parseAntigravityUsageTsv(obj.response)
+    }
+    return unavailable('antigravity', 'bad-response')
+  }
+  return {
+    available: true,
+    provider: 'antigravity',
+    windows,
+  }
+}
+
+function parseAntigravityUsageTsv(text) {
   if (typeof text !== 'string') return unavailable('antigravity', 'bad-response')
   const windows = []
   for (const line of text.split(/\r?\n/u)) {
@@ -150,13 +225,14 @@ export function parseAntigravityUsage(text) {
     const id = usageWindowId(parts[1].trim())
     const remainingMatch = /^\s*(\d+(?:\.\d+)?)%\s*$/u.exec(parts[2])
     const resetsAt = parts[3].trim()
-    if (!group || !id || !remainingMatch || !/^\d{4}-\d{2}-\d{2}T/u.test(resetsAt)) continue
-    const remainingPercent = Number(remainingMatch[1])
-    if (!Number.isFinite(remainingPercent) || remainingPercent < 0 || remainingPercent > 100) continue
+    if (!group || !id || !remainingMatch || !isValidIsoTimestamp(resetsAt)) continue
+    const rawPct = Number(remainingMatch[1])
+    if (!Number.isFinite(rawPct) || rawPct < 0 || rawPct > 100) continue
+    const remainingPercent = rawPct === 0 ? 0 : (rawPct < 1 ? 1 : Math.round(rawPct))
     windows.push({
       group,
       id,
-      remainingPercent: Math.round(remainingPercent),
+      remainingPercent,
       resetsAt,
     })
   }
@@ -166,6 +242,18 @@ export function parseAntigravityUsage(text) {
     provider: 'antigravity',
     windows,
   }
+}
+
+/**
+ * 解析 `agy usage --json` 或旧版制表符（TSV）输出
+ */
+export function parseAntigravityUsage(text) {
+  if (typeof text !== 'string') return unavailable('antigravity', 'bad-response')
+  if (text.trim().startsWith('{')) {
+    const jsonParsed = parseAntigravityUsageJson(text)
+    if (jsonParsed.available) return jsonParsed
+  }
+  return parseAntigravityUsageTsv(text)
 }
 
 function resolveLocalCommand(command) {
@@ -234,7 +322,7 @@ function runLocalCommand(command, args, timeoutMs = CLI_TIMEOUT_MS) {
   })
 }
 
-async function resolveDeepSeekKeys(ctx) {
+export async function resolveDeepSeekKeys(ctx) {
   const preferred = []
   const fallback = []
   const pushUnique = (list, value) => {
@@ -244,19 +332,36 @@ async function resolveDeepSeekKeys(ctx) {
       list.push(trimmed)
     }
   }
+  let credentials = null
+  try {
+    credentials = ctx?.get?.('credentials')
+  } catch {}
+
   try {
     const settings = ctx?.get?.('settings')
-    const credentials = ctx?.get?.('credentials')
     const rows = typeof settings?.describe === 'function' ? settings.describe() : []
     for (const row of Array.isArray(rows) ? rows : []) {
       const ref = row?.apiKeyEnv
       if (typeof ref !== 'string' || ref === '') continue
       if (typeof credentials?.resolve !== 'function') continue
-      const resolved = await credentials.resolve(ref)
-      const hint = `${row?.id ?? ''} ${row?.name ?? ''} ${row?.provider ?? ''} ${row?.baseUrl ?? ''} ${ref}`.toLowerCase()
-      pushUnique(hint.includes('deepseek') ? preferred : fallback, resolved?.value)
+      try {
+        const resolved = await credentials.resolve(ref)
+        const secret = typeof resolved === 'string' ? resolved : resolved?.value
+        const hint = `${row?.id ?? ''} ${row?.name ?? ''} ${row?.provider ?? ''} ${row?.baseUrl ?? ''} ${ref}`.toLowerCase()
+        pushUnique(hint.includes('deepseek') ? preferred : fallback, secret)
+      } catch {}
     }
   } catch {}
+
+  // 直接尝试解析 DEEPSEEK_API_KEY（兼容 ~/.dsh/.credentials.yaml 已配置但未出现在 settings.describe() 的场景）
+  try {
+    if (typeof credentials?.resolve === 'function') {
+      const direct = await credentials.resolve('DEEPSEEK_API_KEY')
+      const secret = typeof direct === 'string' ? direct : direct?.value
+      pushUnique(preferred, secret)
+    }
+  } catch {}
+
   pushUnique(preferred, process.env.DEEPSEEK_API_KEY)
   return [...preferred, ...fallback]
 }
@@ -342,7 +447,7 @@ function readCodexQuota() {
           id: 1,
           method: 'initialize',
           params: {
-            clientInfo: { name: 'dsh-persona-panel', version: '0.11.0' },
+            clientInfo: { name: 'dsh-persona-panel', version: PLUGIN_VERSION },
             capabilities: { experimentalApi: true },
           },
         })}\n`,
@@ -361,13 +466,25 @@ function readCodexQuota() {
   })
 }
 
-async function readAntigravityQuota() {
-  const result = await runLocalCommand('agy', ['usage'])
-  if (!result.ok && result.stdout.trim() === '') {
-    return unavailable('antigravity', result.reason || 'unavailable')
+export async function readAntigravityQuota(runCommandImpl = runLocalCommand) {
+  const jsonResult = await runCommandImpl('agy', ['usage', '--json'])
+  if (jsonResult.reason === 'not-installed') {
+    return unavailable('antigravity', 'not-installed')
   }
-  const parsed = parseAntigravityUsage(result.stdout)
-  return parsed.available ? parsed : unavailable('antigravity', parsed.reason ?? result.reason ?? 'unavailable')
+  if (jsonResult.stdout && jsonResult.stdout.trim() !== '') {
+    const parsedJson = parseAntigravityUsage(jsonResult.stdout)
+    if (parsedJson.available) return parsedJson
+  }
+
+  // 回退兼容不支持 --json 的旧版 `agy usage` TSV 输出
+  const tsvResult = await runCommandImpl('agy', ['usage'])
+  if (!tsvResult.ok && tsvResult.stdout.trim() === '') {
+    return unavailable('antigravity', tsvResult.reason || jsonResult.reason || 'unavailable')
+  }
+  const parsedTsv = parseAntigravityUsage(tsvResult.stdout)
+  return parsedTsv.available
+    ? parsedTsv
+    : unavailable('antigravity', parsedTsv.reason ?? tsvResult.reason ?? jsonResult.reason ?? 'unavailable')
 }
 
 /**
