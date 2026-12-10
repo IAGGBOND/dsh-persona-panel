@@ -134,11 +134,11 @@ test('v0.11.0: client.js 原生首页接管、非全屏优先(@container)响应�
   const clientSrc = await readFile(path.resolve(process.cwd(), 'client.js'), 'utf8')
 
   // 1. 原生接管 DSH 首页（main slot + sidebar.panellist + brand logo + 向后兼容降级）
-  assert.ok(clientSrc.includes("const HOME_PANEL_ID = 'home'"), '应定义 HOME_PANEL_ID = home')
-  assert.ok(clientSrc.includes("const HOME_FALLBACK_PANEL_ID = 'persona-home'"), '应保留 dsh-home 共存时的降级 panelId')
+  assert.match(clientSrc, /(?:const|var) HOME_PANEL_ID = ['"]home['"]/, '应定义 HOME_PANEL_ID = home')
+  assert.match(clientSrc, /(?:const|var) HOME_FALLBACK_PANEL_ID = ['"]persona-home['"]/, '应保留 dsh-home 共存时的降级 panelId')
   assert.ok(clientSrc.includes('function HomePanelIcon('), '应提供侧栏首页图标')
   assert.ok(clientSrc.includes('function installBrandHomeEntry('), '应拦截展开态左上角 brandIdentity 点击回首页')
-  assert.ok(clientSrc.includes("button.querySelector('[class*=\"brandIdentity\"]')"), '应仅拦截展开态 brandIdentity，放行折叠态 railMark')
+  assert.match(clientSrc, /button\.querySelector\(['"]\[class\*=\\?"brandIdentity\\?"\]['"]\)/, '应仅拦截展开态 brandIdentity，放行折叠态 railMark')
   assert.ok(clientSrc.includes('order: -10'), '侧栏首页入口应排在顶部（order: -10）')
   assert.ok(clientSrc.includes('ctx.layout.selectPanel(resolvedHomePanelId)'), '启动默认落地应切到原生指挥台首页')
   assert.ok(clientSrc.includes('hasExternalHomePanel'), '应检测外部 home 槽以兼容未来重新启用 dsh-home')
@@ -175,15 +175,15 @@ test('v0.11.0: client.js 原生首页接管、非全屏优先(@container)响应�
   assert.ok(clientSrc.includes('handleQuickDshSubmit'), '输入框回车应触发 DSH 快问')
   assert.ok(clientSrc.includes('nav.startDshSession(trimmed)'), '回车应将输入内容带入 DSH 快问')
   assert.ok(clientSrc.includes('handleDispatchPersonaTask'), '主按钮应派发 Persona 长任务')
-  assert.ok(clientSrc.includes("QUOTAS_PATH = '/api/dsh-persona-panel/quotas'"), '第二屏应接入额度接口')
-  assert.ok(clientSrc.includes("'data-module': 'provider-quotas'"), '第二屏应包含额度进度条模块')
-  assert.ok(clientSrc.includes("'data-module': 'recent-deliveries'"), '右栏应包含紧凑最近交付区')
+  assert.match(clientSrc, /QUOTAS_PATH = ['"]\/api\/dsh-persona-panel\/quotas['"]/, '第二屏应接入额度接口')
+  assert.match(clientSrc, /['"]data-module['"]:\s*['"]provider-quotas['"]/, '第二屏应包含额度进度条模块')
+  assert.match(clientSrc, /['"]data-module['"]:\s*['"]recent-deliveries['"]/, '右栏应包含紧凑最近交付区')
 
   // 4. 侧栏与看板长任务折叠阈值（默认 6 条 + 展开更多）
   assert.ok(clientSrc.includes('SIDEBAR_TASKS_DEFAULT_LIMIT = 6'), '左侧栏长任务默认应限制前 6 条')
   assert.ok(clientSrc.includes('HOME_TASKS_DEFAULT_LIMIT = 6'), '首页看板长任务默认应限制前 6 条')
-  assert.ok(clientSrc.includes("'data-action': 'toggle-sidebar-tasks'"), '左侧栏应提供展开更多/收起按钮')
-  assert.ok(clientSrc.includes("'data-action': 'toggle-home-tasks'"), '首页看板应提供展开全部/收起按钮')
+  assert.match(clientSrc, /['"]data-action['"]:\s*['"]toggle-sidebar-tasks['"]/, '左侧栏应提供展开更多/收起按钮')
+  assert.match(clientSrc, /['"]data-action['"]:\s*['"]toggle-home-tasks['"]/, '首页看板应提供展开全部/收起按钮')
 
   // 5. 新增中英文 i18n 键对称检查
   const zhBlock = clientSrc.slice(clientSrc.indexOf('zh: {'), clientSrc.indexOf('en: {'))
@@ -207,8 +207,8 @@ test('v0.11.0: client.js 原生首页接管、非全屏优先(@container)响应�
     'home.quotaAntigravity',
     'home.quotaRemaining',
   ]) {
-    assert.ok(zhBlock.includes(`'${key}':`), `zh 字典缺少 ${key}`)
-    assert.ok(enBlock.includes(`'${key}':`), `en 字典缺少 ${key}`)
+    assert.ok(zhBlock.includes(`'${key}':`) || zhBlock.includes(`"${key}":`), `zh 字典缺少 ${key}`)
+    assert.ok(enBlock.includes(`'${key}':`) || enBlock.includes(`"${key}":`), `en 字典缺少 ${key}`)
   }
 })
 

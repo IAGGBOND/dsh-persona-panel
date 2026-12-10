@@ -1,0 +1,592 @@
+import type { GlassPreset } from '../../shared/types'
+import type { TranslateFn } from '../globals'
+import type { ClientSettingsState } from '../runtime'
+import {
+  BUILTIN_ENGINE_META,
+  DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_HOME_SECTIONS,
+  QUOTAS_REFRESH_INTERVAL_MS,
+  ROUTES,
+} from '../constants'
+import { resolveRouteLabel } from '../utils'
+
+export interface PluginSettingsModalProps {
+  open: boolean
+  onClose: () => void
+  settingsState: ClientSettingsState
+  onMutate: (payload: Record<string, any>) => Promise<{ ok: boolean; data?: any; error?: string }>
+  t: TranslateFn
+  isPreview?: boolean
+}
+
+export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t, isPreview = false }: PluginSettingsModalProps) {
+  const current = settingsState?.settings || DEFAULT_CLIENT_SETTINGS
+  const lockedSet = new Set(Array.isArray(settingsState?.lockedByEnv) ? settingsState.lockedByEnv : [])
+  const enginesState = settingsState?.engines || { activeEngines: Object.values(BUILTIN_ENGINE_META), erasedBuiltins: [] }
+  const [draft, setDraft] = React.useState(() => ({
+    personaUrl: current.personaUrl || '',
+    allowRemote: Boolean(current.allowRemote),
+    allowedRootsText: Array.isArray(current.allowedRoots) ? current.allowedRoots.join('\n') : '',
+    extraBlockedText: Array.isArray(current.extraBlockedPatterns) ? current.extraBlockedPatterns.join('\n') : '',
+    autoLanding: current.autoLanding !== false,
+    autoHidePersonaSectionsWhenOffline: current.autoHidePersonaSectionsWhenOffline !== false,
+    quotasRefreshSec: Math.round((current.quotasRefreshIntervalMs || QUOTAS_REFRESH_INTERVAL_MS) / 1000),
+    glassPreset: current.glassPreset || 'smoky',
+    homeSections: Array.isArray(current.homeSections) && current.homeSections.length > 0
+      ? current.homeSections.map((s) => ({ ...s }))
+      : DEFAULT_HOME_SECTIONS.map((s) => ({ ...s })),
+    routes: Array.isArray(current.routes) && current.routes.length > 0
+      ? current.routes.map((r) => ({ ...r }))
+      : DEFAULT_CLIENT_SETTINGS.routes.map((r) => ({ ...r })),
+  }))
+  const [newRoute, setNewRoute] = React.useState({ id: '', path: '', labelZh: '', labelEn: '' })
+  const [newEngine, setNewEngine] = React.useState({ id: '', label: '', color: '#34d399', matchPatterns: '' })
+  const [saving, setSaving] = React.useState(false)
+  const [statusMsg, setStatusMsg] = React.useState('')
+
+  React.useEffect(() => {
+    if (!open) return
+    setDraft({
+      personaUrl: current.personaUrl || '',
+      allowRemote: Boolean(current.allowRemote),
+      allowedRootsText: Array.isArray(current.allowedRoots) ? current.allowedRoots.join('\n') : '',
+      extraBlockedText: Array.isArray(current.extraBlockedPatterns) ? current.extraBlockedPatterns.join('\n') : '',
+      autoLanding: current.autoLanding !== false,
+      autoHidePersonaSectionsWhenOffline: current.autoHidePersonaSectionsWhenOffline !== false,
+      quotasRefreshSec: Math.round((current.quotasRefreshIntervalMs || QUOTAS_REFRESH_INTERVAL_MS) / 1000),
+      glassPreset: current.glassPreset || 'smoky',
+      homeSections: Array.isArray(current.homeSections) && current.homeSections.length > 0
+        ? current.homeSections.map((s) => ({ ...s }))
+        : DEFAULT_HOME_SECTIONS.map((s) => ({ ...s })),
+      routes: Array.isArray(current.routes) && current.routes.length > 0
+        ? current.routes.map((r) => ({ ...r }))
+        : DEFAULT_CLIENT_SETTINGS.routes.map((r) => ({ ...r })),
+    })
+    setStatusMsg('')
+  }, [open, settingsState])
+
+  if (!open) return null
+
+  const moveSection = (index: number, delta: number) => {
+    const target = index + delta
+    if (target < 0 || target >= draft.homeSections.length) return
+    const next = [...draft.homeSections]
+    const tmp = next[index]
+    next[index] = next[target]
+    next[target] = tmp
+    setDraft((prev) => ({ ...prev, homeSections: next }))
+  }
+
+  const toggleSection = (id: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      homeSections: prev.homeSections.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)),
+    }))
+  }
+
+  const toggleRoute = (id: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      routes: prev.routes.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)),
+    }))
+  }
+
+  const removeRoute = (id: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      routes: prev.routes.filter((r) => r.id !== id),
+    }))
+  }
+
+  const addRouteToDraft = () => {
+    const id = newRoute.id.trim().toLowerCase()
+    const p = newRoute.path.trim()
+    if (!id || !p.startsWith('/') || p.startsWith('//')) {
+      setStatusMsg(t('settings.saveFailed'))
+      return
+    }
+    if (draft.routes.some((r) => r.id === id)) return
+    setDraft((prev) => ({
+      ...prev,
+      routes: [
+        ...prev.routes,
+        {
+          id,
+          path: p,
+          labelZh: newRoute.labelZh.trim() || newRoute.labelEn.trim() || id,
+          labelEn: newRoute.labelEn.trim() || newRoute.labelZh.trim() || id,
+          enabled: true,
+          builtin: false,
+        },
+      ],
+    }))
+    setNewRoute({ id: '', path: '', labelZh: '', labelEn: '' })
+  }
+
+  const handleSave = async () => {
+    if (isPreview || saving) return
+    setSaving(true)
+    setStatusMsg('')
+    const allowedRoots = draft.allowedRootsText.split('\n').map((s) => s.trim()).filter(Boolean)
+    const extraBlockedPatterns = draft.extraBlockedText.split('\n').map((s) => s.trim()).filter(Boolean)
+    const intervalMs = Math.max(15_000, Math.min(3_600_000, Math.round(Number(draft.quotasRefreshSec) || 120) * 1000))
+    const res = await onMutate({
+      personaUrl: draft.personaUrl.trim(),
+      allowRemote: Boolean(draft.allowRemote),
+      allowedRoots,
+      extraBlockedPatterns,
+      autoLanding: Boolean(draft.autoLanding),
+      autoHidePersonaSectionsWhenOffline: Boolean(draft.autoHidePersonaSectionsWhenOffline),
+      quotasRefreshIntervalMs: intervalMs,
+      glassPreset: draft.glassPreset,
+      homeSections: draft.homeSections,
+      routes: draft.routes,
+    })
+    setSaving(false)
+    setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
+  }
+
+  const handleReset = async () => {
+    if (isPreview || saving) return
+    setSaving(true)
+    const res = await onMutate({ action: 'reset' })
+    setSaving(false)
+    setStatusMsg(res?.ok ? t('settings.resetDone') : (res?.error || t('settings.saveFailed')))
+  }
+
+  const handleAddEngine = async () => {
+    if (isPreview || saving) return
+    const id = newEngine.id.trim().toLowerCase()
+    if (!id) return
+    setSaving(true)
+    const res = await onMutate({
+      action: 'addEngine',
+      engine: {
+        id,
+        label: newEngine.label.trim() || id,
+        color: newEngine.color.trim() || '#34d399',
+        matchPatterns: newEngine.matchPatterns.split(',').map((s) => s.trim()).filter(Boolean),
+      },
+    })
+    setSaving(false)
+    if (res?.ok) {
+      setNewEngine({ id: '', label: '', color: '#34d399', matchPatterns: '' })
+      setStatusMsg(t('settings.saved'))
+    } else {
+      setStatusMsg(res?.error || t('settings.saveFailed'))
+    }
+  }
+
+  const handleEraseEngine = async (id: string) => {
+    if (isPreview || saving) return
+    setSaving(true)
+    const res = await onMutate({ action: 'eraseEngine', id })
+    setSaving(false)
+    setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
+  }
+
+  const handleRestoreEngine = async (id: string) => {
+    if (isPreview || saving) return
+    setSaving(true)
+    const res = await onMutate({ action: 'restoreEngine', id })
+    setSaving(false)
+    setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
+  }
+
+  const envBadge = (key: string) => lockedSet.has(key)
+    ? h('span', { className: 'dsh-settings-env-badge' }, t('settings.lockedByEnv'))
+    : null
+
+  return h(
+    'div',
+    { className: 'dsh-settings-backdrop', 'data-panel': 'plugin-settings', role: 'dialog', 'aria-label': t('settings.title') },
+    h(
+      'div',
+      { className: 'dsh-settings-drawer' },
+      h(
+        'div',
+        { className: 'dsh-settings-head' },
+        h('span', { className: 'dsh-settings-title' }, `⚙ ${t('settings.title')}`),
+        h(
+          'button',
+          { type: 'button', className: 'dsh-settings-mini-btn', onClick: onClose },
+          t('settings.close'),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'dsh-settings-body' },
+        // 1. Basic & Glass
+        h(
+          'section',
+          { className: 'dsh-settings-section', 'data-settings-section': 'basic' },
+          h('div', { className: 'dsh-settings-section-title' }, t('settings.secBasic')),
+          h(
+            'label',
+            { className: 'dsh-settings-row' },
+            h('span', null, t('settings.autoLanding'), ' ', envBadge('autoLanding')),
+            h('input', {
+              type: 'checkbox',
+              checked: draft.autoLanding,
+              disabled: lockedSet.has('autoLanding'),
+              onChange: (e) => setDraft((p) => ({ ...p, autoLanding: e.target.checked })),
+            }),
+          ),
+          h(
+            'label',
+            { className: 'dsh-settings-row' },
+            h('span', null, t('settings.autoHideOffline'), ' ', envBadge('autoHidePersonaSectionsWhenOffline')),
+            h('input', {
+              type: 'checkbox',
+              checked: draft.autoHidePersonaSectionsWhenOffline,
+              disabled: lockedSet.has('autoHidePersonaSectionsWhenOffline'),
+              onChange: (e) => setDraft((p) => ({ ...p, autoHidePersonaSectionsWhenOffline: e.target.checked })),
+            }),
+          ),
+          h(
+            'div',
+            { className: 'dsh-settings-row' },
+            h('span', null, t('settings.glassPreset'), ' ', envBadge('glassPreset')),
+            h(
+              'div',
+              { className: 'dsh-settings-segmented', role: 'group' },
+              [
+                { id: 'smoky', key: 'settings.glassSmoky' },
+                { id: 'clear', key: 'settings.glassClear' },
+                { id: 'solid', key: 'settings.glassSolid' },
+              ].map((opt) =>
+                h(
+                  'button',
+                  {
+                    key: opt.id,
+                    type: 'button',
+                    className: 'dsh-settings-seg-btn',
+                    'data-glass-option': opt.id,
+                    'aria-pressed': draft.glassPreset === opt.id,
+                    disabled: lockedSet.has('glassPreset'),
+                    onClick: () => setDraft((p) => ({ ...p, glassPreset: opt.id as GlassPreset })),
+                  },
+                  t(opt.key),
+                ),
+              ),
+            ),
+          ),
+          h(
+            'label',
+            { className: 'dsh-settings-row' },
+            h('span', null, t('settings.quotasInterval'), ' ', envBadge('quotasRefreshIntervalMs')),
+            h('input', {
+              type: 'number',
+              min: 15,
+              max: 3600,
+              className: 'dsh-settings-input',
+              style: { width: '90px' },
+              value: draft.quotasRefreshSec,
+              disabled: lockedSet.has('quotasRefreshIntervalMs'),
+              onChange: (e) => setDraft((p) => ({ ...p, quotasRefreshSec: Number(e.target.value) })),
+            }),
+          ),
+        ),
+        // 2. Home Sections
+        h(
+          'section',
+          { className: 'dsh-settings-section', 'data-settings-section': 'homeSections' },
+          h('div', { className: 'dsh-settings-section-title' }, t('settings.secHomeSections')),
+          draft.homeSections.map((sec, idx) =>
+            h(
+              'div',
+              { key: sec.id, className: 'dsh-settings-row', 'data-home-section-row': sec.id },
+              h(
+                'label',
+                { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                h('input', {
+                  type: 'checkbox',
+                  'data-action': 'toggle-home-section',
+                  checked: sec.enabled !== false,
+                  onChange: () => toggleSection(sec.id),
+                }),
+                t(`settings.section.${sec.id}`),
+              ),
+              h(
+                'div',
+                { style: { display: 'inline-flex', gap: '4px' } },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-settings-mini-btn',
+                    'data-action': 'move-section-up',
+                    disabled: idx === 0,
+                    onClick: () => moveSection(idx, -1),
+                  },
+                  `↑ ${t('settings.moveUp')}`,
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-settings-mini-btn',
+                    'data-action': 'move-section-down',
+                    disabled: idx === draft.homeSections.length - 1,
+                    onClick: () => moveSection(idx, 1),
+                  },
+                  `↓ ${t('settings.moveDown')}`,
+                ),
+              ),
+            ),
+          ),
+        ),
+        // 3. Top Navigation Routes
+        h(
+          'section',
+          { className: 'dsh-settings-section', 'data-settings-section': 'routes' },
+          h('div', { className: 'dsh-settings-section-title' }, t('settings.secRoutes')),
+          draft.routes.map((rt) =>
+            h(
+              'div',
+              { key: rt.id, className: 'dsh-settings-row', 'data-route-row': rt.id },
+              h(
+                'label',
+                { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                h('input', {
+                  type: 'checkbox',
+                  checked: rt.enabled !== false,
+                  onChange: () => toggleRoute(rt.id),
+                }),
+                h('span', null, `${resolveRouteLabel(rt, t)} (${rt.path})`),
+              ),
+              !rt.builtin &&
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-settings-mini-btn',
+                    'data-action': 'remove-custom-route',
+                    onClick: () => removeRoute(rt.id),
+                  },
+                  t('settings.routeDelete'),
+                ),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'dsh-settings-inline-grid' },
+            h('input', {
+              type: 'text',
+              className: 'dsh-settings-input',
+              placeholder: t('settings.routeId'),
+              value: newRoute.id,
+              onChange: (e) => setNewRoute((p) => ({ ...p, id: e.target.value })),
+            }),
+            h('input', {
+              type: 'text',
+              className: 'dsh-settings-input',
+              placeholder: t('settings.routePath'),
+              value: newRoute.path,
+              onChange: (e) => setNewRoute((p) => ({ ...p, path: e.target.value })),
+            }),
+            h('input', {
+              type: 'text',
+              className: 'dsh-settings-input',
+              placeholder: t('settings.routeLabelZh'),
+              value: newRoute.labelZh,
+              onChange: (e) => setNewRoute((p) => ({ ...p, labelZh: e.target.value })),
+            }),
+            h('input', {
+              type: 'text',
+              className: 'dsh-settings-input',
+              placeholder: t('settings.routeLabelEn'),
+              value: newRoute.labelEn,
+              onChange: (e) => setNewRoute((p) => ({ ...p, labelEn: e.target.value })),
+            }),
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'dsh-settings-mini-btn', 'data-action': 'add-custom-route', onClick: addRouteToDraft },
+            `+ ${t('settings.routeAdd')}`,
+          ),
+        ),
+        // 4. Connection & Preview
+        h(
+          'section',
+          { className: 'dsh-settings-section', 'data-settings-section': 'connection' },
+          h('div', { className: 'dsh-settings-section-title' }, t('settings.secConnection')),
+          h(
+            'label',
+            { className: 'dsh-settings-col' },
+            h('span', null, t('settings.personaUrl'), ' ', envBadge('personaUrl')),
+            h('input', {
+              type: 'text',
+              className: 'dsh-settings-input',
+              value: draft.personaUrl,
+              disabled: lockedSet.has('personaUrl'),
+              onChange: (e) => setDraft((p) => ({ ...p, personaUrl: e.target.value })),
+            }),
+          ),
+          h(
+            'label',
+            { className: 'dsh-settings-row' },
+            h('span', null, t('settings.allowRemote'), ' ', envBadge('allowRemote')),
+            h('input', {
+              type: 'checkbox',
+              checked: draft.allowRemote,
+              disabled: lockedSet.has('allowRemote'),
+              onChange: (e) => setDraft((p) => ({ ...p, allowRemote: e.target.checked })),
+            }),
+          ),
+          h(
+            'label',
+            { className: 'dsh-settings-col' },
+            h('span', null, t('settings.allowedRoots'), ' ', envBadge('allowedRoots')),
+            h('textarea', {
+              className: 'dsh-settings-textarea',
+              value: draft.allowedRootsText,
+              disabled: lockedSet.has('allowedRoots'),
+              onChange: (e: any) => setDraft((p) => ({ ...p, allowedRootsText: e.target.value })),
+            }),
+          ),
+          h(
+            'label',
+            { className: 'dsh-settings-col' },
+            h('span', null, t('settings.extraBlocked'), ' ', envBadge('extraBlockedPatterns')),
+            h('textarea', {
+              className: 'dsh-settings-textarea',
+              value: draft.extraBlockedText,
+              disabled: lockedSet.has('extraBlockedPatterns'),
+              onChange: (e: any) => setDraft((p) => ({ ...p, extraBlockedText: e.target.value })),
+            }),
+          ),
+        ),
+        // 5. Engines Registry
+        h(
+          'section',
+          { className: 'dsh-settings-section', 'data-settings-section': 'engines' },
+          h('div', { className: 'dsh-settings-section-title' }, t('settings.secEngines')),
+          h(
+            'div',
+            { className: 'dsh-settings-chip-list' },
+            (enginesState.activeEngines || []).map((eng) =>
+              h(
+                'span',
+                { key: eng.id, className: 'dsh-settings-chip', 'data-engine-chip': eng.id },
+                h('span', { className: 'dsh-settings-dot', style: { background: eng.color || '#94a3b8' } }),
+                h('span', null, eng.label || eng.id),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-settings-mini-btn',
+                    'data-action': 'erase-engine',
+                    'data-engine-id': eng.id,
+                    onClick: () => void handleEraseEngine(eng.id),
+                  },
+                  '×',
+                ),
+              ),
+            ),
+          ),
+          Array.isArray(enginesState.erasedBuiltins) &&
+            enginesState.erasedBuiltins.length > 0 &&
+            h(
+              'div',
+              { className: 'dsh-settings-col' },
+              h('span', { style: { fontSize: '11px', opacity: 0.75 } }, t('settings.engineErasedLabel')),
+              h(
+                'div',
+                { className: 'dsh-settings-chip-list' },
+                enginesState.erasedBuiltins.map((eng) =>
+                  h(
+                    'button',
+                    {
+                      key: eng.id,
+                      type: 'button',
+                      className: 'dsh-settings-mini-btn',
+                      'data-action': 'restore-engine',
+                      'data-engine-id': eng.id,
+                      onClick: () => void handleRestoreEngine(eng.id),
+                    },
+                    `+ ${eng.label || eng.id}`,
+                  ),
+                ),
+              ),
+            ),
+          h(
+            'div',
+            { className: 'dsh-settings-inline-grid' },
+            h('input', {
+              type: 'text',
+              className: 'dsh-settings-input',
+              placeholder: t('settings.engineId'),
+              value: newEngine.id,
+              onChange: (e) => setNewEngine((p) => ({ ...p, id: e.target.value })),
+            }),
+            h('input', {
+              type: 'text',
+              className: 'dsh-settings-input',
+              placeholder: t('settings.engineLabel'),
+              value: newEngine.label,
+              onChange: (e) => setNewEngine((p) => ({ ...p, label: e.target.value })),
+            }),
+            h('input', {
+              type: 'text',
+              className: 'dsh-settings-input',
+              placeholder: t('settings.engineColor'),
+              value: newEngine.color,
+              onChange: (e) => setNewEngine((p) => ({ ...p, color: e.target.value })),
+            }),
+            h('input', {
+              type: 'text',
+              className: 'dsh-settings-input',
+              placeholder: t('settings.enginePatterns'),
+              value: newEngine.matchPatterns,
+              onChange: (e) => setNewEngine((p) => ({ ...p, matchPatterns: e.target.value })),
+            }),
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'dsh-settings-mini-btn', 'data-action': 'add-engine', onClick: () => void handleAddEngine() },
+            `+ ${t('settings.engineAdd')}`,
+          ),
+        ),
+        statusMsg && h('div', { className: 'dsh-home-feedback', role: 'status' }, statusMsg),
+      ),
+      h(
+        'div',
+        { className: 'dsh-settings-foot' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'dsh-settings-mini-btn',
+            'data-action': 'reset-settings',
+            disabled: saving,
+            onClick: () => void handleReset(),
+          },
+          t('settings.reset'),
+        ),
+        h(
+          'div',
+          { style: { display: 'inline-flex', gap: '6px' } },
+          h(
+            'button',
+            { type: 'button', className: 'dsh-settings-mini-btn', onClick: onClose },
+            t('settings.close'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-home-launch-btn',
+              'data-primary': 'true',
+              'data-action': 'save-settings',
+              disabled: saving,
+              onClick: () => void handleSave(),
+            },
+            saving ? t('settings.saving') : t('settings.save'),
+          ),
+        ),
+      ),
+    ),
+  )
+}
+

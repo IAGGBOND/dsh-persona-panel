@@ -1,8 +1,31 @@
-import { normalizeParentOrigin } from './security.mjs'
-import { PROXY_AUTH_PLACEHOLDER_TOKEN } from './constants.mjs'
-import { GLASS_PRESETS, getEffectiveSettingsSync } from './settings.mjs'
+import type { GlassPreset } from '../shared/types'
+import { normalizeParentOrigin } from './security'
+import { PROXY_AUTH_PLACEHOLDER_TOKEN } from './constants'
+import { GLASS_PRESETS, getEffectiveSettingsSync } from './settings'
 
-export const GLASS_THEME_PRESETS = Object.freeze({
+export interface GlassPresetTokens {
+  surface: string
+  inset: string
+  field: string
+  sidebarGroupBg: string
+  stripeBg: string
+  l1Blur: string
+  l2Bg: string
+  l2Blur: string
+  dockBg: string
+  l3Surface: string
+  l3Inset: string
+  l3Field: string
+  l3Blur: string
+}
+
+export interface BootScriptOptions {
+  glassPreset?: string
+  env?: NodeJS.ProcessEnv
+  settingsFile?: string
+}
+
+export const GLASS_THEME_PRESETS: Readonly<Record<GlassPreset, Readonly<GlassPresetTokens>>> = Object.freeze({
   smoky: Object.freeze({
     surface: 'rgba(18, 20, 26, 0.36)',
     inset: 'rgba(14, 16, 22, 0.28)',
@@ -50,12 +73,12 @@ export const GLASS_THEME_PRESETS = Object.freeze({
   }),
 })
 
-export function normalizeGlassPreset(preset) {
+export function normalizeGlassPreset(preset: unknown): GlassPreset {
   const clean = typeof preset === 'string' ? preset.trim().toLowerCase() : ''
-  return GLASS_PRESETS.includes(clean) ? clean : 'smoky'
+  return (GLASS_PRESETS as readonly string[]).includes(clean) ? (clean as GlassPreset) : 'smoky'
 }
 
-export function getGlassThemeVars(preset = 'smoky') {
+export function getGlassThemeVars(preset: unknown = 'smoky'): readonly (readonly [string, string])[] {
   const p = GLASS_THEME_PRESETS[normalizeGlassPreset(preset)]
   return Object.freeze([
     ['color-scheme', 'dark'],
@@ -79,13 +102,13 @@ export function getGlassThemeVars(preset = 'smoky') {
     ['--ink-3', 'rgba(206, 213, 226, 0.6)'],
     ['--assistant-dock-open-max', 'min(74vh, 680px)'],
     ['--assistant-dock-verify-preview-max', 'min(78vh, 740px)'],
-  ])
+  ] as const)
 }
 
 // Single source of truth for L0/L1 glass theme variables shared by both boot script and injected stylesheet
 export const GLASS_THEME_VARS = getGlassThemeVars('smoky')
 
-export function buildGlassThemeInject(preset = 'smoky') {
+export function buildGlassThemeInject(preset: unknown = 'smoky'): string {
   const normalized = normalizeGlassPreset(preset)
   const p = GLASS_THEME_PRESETS[normalized]
   const rootDecls = getGlassThemeVars(normalized)
@@ -214,7 +237,7 @@ html[data-dsh-hide-sidebar="1"] header button[aria-label*="sidebar" i] {
 
 export const GLASS_THEME_INJECT = buildGlassThemeInject('smoky')
 
-export function buildDarkBootScript(parentOrigin = '', options = {}) {
+export function buildDarkBootScript(parentOrigin = '', options: BootScriptOptions = {}): string {
   const safeOrigin = normalizeParentOrigin(parentOrigin)
   const preset = normalizeGlassPreset(
     options?.glassPreset !== undefined
@@ -378,7 +401,11 @@ document.addEventListener("click",function(ev){
   return `<script>${scriptBody.replace(/\n\s*/g, '')}</script>`
 }
 
-export function injectGlassThemeHtml(rawHtml, parentOrigin = '', options = {}) {
+export function injectGlassThemeHtml(
+  rawHtml: unknown,
+  parentOrigin = '',
+  options: BootScriptOptions = {},
+): string {
   const preset = normalizeGlassPreset(
     options?.glassPreset !== undefined
       ? options.glassPreset

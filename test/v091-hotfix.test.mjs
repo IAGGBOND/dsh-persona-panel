@@ -9,9 +9,9 @@ import { readFile } from 'node:fs/promises'
 import {
   PROXY_AUTH_PLACEHOLDER_TOKEN,
   buildDarkBootScript,
+  rewriteUpstreamPathWithToken,
   startGlassProxy,
 } from '../index.mjs'
-import { rewriteUpstreamPathWithToken } from '../src/server/proxy.mjs'
 
 function createBootHarness(options = {}) {
   const parentOrigin = options.parentOrigin ?? 'http://127.0.0.1:3000'
@@ -418,18 +418,18 @@ test('v0.9.1 #3: client.js 单次 /launch + postMessage 导航 + 反向高亮 + 
   assert.match(clientSrc, /fetch\(LAUNCH_PATH,[\s\S]*?\}\s*,\s*\[nonce\]\)/, '初始 /launch 应仅在 nonce 变化时触发')
 
   // 3. postMessage 无刷新导航与就绪补发
-  assert.ok(clientSrc.includes("type: 'dsh-persona-navigate'"), '切路由应发送 dsh-persona-navigate')
-  assert.ok(clientSrc.includes("msg.type === 'dsh-persona-ready'"), '应监听 dsh-persona-ready 补发待导航路由')
+  assert.match(clientSrc, /type:\s*['"]dsh-persona-navigate['"]/, '切路由应发送 dsh-persona-navigate')
+  assert.match(clientSrc, /msg\.type === ['"]dsh-persona-ready['"]/, '应监听 dsh-persona-ready 补发待导航路由')
   assert.ok(clientSrc.includes('pendingNavPathRef'), '应支持 iframe 未就绪时暂存待导航路由')
   assert.ok(clientSrc.includes('observedRouteListeners'), '应支持 iframe 路由变化反向同步侧栏高亮')
 
   // 4. 侧栏顶部 + 默认改开 DSH 快问，同时保留 Persona 长任务入口
-  assert.ok(clientSrc.includes('const handleNewDsh = () => {\n            nav.startDshSession()'), '+ 主按钮应默认开 DSH 快问')
-  assert.ok(clientSrc.includes("const handleNewPersonaTask = () =>"), '应保留发起 Persona 长任务入口')
-  assert.ok(clientSrc.includes("openExternalSession('/j/new', 'persona:new')"))
+  assert.match(clientSrc, /const handleNewDsh = \(\) => \{\s*nav\.startDshSession\(\)/, '+ 主按钮应默认开 DSH 快问')
+  assert.ok(clientSrc.includes('const handleNewPersonaTask = () =>'), '应保留发起 Persona 长任务入口')
+  assert.match(clientSrc, /openExternalSession\(['"]\/j\/new['"],\s*['"]persona:new['"]\)/)
 
   // 5. 休眠唤醒 online / visibilitychange 健康探活与自动重连
-  assert.ok(clientSrc.includes("window.addEventListener('online'"), '应监听 window online 事件触发探活重连')
-  assert.ok(clientSrc.includes("type: 'dsh-persona-ping'"), '唤醒探活应发送 dsh-persona-ping')
-  assert.ok(clientSrc.includes("msg.type === 'dsh-persona-pong'"), '唤醒探活应监听 dsh-persona-pong')
+  assert.match(clientSrc, /window\.addEventListener\(['"]online['"]/, '应监听 window online 事件触发探活重连')
+  assert.match(clientSrc, /type:\s*['"]dsh-persona-ping['"]/, '唤醒探活应发送 dsh-persona-ping')
+  assert.match(clientSrc, /msg\.type === ['"]dsh-persona-pong['"]/, '唤醒探活应监听 dsh-persona-pong')
 })

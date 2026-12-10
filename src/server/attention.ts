@@ -1,13 +1,20 @@
+import type {
+  AttentionActiveTaskItem,
+  AttentionDeliveryItem,
+  AttentionNeedsYouItem,
+  AttentionSnapshot,
+} from '../shared/types'
 import {
   DEFAULT_ATTENTION_CACHE_TTL_MS,
   DEFAULT_MACHINE_ID,
   classifySource,
   folderName,
-} from './constants.mjs'
-import { readLocalPersonaConfig } from './config.mjs'
-import { extractErrorCode, logWarn } from './logger.mjs'
+} from './constants'
+import { readLocalPersonaConfig, type PersonaConfig } from './config'
+import { extractErrorCode, logWarn, type LogOptions } from './logger'
+import type { RawPersonaSession, SessionTrackerLike } from './sessions'
 
-const STAGE_PROGRESS = {
+const STAGE_PROGRESS: Record<string, number> = {
   plan: 15,
   develop: 45,
   review: 70,
@@ -16,13 +23,74 @@ const STAGE_PROGRESS = {
   verify: 96,
 }
 
-const attentionCache = new Map()
+interface FetchJsonResult {
+  ok: boolean
+  status: number
+  latencyMs: number
+  data: Record<string, unknown> | null
+  error?: string
+}
 
-export function clearAttentionCache() {
+export interface GetAttentionSnapshotOptions extends LogOptions {
+  config?: PersonaConfig
+  now?: number
+  cacheTtlMs?: number
+  bypassCache?: boolean
+  proxyOnline?: boolean
+  fetchImpl?: typeof fetch
+  timeoutMs?: number
+  tracker?: SessionTrackerLike | null
+}
+
+export interface PromoteMessage {
+  role?: string
+  text?: string
+  content?: string
+}
+
+export interface PromotePayload {
+  title?: string
+  cwd?: string
+  sessionId?: string
+  summary?: string
+  messages?: PromoteMessage[]
+  mode?: 'todo' | 'chat' | string
+}
+
+export interface PromoteDraft {
+  title: string
+  cwd: string
+  sessionId: string
+  draftPrompt: string
+}
+
+export interface PromoteResult {
+  ok: boolean
+  status: number
+  mode?: 'todo' | 'draft'
+  todoId?: string
+  route?: string
+  title?: string
+  cwd?: string
+  sessionId?: string
+  draftPrompt: string
+  fallbackReason?: string
+  error?: string
+}
+
+export interface PromoteOptions extends LogOptions {
+  config?: PersonaConfig
+  fetchImpl?: typeof fetch
+  timeoutMs?: number
+}
+
+const attentionCache = new Map<string, { fetchedAt: number; snapshot: AttentionSnapshot }>()
+
+export function clearAttentionCache(): void {
   attentionCache.clear()
 }
 
-function parseTimestamp(value) {
+function parseTimestamp(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (typeof value === 'string' && value.trim()) {
     const ms = Date.parse(value)
@@ -31,16 +99,16 @@ function parseTimestamp(value) {
   return 0
 }
 
-function clipText(value, maxLen = 200) {
+function clipText(value: unknown, maxLen = 200): string {
   if (typeof value !== 'string') return ''
   const compact = value.replace(/\s+/g, ' ').trim()
   if (!compact) return ''
   return compact.length > maxLen ? `${compact.slice(0, maxLen - 1)}…` : compact
 }
 
-function computeTodoProgress(todo) {
+function computeTodoProgress(todo: Record<string, unknown>): number | null {
   if (todo?.done_at) return 100
-  const child = todo?.child_summary
+  const child = todo?.child_summary as { total?: unknown; done?: unknown } | undefined
   if (child && typeof child.total === 'number' && child.total > 0) {
     const done = typeof child.done === 'number' ? child.done : 0
     return Math.max(0, Math.min(100, Math.round((done / child.total) * 100)))
@@ -52,37 +120,61 @@ function computeTodoProgress(todo) {
   return null
 }
 
-function todoNeedsAttention(todo) {
+function todoNeedsAttention(todo: Record<string, unknown>): { kind: string; reason: string } | null {
   if (!todo || todo.done_at || todo.cancelled_at) return null
-  if (todo.ask) {
-    const reason = clipText(todo.ask.question || todo.ask.summary || todo.ask.reason || '', 140)
+  const ask = todo.ask as Record<string, unknown> | undefined
+  if (ask) {
+    const reason = clipText(ask.question || ask.summary || ask.reason || '', 140)
     return { kind: 'todo-ask', reason }
   }
-  if (todo.decision_review && !todo.decision_review.dismissal_id) {
+  const review = todo.decision_review as Record<string, unknown> | undefined
+  if (review && !review.dismissal_id) {
     return { kind: 'todo-review', reason: clipText(todo.notes_preview || '', 140) }
   }
-  const primaryWait = todo.primary_wait || todo.wait
+  const primaryWait = (todo.primary_wait || todo.wait) as Record<string, unknown> | undefined
   if (primaryWait && (primaryWait.owner === true || primaryWait.who === 'owner' || primaryWait.kind === 'owner' || primaryWait.kind === 'approval' || primaryWait.kind === 'decision')) {
     return { kind: 'todo-wait', reason: clipText(primaryWait.reason || primaryWait.summary || primaryWait.label || '', 140) }
   }
-  if (todo.orphaned || todo.start_error) {
-    return { kind: 'todo-blocked', reason: clipText(todo.start_error || todo.orphaned?.reason || '', 140) }
+  const orphaned = todo.orphaned as Record<string, unknown> | undefined
+  if (orphaned || todo.start_error) {
+    return { kind: 'todo-blocked', reason: clipText(todo.start_error || orphaned?.reason || '', 140) }
   }
   return null
 }
 
-function pickTodoRoute(todo) {
+interface TodoAgentEntry {
+  released_at?: unknown
+  dismissed_at?: unknown
+  session_id?: string
+  machine_id?: string
+  cwd?: string
+  agent?: string
+}
+
+function pickTodoRoute(todo: Record<string, unknown>): {
+  todoRoute: string
+  sessionRoute: string
+  activeAgent: TodoAgentEntry | undefined
+} {
   const id = typeof todo?.id === 'string' ? todo.id.trim() : ''
   const todoRoute = id ? `/todos/${encodeURIComponent(id)}` : '/todos'
-  const agents = Array.isArray(todo?.agents) ? todo.agents : []
-  const activeAgent = agents.find(a => a && !a.released_at && !a.dismissed_at && a.session_id)
-  const sessionRoute = activeAgent
+  const agents = Array.isArray(todo?.agents) ? (todo.agents as TodoAgentEntry[]) : []
+  const activeAgent = agents.find((a) => a && !a.released_at && !a.dismissed_at && a.session_id)
+  const sessionRoute = activeAgent && activeAgent.session_id
     ? `/s/${encodeURIComponent(activeAgent.machine_id || DEFAULT_MACHINE_ID)}/${encodeURIComponent(activeAgent.session_id)}`
     : ''
   return { todoRoute, sessionRoute, activeAgent }
 }
 
-async function fetchJsonSafe(fetchImpl, url, headers, timeoutMs, stage, route, options) {
+async function fetchJsonSafe(
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  stage: string,
+  route: string,
+  options: LogOptions,
+): Promise<FetchJsonResult> {
   const startedAt = Date.now()
   try {
     const res = await fetchImpl(url, {
@@ -94,18 +186,19 @@ async function fetchJsonSafe(fetchImpl, url, headers, timeoutMs, stage, route, o
       logWarn(stage, `Upstream ${route} returned non-OK status`, { route, status: res.status }, options)
       return { ok: false, status: res.status, latencyMs, data: null, error: `http-${res.status}` }
     }
-    const data = await res.json().catch(() => null)
+    const data = await res.json().catch(() => null) as Record<string, unknown> | null
     return { ok: true, status: res.status, latencyMs, data }
   } catch (err) {
     const latencyMs = Math.max(0, Date.now() - startedAt)
     const code = extractErrorCode(err)
     logWarn(stage, `Failed to fetch ${route}`, { route, code }, options)
+    const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
     return {
       ok: false,
       status: 0,
       latencyMs,
       data: null,
-      error: err?.name === 'TimeoutError' ? 'timeout' : 'offline',
+      error: errName === 'TimeoutError' ? 'timeout' : 'offline',
     }
   }
 }
@@ -121,22 +214,34 @@ function normalizeAttentionPayload({
   sessionsRes,
   proxyOnline,
   tracker,
-}) {
-  const needsYou = []
-  const activeTasks = []
-  const recentDeliveries = []
-  const seenSessionRoutes = new Set()
+}: {
+  cfg: PersonaConfig
+  now: number
+  healthRes: FetchJsonResult
+  machinesRes: FetchJsonResult
+  interactionsRes: FetchJsonResult
+  todosRes: FetchJsonResult
+  inboxRes: FetchJsonResult
+  sessionsRes: FetchJsonResult
+  proxyOnline: boolean | undefined
+  tracker: SessionTrackerLike | null
+}): AttentionSnapshot {
+  const needsYou: AttentionNeedsYouItem[] = []
+  const activeTasks: AttentionActiveTaskItem[] = []
+  const recentDeliveries: AttentionDeliveryItem[] = []
+  const seenSessionRoutes = new Set<string>()
 
-  // 1. Pending Interactions (approvals / permissions / questions / plans)
+  // 1. Pending Interactions
   const rawInteractions = Array.isArray(interactionsRes?.data?.interactions)
-    ? interactionsRes.data.interactions
+    ? (interactionsRes.data.interactions as Record<string, unknown>[])
     : []
   for (const ix of rawInteractions) {
-    if (!ix || !ix.id || ix.mirror_of) continue
+    if (!ix || typeof ix.id !== 'string' || !ix.id || ix.mirror_of) continue
     const title = clipText(ix.task_title || ix.session_title || ix.tool_name || ix.id, 120)
+    const questions = Array.isArray(ix.questions) ? (ix.questions as Array<{ question?: unknown }>) : []
     const summary = clipText(
       ix.summary ||
-        (Array.isArray(ix.questions) && ix.questions[0]?.question) ||
+        questions[0]?.question ||
         ix.tool_name ||
         '',
       160,
@@ -158,9 +263,11 @@ function normalizeAttentionPayload({
   }
 
   // 2. Todos -> NeedsYou / ActiveTasks / RecentDeliveries
-  const rawTodos = Array.isArray(todosRes?.data?.todos) ? todosRes.data.todos : []
+  const rawTodos = Array.isArray(todosRes?.data?.todos)
+    ? (todosRes.data.todos as Record<string, unknown>[])
+    : []
   for (const todo of rawTodos) {
-    if (!todo || !todo.id) continue
+    if (!todo || typeof todo.id !== 'string' || !todo.id) continue
     const title = clipText(todo.title || todo.id, 120)
     const project = clipText(todo.project || todo.effective_direction_name || '', 48)
     const { todoRoute, sessionRoute, activeAgent } = pickTodoRoute(todo)
@@ -170,9 +277,10 @@ function normalizeAttentionPayload({
 
     if (todo.done_at) {
       const doneAt = parseTimestamp(todo.done_at) || updatedAt
+      const resultReport = todo.result_report as Record<string, unknown> | undefined
       const summary = clipText(
         todo.done_reason ||
-          todo.result_report?.summary ||
+          resultReport?.summary ||
           todo.notes_preview ||
           '',
         180,
@@ -210,7 +318,7 @@ function normalizeAttentionPayload({
 
     const progress = computeTodoProgress(todo)
     const hasLiveAgent = Boolean(activeAgent)
-    const status = attn
+    const status: 'working' | 'waiting' | 'open' = attn
       ? 'waiting'
       : hasLiveAgent || todo.stage
         ? 'working'
@@ -237,14 +345,17 @@ function normalizeAttentionPayload({
   }
 
   // 3. Inbox -> Actionable / Urgent items into NeedsYou
-  const rawInbox = Array.isArray(inboxRes?.data?.items) ? inboxRes.data.items : []
+  const rawInbox = Array.isArray(inboxRes?.data?.items)
+    ? (inboxRes.data.items as Record<string, unknown>[])
+    : []
   for (const item of rawInbox) {
-    if (!item || !item.id || item.done_at) continue
+    if (!item || typeof item.id !== 'string' || !item.id || item.done_at) continue
     const isAction = item.status === 'action' || item.tier === 'action' || item.urgent === true
     if (!isAction) continue
     const title = clipText(item.title || item.where || item.sender || item.id, 120)
     const summary = clipText(item.summary || item.recap || item.preview || '', 160)
-    const route = `/inbox/${encodeURIComponent(item.id)}${item.manager ? `?manager=${encodeURIComponent(item.manager)}` : ''}`
+    const manager = typeof item.manager === 'string' ? item.manager : ''
+    const route = `/inbox/${encodeURIComponent(item.id)}${manager ? `?manager=${encodeURIComponent(manager)}` : ''}`
     needsYou.push({
       id: `inbox:${item.id}`,
       rawId: item.id,
@@ -261,12 +372,14 @@ function normalizeAttentionPayload({
   }
 
   // 4. Sessions -> mainWorking + active external agent sessions not already linked to a todo
-  const rawSessions = Array.isArray(sessionsRes?.data?.sessions) ? sessionsRes.data.sessions : []
+  const rawSessions = Array.isArray(sessionsRes?.data?.sessions)
+    ? (sessionsRes.data.sessions as RawPersonaSession[])
+    : []
   if (tracker && rawSessions.length > 0) {
     tracker.ingestRawSessions(rawSessions)
   }
   let mainWorking = false
-  const engineCounts = { persona: 0, agy: 0, codex: 0, claude: 0 }
+  const engineCounts: Record<string, number> = { persona: 0, agy: 0, codex: 0, claude: 0 }
   for (const s of rawSessions) {
     if (!s || !s.session_id || s.archived === true) continue
     const rawTitle = typeof s.title === 'string' ? s.title.trim() : ''
@@ -317,7 +430,7 @@ function normalizeAttentionPayload({
   })
 
   activeTasks.sort((a, b) => {
-    const rank = (st) => (st === 'working' ? 2 : st === 'waiting' ? 1 : 0)
+    const rank = (st: string): number => (st === 'working' ? 2 : st === 'waiting' ? 1 : 0)
     const diff = rank(b.status) - rank(a.status)
     if (diff !== 0) return diff
     return (b.updatedAt || 0) - (a.updatedAt || 0)
@@ -326,16 +439,19 @@ function normalizeAttentionPayload({
   recentDeliveries.sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0))
 
   // 5. Health & Machines summary
-  const rawMachines = Array.isArray(machinesRes?.data?.machines) ? machinesRes.data.machines : []
-  const onlineMachines = rawMachines.filter(m => m && m.online === true)
-  const detectedEngines = new Set()
-  let minRttMs = null
+  const rawMachines = Array.isArray(machinesRes?.data?.machines)
+    ? (machinesRes.data.machines as Array<Record<string, unknown>>)
+    : []
+  const onlineMachines = rawMachines.filter((m) => m && m.online === true)
+  const detectedEngines = new Set<string>()
+  let minRttMs: number | null = null
   for (const m of onlineMachines) {
-    if (typeof m.route?.rtt_ms === 'number' && Number.isFinite(m.route.rtt_ms)) {
-      minRttMs = minRttMs === null ? m.route.rtt_ms : Math.min(minRttMs, m.route.rtt_ms)
+    const routeObj = m.route as { rtt_ms?: unknown } | undefined
+    if (typeof routeObj?.rtt_ms === 'number' && Number.isFinite(routeObj.rtt_ms)) {
+      minRttMs = minRttMs === null ? routeObj.rtt_ms : Math.min(minRttMs, routeObj.rtt_ms)
     }
     if (Array.isArray(m.engines)) {
-      for (const eng of m.engines) {
+      for (const eng of m.engines as Array<{ available?: unknown; id?: unknown }>) {
         if (eng?.available && eng?.id) detectedEngines.add(String(eng.id))
       }
     }
@@ -344,7 +460,7 @@ function normalizeAttentionPayload({
   const health = {
     online: hubOnline,
     authenticated: cfg.token !== null,
-    status: hubOnline ? 'online' : 'offline',
+    status: (hubOnline ? 'online' : 'offline') as 'online' | 'offline',
     hubName: typeof healthRes?.data?.hub_name === 'string' ? healthRes.data.hub_name : '',
     hubVersion: typeof healthRes?.data?.version === 'string' ? healthRes.data.version : '',
     latencyMs: healthRes?.ok ? healthRes.latencyMs : (sessionsRes?.ok ? sessionsRes.latencyMs : null),
@@ -376,7 +492,9 @@ function normalizeAttentionPayload({
   }
 }
 
-export async function getAttentionSnapshot(options = {}) {
+export async function getAttentionSnapshot(
+  options: GetAttentionSnapshotOptions = {},
+): Promise<AttentionSnapshot> {
   const cfg = options.config || await readLocalPersonaConfig()
   const now = typeof options.now === 'number' ? options.now : Date.now()
   const cacheTtlMs = typeof options.cacheTtlMs === 'number' && options.cacheTtlMs >= 0
@@ -533,7 +651,7 @@ export async function getAttentionSnapshot(options = {}) {
   return snapshot
 }
 
-export function buildPromoteDraft(payload = {}) {
+export function buildPromoteDraft(payload: PromotePayload = {}): PromoteDraft {
   const title = clipText(payload?.title || '', 160) || 'DSH Promoted Task'
   const cwd = typeof payload?.cwd === 'string' ? payload.cwd.trim().slice(0, 512) : ''
   const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim().slice(0, 128) : ''
@@ -550,7 +668,7 @@ export function buildPromoteDraft(payload = {}) {
   if (summary) {
     lines.push('', '## Context Summary', summary)
   }
-  const cleanMsgs = []
+  const cleanMsgs: string[] = []
   for (const m of rawMessages) {
     if (!m || typeof m !== 'object') continue
     const role = typeof m.role === 'string' && m.role.trim() ? m.role.trim().slice(0, 24) : 'note'
@@ -568,7 +686,10 @@ export function buildPromoteDraft(payload = {}) {
   }
 }
 
-export async function promoteDshSession(payload = {}, options = {}) {
+export async function promoteDshSession(
+  payload: PromotePayload = {},
+  options: PromoteOptions = {},
+): Promise<PromoteResult> {
   const { title, cwd, sessionId, draftPrompt } = buildPromoteDraft(payload)
   const requestedMode = payload?.mode === 'chat' ? 'chat' : 'todo'
   const cfg = options.config || await readLocalPersonaConfig()
@@ -614,7 +735,7 @@ export async function promoteDshSession(payload = {}, options = {}) {
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (res.ok) {
-      const data = await res.json().catch(() => null)
+      const data = await res.json().catch(() => null) as { todo?: { id?: unknown }; id?: unknown } | null
       const todoId = typeof data?.todo?.id === 'string'
         ? data.todo.id
         : (typeof data?.id === 'string' ? data.id : '')
@@ -651,6 +772,7 @@ export async function promoteDshSession(payload = {}, options = {}) {
       route: '/api/v1/todos',
       code: extractErrorCode(err),
     }, options)
+    const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
     return {
       ok: true,
       status: 200,
@@ -660,7 +782,7 @@ export async function promoteDshSession(payload = {}, options = {}) {
       cwd,
       sessionId,
       draftPrompt,
-      fallbackReason: err?.name === 'TimeoutError' ? 'timeout' : 'offline',
+      fallbackReason: errName === 'TimeoutError' ? 'timeout' : 'offline',
     }
   }
 }

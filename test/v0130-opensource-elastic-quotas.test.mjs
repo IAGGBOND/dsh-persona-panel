@@ -394,10 +394,10 @@ test('v0.13.0: client.js 弹性自适应网格（0/1/2/3/4+ 卡片、无 dsh 跨
   assert.ok(clientSrc.includes('.dsh-home-quotas-grid[data-count="3"]'))
   assert.ok(clientSrc.includes('.dsh-home-quotas-grid[data-count="4"]'))
   assert.ok(clientSrc.includes('repeat(auto-fit, minmax(230px, 1fr))'))
-  assert.ok(clientSrc.includes("QUOTA_PROVIDERS_PATH = '/api/dsh-persona-panel/quotas/providers'"))
+  assert.match(clientSrc, /QUOTA_PROVIDERS_PATH = ['"]\/api\/dsh-persona-panel\/quotas\/providers['"]/)
 
   // 2. 词典中英文严格对称
-  const dictMatch = clientSrc.match(/const dictionaries = (\{[\s\S]*?\n    \})\n\n    \/\/ === 3\. Styles ===/)
+  const dictMatch = clientSrc.match(/(?:const|var) dictionaries = (\{[\s\S]*?\n    \});?\s*\n\s*\/\/ === 3\. Styles ===/)
   assert.ok(dictMatch)
   const dictionaries = vm.runInNewContext(`(${dictMatch[1]})`)
   assert.deepEqual(Object.keys(dictionaries.zh).sort(), Object.keys(dictionaries.en).sort())

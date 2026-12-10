@@ -517,10 +517,10 @@ test('P1-3/P1-4/P1-7/P1-8: client.js 前端性能优化、竞态清理、按需�
   const clientSrc = await readFile(path.resolve(process.cwd(), 'client.js'), 'utf8')
 
   // P1-3: TelemetryBar / PreviewCodeView / PreviewMarkdownView 拆分与 memo 化
-  assert.ok(clientSrc.includes('const TelemetryBar = React.memo('), '应拆出 React.memo 的 TelemetryBar')
-  assert.ok(clientSrc.includes('const PreviewCodeView = React.memo('), '应拆出 React.memo 的 PreviewCodeView')
-  assert.ok(clientSrc.includes('const PreviewMarkdownView = React.memo('), '应拆出 React.memo 的 PreviewMarkdownView')
-  assert.ok(clientSrc.includes('PREVIEW_CHUNK_LINES = 2000'), '超长文件预览应有 2000 行分块上限')
+  assert.match(clientSrc, /(?:const|var) TelemetryBar = React\.memo\(/, '应拆出 React.memo 的 TelemetryBar')
+  assert.match(clientSrc, /(?:const|var) PreviewCodeView = React\.memo\(/, '应拆出 React.memo 的 PreviewCodeView')
+  assert.match(clientSrc, /(?:const|var) PreviewMarkdownView = React\.memo\(/, '应拆出 React.memo 的 PreviewMarkdownView')
+  assert.match(clientSrc, /PREVIEW_CHUNK_LINES\s*=\s*(?:2000|2e3)/, '超长文件预览应有 2000 行分块上限')
 
   // P1-4: AbortController 与拖拽仅在 mouseup 持久化
   assert.ok(clientSrc.includes('new AbortController()'), '异步拉取应使用 AbortController')
@@ -529,7 +529,7 @@ test('P1-3/P1-4/P1-7/P1-8: client.js 前端性能优化、竞态清理、按需�
 
   // P1-7: 按需归档与 visibilityState 感知
   assert.ok(clientSrc.includes('includeArchived=1'), '侧栏归档应按需传 includeArchived=1')
-  assert.ok(clientSrc.includes("document.addEventListener('visibilitychange'"), '轮询应监听 visibilitychange')
+  assert.match(clientSrc, /document\.addEventListener\(['"]visibilitychange['"]/, '轮询应监听 visibilitychange')
 
   // P1-8: 统计页隐藏浏览器打开按钮、支持 claude 与 personaTokens
   assert.ok(clientSrc.includes('!isAnalyticsRoute &&'), '统计页应隐藏指向 /__analytics__ 的外链按钮')

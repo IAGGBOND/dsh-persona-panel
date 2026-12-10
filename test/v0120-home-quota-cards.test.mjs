@@ -240,31 +240,36 @@ test('v0.12.0: client.js 首屏独立三列模型额度卡片、自动加载与 
   // 1. 首屏位置核验：provider-quotas 位于 Topbar/feedback 下方、dsh-home-columns 正上方，且已移出 second-screen-telemetry
   const homeFnIdx = clientSrc.indexOf('function HomeCommandCenter(')
   assert.ok(homeFnIdx > 0, '应存在 HomeCommandCenter 组件')
-  const homeReturnIdx = clientSrc.indexOf("'data-screen': 'command-center'", homeFnIdx)
+  const homeReturnMatch = clientSrc.slice(homeFnIdx).match(/['"]data-screen['"]:\s*['"]command-center['"]/)
+  assert.ok(homeReturnMatch, 'HomeCommandCenter 应标记 data-screen="command-center"')
+  const homeReturnIdx = homeFnIdx + homeReturnMatch.index
   const topbarPos = clientSrc.indexOf('dsh-home-topbar', homeReturnIdx)
   const feedbackPos = clientSrc.indexOf('dsh-home-feedback', homeReturnIdx)
   const quotasRenderPos = clientSrc.indexOf('renderQuotaCards()', homeReturnIdx)
   const columnsPos = clientSrc.indexOf('dsh-home-columns', homeReturnIdx)
-  const secondScreenPos = clientSrc.indexOf("'data-screen': 'second-screen-telemetry'", homeReturnIdx)
+  const secondScreenMatch = clientSrc.slice(homeReturnIdx).match(/['"]data-screen['"]:\s*['"]second-screen-telemetry['"]/)
+  assert.ok(secondScreenMatch)
+  const secondScreenPos = homeReturnIdx + secondScreenMatch.index
   assert.ok(topbarPos > 0 && feedbackPos > topbarPos, 'Topbar 与 feedback 顺序正确')
   assert.ok(
     quotasRenderPos > feedbackPos && quotasRenderPos < columnsPos,
     'renderQuotaCards() 必须位于 Topbar/feedback 正下方、dsh-home-columns 正上方（首页第一屏）',
   )
   assert.ok(secondScreenPos > columnsPos, 'second-screen-telemetry 应位于第二屏')
-  const secondScreenSlice = clientSrc.slice(secondScreenPos, clientSrc.indexOf('function NativeHomePage', secondScreenPos))
+  const secondScreenEnd = clientSrc.indexOf('function NativeHomePage', secondScreenPos)
+  const secondScreenSlice = clientSrc.slice(secondScreenPos, secondScreenEnd > 0 ? secondScreenEnd : undefined)
   assert.ok(!secondScreenSlice.includes('renderQuotaCards'), '第二屏折叠区不应再包含模型额度卡片')
   assert.ok(secondScreenSlice.includes('AnalyticsDashboard'), '第二屏折叠区仅保留跨引擎统计 AnalyticsDashboard')
 
   // 2. 自动加载 + 120s 静默刷新 + 手动刷新按钮 + 预览示例数据
-  assert.ok(clientSrc.includes('QUOTAS_REFRESH_INTERVAL_MS = 120_000'), '应配置 120s 静默刷新周期')
+  assert.match(clientSrc, /QUOTAS_REFRESH_INTERVAL_MS\s*=\s*(?:120_000|120000|12e4)/, '应配置 120s 静默刷新周期')
   assert.ok(!clientSrc.includes('if (!telemetryOpen || isPreview || quotasFetchedRef.current) return'), '不应再依赖展开第二屏才拉取额度')
   assert.ok(clientSrc.includes('void loadQuotas(false)'), '首屏挂载应立即自动拉取额度')
-  assert.ok(clientSrc.includes("'data-action': 'refresh-quotas'"), '右上角应提供额度手动刷新按钮')
+  assert.match(clientSrc, /['"]data-action['"]:\s*['"]refresh-quotas['"]/, '右上角应提供额度手动刷新按钮')
   assert.ok(clientSrc.includes('effectiveQuotas'), 'isPreview 模式应提供三家示例数据')
 
   // 3. 在沙箱中执行前端纯辅助函数，精确检验倒计时、恢复提示、Codex 智能窗口命名与 Antigravity 分组排序
-  const dictMatch = clientSrc.match(/const dictionaries = (\{[\s\S]*?\n    \})\n\n    \/\/ === 3\. Styles ===/)
+  const dictMatch = clientSrc.match(/(?:const|var) dictionaries = (\{[\s\S]*?\n    \});?\s*\n\s*\/\/ === 3\. Styles ===/)
   assert.ok(dictMatch, '应可提取中英文词典')
   const dictionaries = vm.runInNewContext(`(${dictMatch[1]})`)
   const zhT = (k) => dictionaries.zh[k] ?? k
@@ -280,8 +285,10 @@ test('v0.12.0: client.js 首屏独立三列模型额度卡片、自动加载与 
     assert.ok(k in dictionaries.zh, `zh 词典缺少键: ${k}`)
   }
 
-  const utilStart = clientSrc.indexOf('function formatQuotaReset(')
-  const utilEnd = clientSrc.indexOf('// === 6. Plugin Registration & Components ===')
+  const utilStart = clientSrc.indexOf('function parseQuotaTimestampMs(')
+  const utilEnd = clientSrc.indexOf('function resolveRouteLabel(') > utilStart
+    ? clientSrc.indexOf('function resolveRouteLabel(')
+    : clientSrc.indexOf('// === 6. Plugin Registration & Components ===')
   assert.ok(utilStart > 0 && utilEnd > utilStart)
   const utilCode = clientSrc.slice(utilStart, utilEnd)
   const helpers = vm.runInNewContext(

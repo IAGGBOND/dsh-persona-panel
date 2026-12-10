@@ -1,6 +1,6 @@
 {
   "name": "@iaggbond/dsh-persona-panel",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "DeepSeek Harness 桌面端 Persona（nwverse/persona）集成插件：原生毛玻璃指挥台首页、可扩展弹性模型额度看板、统一侧栏与归档、右侧文件预览、单轮性能条与跨引擎统计。",
   "author": "IAGGBOND",
   "homepage": "https://github.com/IAGGBOND/dsh-persona-panel#readme",
@@ -30,7 +30,12 @@
   "main": "./index.mjs",
   "icon": "./icon.svg",
   "scripts": {
-    "test": "node --test"
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "prepare": "npm run build",
+    "pretest": "npm run build",
+    "test": "node --test",
+    "prepack": "npm run build"
   },
   "engines": {
     "node": ">=18.14.0",
@@ -49,9 +54,9 @@
   },
   "files": [
     "index.mjs",
-    "src/",
-    "locale/",
+    "dist/",
     "client.js",
+    "locale/",
     "cordis.patch.yml",
     "icon.svg",
     "README.md",
@@ -68,5 +73,11 @@
         "react"
       ]
     }
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
   }
 }

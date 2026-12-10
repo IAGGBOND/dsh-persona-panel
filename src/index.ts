@@ -18,7 +18,7 @@ import {
   TELEMETRY_PATH,
   classifySource,
   folderName,
-} from './src/server/constants.mjs'
+} from './server/constants'
 import {
   BUILTIN_ENGINES,
   LEGACY_SOURCE_IDS,
@@ -33,7 +33,7 @@ import {
   restoreEngineAdapter,
   syncEngineRegistryFromSettings,
   validateCustomEngine,
-} from './src/server/engines.mjs'
+} from './server/engines'
 import {
   DEFAULT_HOME_SECTIONS,
   DEFAULT_ROUTES,
@@ -51,7 +51,7 @@ import {
   setPluginConfig,
   validateRoutePath,
   validateSettingsPatch,
-} from './src/server/settings.mjs'
+} from './server/settings'
 import {
   formatHostHeader,
   isLoopbackHost,
@@ -61,12 +61,12 @@ import {
   validateExternalBase,
   validateReadRequest,
   validateWriteRequest,
-} from './src/server/security.mjs'
+} from './server/security'
 import {
   clearPersonaConfigCache,
   probePersonaHealth,
   readLocalPersonaConfig,
-} from './src/server/config.mjs'
+} from './server/config'
 import {
   GLASS_THEME_INJECT,
   GLASS_THEME_PRESETS,
@@ -76,27 +76,27 @@ import {
   getGlassThemeVars,
   injectGlassThemeHtml,
   normalizeGlassPreset,
-} from './src/server/boot-inject.mjs'
+} from './server/boot-inject'
 import {
   MAX_PLAUSIBLE_TPS,
   computeEffectiveTurnMetrics,
   createTelemetryTracker,
   extractSendTarget,
-} from './src/server/telemetry.mjs'
+} from './server/telemetry'
 import {
   readExternalSessions,
   togglePersonaArchive,
-} from './src/server/sessions.mjs'
+} from './server/sessions'
 import {
   buildCrossEngineAnalytics,
   clearAnalyticsCache,
-} from './src/server/analytics.mjs'
+} from './server/analytics'
 import {
   buildPromoteDraft,
   clearAttentionCache,
   getAttentionSnapshot,
   promoteDshSession,
-} from './src/server/attention.mjs'
+} from './server/attention'
 import {
   addQuotaProvider,
   clearQuotasCache,
@@ -118,15 +118,37 @@ import {
   restoreQuotaProvider,
   saveQuotaProvidersConfig,
   validateCustomHttpProvider,
-} from './src/server/quotas.mjs'
-import { startGlassProxy } from './src/server/proxy.mjs'
+  type QuotaHostContextLike,
+} from './server/quotas'
+import { rewriteUpstreamPathWithToken, startGlassProxy } from './server/proxy'
 import {
   isSensitivePath,
   readDshLedgerCwds,
   resolveAllowedRoots,
   serveLocalFile,
-} from './src/server/file-preview.mjs'
-import { extractErrorCode, logWarn } from './src/server/logger.mjs'
+} from './server/file-preview'
+import { extractErrorCode, logWarn } from './server/logger'
+
+export interface CordisRouteConfig {
+  path: string
+  methods: string[]
+  requestBody?: string
+  fetch: (request: Request) => Promise<Response>
+}
+
+export interface CordisConnectionService {
+  fetch?: {
+    register?: (route: CordisRouteConfig) => (() => void) | void
+    add?: (route: CordisRouteConfig) => (() => void) | void
+  }
+}
+
+export interface CordisContextLike extends QuotaHostContextLike {
+  effect(fn: () => (() => void) | void, label?: string): void
+  inject(deps: string[], fn: (scoped: CordisContextLike) => void): void
+  get(name: 'connection'): CordisConnectionService | undefined
+  get(name: string): unknown
+}
 
 export const name = PLUGIN_NAME
 export {
@@ -224,13 +246,14 @@ export {
   restoreQuotaProvider,
   saveQuotaProvidersConfig,
   validateCustomHttpProvider,
+  rewriteUpstreamPathWithToken,
   startGlassProxy,
   isSensitivePath,
   resolveAllowedRoots,
   serveLocalFile,
 }
 
-export function apply(ctx, pluginConfig = {}) {
+export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unknown> = {}): void {
   setPluginConfig(pluginConfig)
   syncEngineRegistryFromSettings(getEffectiveSettingsSync())
   const tracker = createTelemetryTracker()
@@ -240,7 +263,7 @@ export function apply(ctx, pluginConfig = {}) {
     proxy.close()
   }, 'dsh-persona-panel: glass proxy and telemetry')
 
-  const getAllowedRoots = async () => {
+  const getAllowedRoots = async (): Promise<string[]> => {
     let cwds = tracker.getKnownCwds()
     if (cwds.length === 0) {
       await tracker.pollNow()
@@ -253,11 +276,12 @@ export function apply(ctx, pluginConfig = {}) {
   ctx.inject(['connection'], (scoped) => {
     const connection = scoped.get('connection')
     const register = connection?.fetch?.register ?? connection?.fetch?.add
-    if (typeof register !== 'function') return
+    if (typeof register !== 'function' || !connection?.fetch) return
+    const fetchRegistry = connection.fetch
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: LAUNCH_PATH,
           methods: ['POST'],
           requestBody: 'buffered',
@@ -271,10 +295,10 @@ export function apply(ctx, pluginConfig = {}) {
             }
             const cfg = await readLocalPersonaConfig()
             let targetPath = '/a'
-            let rawExternalBase = ''
+            let rawExternalBase: unknown = ''
             let rawParentOrigin = ''
             try {
-              const body = await request.json()
+              const body = await request.json() as Record<string, unknown>
               if (typeof body?.path === 'string' && body.path.startsWith('/') && !body.path.startsWith('//')) {
                 targetPath = body.path
               }
@@ -334,7 +358,7 @@ export function apply(ctx, pluginConfig = {}) {
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: SESSIONS_PATH,
           methods: ['GET'],
           requestBody: 'buffered',
@@ -352,7 +376,7 @@ export function apply(ctx, pluginConfig = {}) {
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: TELEMETRY_PATH,
           methods: ['GET'],
           requestBody: 'buffered',
@@ -368,7 +392,7 @@ export function apply(ctx, pluginConfig = {}) {
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: ARCHIVE_PATH,
           methods: ['POST'],
           requestBody: 'buffered',
@@ -380,9 +404,9 @@ export function apply(ctx, pluginConfig = {}) {
                 { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
               )
             }
-            let body = null
+            let body: Record<string, unknown> | null = null
             try {
-              body = await request.json()
+              body = await request.json() as Record<string, unknown>
             } catch (err) {
               logWarn('route.archive', 'Rejected malformed JSON body on archive route', {
                 route: ARCHIVE_PATH,
@@ -409,7 +433,7 @@ export function apply(ctx, pluginConfig = {}) {
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: ANALYTICS_PATH,
           methods: ['GET'],
           requestBody: 'buffered',
@@ -425,7 +449,7 @@ export function apply(ctx, pluginConfig = {}) {
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: ATTENTION_PATH,
           methods: ['GET'],
           requestBody: 'buffered',
@@ -453,7 +477,7 @@ export function apply(ctx, pluginConfig = {}) {
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: PROMOTE_PATH,
           methods: ['POST'],
           requestBody: 'buffered',
@@ -465,9 +489,9 @@ export function apply(ctx, pluginConfig = {}) {
                 { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
               )
             }
-            let body = null
+            let body: Record<string, unknown> | null = null
             try {
-              body = await request.json()
+              body = await request.json() as Record<string, unknown>
             } catch (err) {
               logWarn('route.promote', 'Rejected malformed JSON body on promote route', {
                 route: PROMOTE_PATH,
@@ -490,7 +514,7 @@ export function apply(ctx, pluginConfig = {}) {
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: QUOTAS_PATH,
           methods: ['GET'],
           requestBody: 'buffered',
@@ -513,7 +537,7 @@ export function apply(ctx, pluginConfig = {}) {
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: QUOTA_PROVIDERS_PATH,
           methods: ['GET', 'POST', 'DELETE'],
           requestBody: 'buffered',
@@ -543,7 +567,7 @@ export function apply(ctx, pluginConfig = {}) {
               let id = url.searchParams.get('id') || ''
               if (!id) {
                 try {
-                  const body = await request.json()
+                  const body = await request.json() as Record<string, unknown>
                   id = typeof body?.id === 'string' ? body.id : ''
                 } catch {}
               }
@@ -554,9 +578,9 @@ export function apply(ctx, pluginConfig = {}) {
               })
             }
 
-            let body = null
+            let body: Record<string, unknown> | null = null
             try {
-              body = await request.json()
+              body = await request.json() as Record<string, unknown>
             } catch (err) {
               logWarn('route.quotaProviders', 'Rejected malformed JSON body on quota providers route', {
                 route: QUOTA_PROVIDERS_PATH,
@@ -579,7 +603,7 @@ export function apply(ctx, pluginConfig = {}) {
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: SETTINGS_PATH,
           methods: ['GET', 'POST', 'PUT'],
           requestBody: 'buffered',
@@ -604,9 +628,9 @@ export function apply(ctx, pluginConfig = {}) {
               )
             }
 
-            let body = null
+            let body: Record<string, unknown> | null = null
             try {
-              body = await request.json()
+              body = await request.json() as Record<string, unknown>
             } catch (err) {
               logWarn('route.settings', 'Rejected malformed JSON body on settings route', {
                 route: SETTINGS_PATH,
@@ -627,7 +651,7 @@ export function apply(ctx, pluginConfig = {}) {
               },
             })
             return Response.json(result, {
-              status: result.status || (result.ok ? 200 : 400),
+              status: ('status' in result && result.status) ? result.status : (result.ok ? 200 : 400),
               headers: { 'cache-control': 'no-store' },
             })
           },
@@ -637,7 +661,7 @@ export function apply(ctx, pluginConfig = {}) {
 
     scoped.effect(
       () =>
-        register.call(connection.fetch, {
+        register.call(fetchRegistry, {
           path: FILE_PATH,
           methods: ['GET'],
           requestBody: 'buffered',
@@ -647,3 +671,5 @@ export function apply(ctx, pluginConfig = {}) {
     )
   })
 }
+
+export default { name, apply }

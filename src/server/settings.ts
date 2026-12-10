@@ -2,6 +2,17 @@ import path from 'node:path'
 import { homedir } from 'node:os'
 import { readFileSync, statSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import type {
+  EffectiveSettingsState,
+  EngineAdapterDef,
+  GlassPreset,
+  HomeSectionConfig,
+  HomeSectionId,
+  PluginSettings,
+  RouteTabConfig,
+  SettingKey,
+  SettingSource,
+} from '../shared/types'
 import {
   DEFAULT_PROXY_PORT,
   DEFAULT_PROXY_PORT_MAX,
@@ -9,14 +20,14 @@ import {
   MAX_TEXT_BYTES,
   PLUGIN_VERSION,
   SETTINGS_FILE,
-} from './constants.mjs'
-import { parsePersonaUrl } from './security.mjs'
+} from './constants'
+import { parsePersonaUrl } from './security'
 import {
   listEngineAdapters,
   syncEngineRegistryFromSettings,
   validateCustomEngine,
-} from './engines.mjs'
-import { extractErrorCode, logWarn } from './logger.mjs'
+} from './engines'
+import { extractErrorCode, logWarn, type LogOptions } from './logger'
 
 export const MIN_TEXT_BYTES = 16 * 1024
 export const MAX_TEXT_BYTES_LIMIT = 10 * 1024 * 1024
@@ -26,18 +37,18 @@ export const MIN_QUOTAS_REFRESH_MS = 15_000
 export const MAX_QUOTAS_REFRESH_MS = 3_600_000
 export const DEFAULT_QUOTAS_REFRESH_MS = 120_000
 
-export const GLASS_PRESETS = Object.freeze(['smoky', 'clear', 'solid'])
-export const HOME_SECTION_IDS = Object.freeze(['quotas', 'needsYou', 'tasks', 'deliveries', 'analytics'])
+export const GLASS_PRESETS = Object.freeze(['smoky', 'clear', 'solid'] as const)
+export const HOME_SECTION_IDS = Object.freeze(['quotas', 'needsYou', 'tasks', 'deliveries', 'analytics'] as const)
 
-export const DEFAULT_HOME_SECTIONS = Object.freeze([
-  Object.freeze({ id: 'quotas', enabled: true }),
-  Object.freeze({ id: 'needsYou', enabled: true }),
-  Object.freeze({ id: 'tasks', enabled: true }),
-  Object.freeze({ id: 'deliveries', enabled: true }),
-  Object.freeze({ id: 'analytics', enabled: true }),
+export const DEFAULT_HOME_SECTIONS: readonly HomeSectionConfig[] = Object.freeze([
+  Object.freeze({ id: 'quotas' as HomeSectionId, enabled: true }),
+  Object.freeze({ id: 'needsYou' as HomeSectionId, enabled: true }),
+  Object.freeze({ id: 'tasks' as HomeSectionId, enabled: true }),
+  Object.freeze({ id: 'deliveries' as HomeSectionId, enabled: true }),
+  Object.freeze({ id: 'analytics' as HomeSectionId, enabled: true }),
 ])
 
-export const DEFAULT_ROUTES = Object.freeze([
+export const DEFAULT_ROUTES: readonly RouteTabConfig[] = Object.freeze([
   Object.freeze({ id: 'home', path: '/', labelZh: '主会话', labelEn: 'Main', enabled: true, builtin: true }),
   Object.freeze({ id: 'terminals', path: '/terminal?view=terminals', labelZh: '终端', labelEn: 'Terminals', enabled: true, builtin: true }),
   Object.freeze({ id: 'main', path: '/a', labelZh: '助手', labelEn: 'Assistant', enabled: true, builtin: true }),
@@ -54,8 +65,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   allowRemote: false,
   proxyPort: DEFAULT_PROXY_PORT,
   proxyPortMax: DEFAULT_PROXY_PORT_MAX,
-  allowedRoots: Object.freeze([]),
-  extraBlockedPatterns: Object.freeze([]),
+  allowedRoots: Object.freeze([] as string[]),
+  extraBlockedPatterns: Object.freeze([] as string[]),
   maxTextBytes: MAX_TEXT_BYTES,
   maxImageBytes: MAX_IMAGE_BYTES,
   autoLanding: true,
@@ -63,23 +74,73 @@ export const DEFAULT_SETTINGS = Object.freeze({
   quotasRefreshIntervalMs: DEFAULT_QUOTAS_REFRESH_MS,
   homeSections: DEFAULT_HOME_SECTIONS,
   routes: DEFAULT_ROUTES,
-  glassPreset: 'smoky',
-  customEngines: Object.freeze([]),
-  erasedEngineIds: Object.freeze([]),
+  glassPreset: 'smoky' as GlassPreset,
+  customEngines: Object.freeze([] as EngineAdapterDef[]),
+  erasedEngineIds: Object.freeze([] as string[]),
 })
 
-const SETTING_KEYS = Object.freeze(Object.keys(DEFAULT_SETTINGS))
+const SETTING_KEYS = Object.freeze(Object.keys(DEFAULT_SETTINGS) as SettingKey[])
 const BUILTIN_ROUTE_IDS = new Set(DEFAULT_ROUTES.map((r) => r.id))
 
-let activePluginConfig = {}
-let settingsCache = {
+export interface SettingsFileOptions extends LogOptions {
+  env?: NodeJS.ProcessEnv
+  settingsFile?: string
+  bypassCache?: boolean
+  homeDir?: string
+  pluginConfig?: Record<string, unknown>
+  syncEngines?: boolean
+}
+
+export interface ValidateSettingsPatchOptions {
+  strict?: boolean
+  homeDir?: string
+  currentSettings?: Partial<PluginSettings>
+}
+
+export type ValidateFieldResult<T = unknown> =
+  | { ok: true; value: T }
+  | { ok: false; error: string }
+
+export type ValidateSettingsPatchResult =
+  | { ok: true; values: Partial<PluginSettings> }
+  | { ok: false; status: number; error: string }
+
+export interface MergeSettingsLayersInput {
+  persisted?: Record<string, unknown>
+  pluginConfig?: Record<string, unknown>
+  env?: NodeJS.ProcessEnv
+  homeDir?: string
+}
+
+export interface MergedSettingsLayers {
+  settings: PluginSettings
+  persisted: Partial<PluginSettings>
+  sources: Record<SettingKey, SettingSource>
+  lockedByEnv: SettingKey[]
+}
+
+export type SettingsMutationResult =
+  | (EffectiveSettingsState & { status?: number })
+  | { ok: false; status: number; error: string }
+
+export interface HandleSettingsMutationOptions extends SettingsFileOptions {
+  onChange?: (settings: PluginSettings) => void
+}
+
+let activePluginConfig: Record<string, unknown> = {}
+let settingsCache: {
+  filePath: string | null
+  mtimeMs: number
+  size: number
+  persisted: Partial<PluginSettings>
+} = {
   filePath: null,
   mtimeMs: -1,
   size: -1,
   persisted: {},
 }
 
-export function clearSettingsCache() {
+export function clearSettingsCache(): void {
   settingsCache = {
     filePath: null,
     mtimeMs: -1,
@@ -88,15 +149,15 @@ export function clearSettingsCache() {
   }
 }
 
-export function setPluginConfig(pluginConfig) {
-  activePluginConfig = pluginConfig && typeof pluginConfig === 'object' ? { ...pluginConfig } : {}
+export function setPluginConfig(pluginConfig: unknown): void {
+  activePluginConfig = pluginConfig && typeof pluginConfig === 'object' ? { ...(pluginConfig as Record<string, unknown>) } : {}
 }
 
-export function getPluginConfig() {
+export function getPluginConfig(): Record<string, unknown> {
   return { ...activePluginConfig }
 }
 
-export function resolveSettingsFilePath(options = {}) {
+export function resolveSettingsFilePath(options: SettingsFileOptions = {}): string {
   const env = options.env || process.env
   if (typeof options.settingsFile === 'string' && options.settingsFile.trim()) {
     return options.settingsFile.trim()
@@ -107,7 +168,7 @@ export function resolveSettingsFilePath(options = {}) {
   return SETTINGS_FILE
 }
 
-function cloneDefaultSettings() {
+function cloneDefaultSettings(): PluginSettings {
   return {
     personaUrl: DEFAULT_SETTINGS.personaUrl,
     allowRemote: DEFAULT_SETTINGS.allowRemote,
@@ -128,12 +189,12 @@ function cloneDefaultSettings() {
   }
 }
 
-function parseBoolStrict(value) {
+function parseBoolStrict(value: unknown): ValidateFieldResult<boolean> {
   if (typeof value === 'boolean') return { ok: true, value }
   return { ok: false, error: '必须为布尔值' }
 }
 
-function parseBoolEnv(raw) {
+function parseBoolEnv(raw: unknown): { ok: true; value: boolean } | { ok: false } {
   if (typeof raw !== 'string') return { ok: false }
   const v = raw.trim().toLowerCase()
   if (v === '1' || v === 'true' || v === 'yes' || v === 'on') return { ok: true, value: true }
@@ -141,7 +202,7 @@ function parseBoolEnv(raw) {
   return { ok: false }
 }
 
-function parseIntRange(value, min, max, label) {
+function parseIntRange(value: unknown, min: number, max: number, label: string): ValidateFieldResult<number> {
   const n = typeof value === 'number' ? value : (typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN)
   if (!Number.isInteger(n) || n < min || n > max) {
     return { ok: false, error: `${label} 必须为 ${min}–${max} 范围内的整数` }
@@ -149,7 +210,7 @@ function parseIntRange(value, min, max, label) {
   return { ok: true, value: n }
 }
 
-function isRootOrHomeCandidate(rawPath, homeDir = homedir()) {
+function isRootOrHomeCandidate(rawPath: string, homeDir = homedir()): boolean {
   let expanded = rawPath.trim()
   if (expanded === '~' || expanded === '~/' || expanded === '~\\') return true
   if (expanded.startsWith('~/') || expanded.startsWith('~\\')) {
@@ -165,7 +226,7 @@ function isRootOrHomeCandidate(rawPath, homeDir = homedir()) {
   return a === b
 }
 
-export function validateRoutePath(rawPath) {
+export function validateRoutePath(rawPath: unknown): ValidateFieldResult<string> {
   if (typeof rawPath !== 'string') {
     return { ok: false, error: '路由路径必须为字符串' }
   }
@@ -182,7 +243,7 @@ export function validateRoutePath(rawPath) {
   return { ok: true, value: p }
 }
 
-function validatePersonaUrlValue(raw) {
+function validatePersonaUrlValue(raw: unknown): ValidateFieldResult<string> {
   if (typeof raw !== 'string') {
     return { ok: false, error: 'personaUrl 必须为字符串' }
   }
@@ -195,12 +256,15 @@ function validatePersonaUrlValue(raw) {
   return { ok: true, value: parsed.baseUrl }
 }
 
-function validateAllowedRoots(raw, { strict = false, homeDir = homedir() } = {}) {
+function validateAllowedRoots(
+  raw: unknown,
+  { strict = false, homeDir = homedir() }: { strict?: boolean; homeDir?: string } = {},
+): ValidateFieldResult<string[]> {
   if (!Array.isArray(raw)) {
     return { ok: false, error: 'allowedRoots 必须为字符串数组' }
   }
-  const out = []
-  const seen = new Set()
+  const out: string[] = []
+  const seen = new Set<string>()
   for (const item of raw) {
     if (typeof item !== 'string') {
       if (strict) return { ok: false, error: 'allowedRoots 每一项必须为字符串' }
@@ -230,12 +294,15 @@ function validateAllowedRoots(raw, { strict = false, homeDir = homedir() } = {})
   return { ok: true, value: out }
 }
 
-function validateExtraBlockedPatterns(raw, { strict = false } = {}) {
+function validateExtraBlockedPatterns(
+  raw: unknown,
+  { strict = false }: { strict?: boolean } = {},
+): ValidateFieldResult<string[]> {
   if (!Array.isArray(raw)) {
     return { ok: false, error: 'extraBlockedPatterns 必须为字符串数组' }
   }
-  const out = []
-  const seen = new Set()
+  const out: string[] = []
+  const seen = new Set<string>()
   for (const item of raw) {
     if (typeof item !== 'string') {
       if (strict) return { ok: false, error: 'extraBlockedPatterns 每一项必须为字符串' }
@@ -256,10 +323,13 @@ function validateExtraBlockedPatterns(raw, { strict = false } = {}) {
   return { ok: true, value: out }
 }
 
-function validateHomeSections(raw, { strict = false } = {}) {
-  const validSet = new Set(HOME_SECTION_IDS)
-  const items = []
-  const seen = new Set()
+function validateHomeSections(
+  raw: unknown,
+  { strict = false }: { strict?: boolean } = {},
+): ValidateFieldResult<HomeSectionConfig[]> {
+  const validSet = new Set<string>(HOME_SECTION_IDS)
+  const items: HomeSectionConfig[] = []
+  const seen = new Set<string>()
 
   if (Array.isArray(raw)) {
     for (const entry of raw) {
@@ -267,24 +337,25 @@ function validateHomeSections(raw, { strict = false } = {}) {
         if (strict) return { ok: false, error: 'homeSections 每一项必须为 { id, enabled } 对象' }
         continue
       }
-      const id = typeof entry.id === 'string' ? entry.id.trim() : ''
+      const obj = entry as Record<string, unknown>
+      const id = typeof obj.id === 'string' ? obj.id.trim() : ''
       if (!validSet.has(id)) {
         if (strict) return { ok: false, error: `未知的首页区块 ID: ${id}` }
         continue
       }
       if (seen.has(id)) continue
       seen.add(id)
-      items.push({ id, enabled: entry.enabled !== false })
+      items.push({ id: id as HomeSectionId, enabled: obj.enabled !== false })
     }
   } else if (raw && typeof raw === 'object') {
-    for (const [id, enabled] of Object.entries(raw)) {
+    for (const [id, enabled] of Object.entries(raw as Record<string, unknown>)) {
       if (!validSet.has(id)) {
         if (strict) return { ok: false, error: `未知的首页区块 ID: ${id}` }
         continue
       }
       if (seen.has(id)) continue
       seen.add(id)
-      items.push({ id, enabled: Boolean(enabled) })
+      items.push({ id: id as HomeSectionId, enabled: Boolean(enabled) })
     }
   } else {
     return { ok: false, error: 'homeSections 必须为数组或有序对象' }
@@ -298,18 +369,22 @@ function validateHomeSections(raw, { strict = false } = {}) {
   return { ok: true, value: items }
 }
 
-function validateRoutes(raw, { strict = false } = {}) {
+function validateRoutes(
+  raw: unknown,
+  { strict = false }: { strict?: boolean } = {},
+): ValidateFieldResult<RouteTabConfig[]> {
   if (!Array.isArray(raw)) {
     return { ok: false, error: 'routes 必须为数组' }
   }
-  const out = []
-  const seenIds = new Set()
+  const out: RouteTabConfig[] = []
+  const seenIds = new Set<string>()
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') {
       if (strict) return { ok: false, error: 'routes 每一项必须为对象' }
       continue
     }
-    const id = typeof entry.id === 'string' ? entry.id.trim().toLowerCase() : ''
+    const obj = entry as Record<string, unknown>
+    const id = typeof obj.id === 'string' ? obj.id.trim().toLowerCase() : ''
     if (!ROUTE_ID_RE.test(id)) {
       if (strict) return { ok: false, error: `非法的路由 ID: ${id}` }
       continue
@@ -318,13 +393,13 @@ function validateRoutes(raw, { strict = false } = {}) {
       if (strict) return { ok: false, error: `重复的路由 ID: ${id}` }
       continue
     }
-    const pathCheck = validateRoutePath(entry.path)
+    const pathCheck = validateRoutePath(obj.path)
     if (!pathCheck.ok) {
       if (strict) return pathCheck
       continue
     }
-    const labelZh = typeof entry.labelZh === 'string' ? entry.labelZh.trim().slice(0, 40) : ''
-    const labelEn = typeof entry.labelEn === 'string' ? entry.labelEn.trim().slice(0, 40) : ''
+    const labelZh = typeof obj.labelZh === 'string' ? obj.labelZh.trim().slice(0, 40) : ''
+    const labelEn = typeof obj.labelEn === 'string' ? obj.labelEn.trim().slice(0, 40) : ''
     const fallbackLabel = labelZh || labelEn
     if (!fallbackLabel) {
       if (strict) return { ok: false, error: `路由 ${id} 缺少名称` }
@@ -336,7 +411,7 @@ function validateRoutes(raw, { strict = false } = {}) {
       path: pathCheck.value,
       labelZh: labelZh || labelEn,
       labelEn: labelEn || labelZh,
-      enabled: entry.enabled !== false,
+      enabled: obj.enabled !== false,
       builtin: BUILTIN_ROUTE_IDS.has(id),
     })
     if (out.length >= 24) break
@@ -347,12 +422,15 @@ function validateRoutes(raw, { strict = false } = {}) {
   return { ok: true, value: out.length > 0 ? out : DEFAULT_ROUTES.map((r) => ({ ...r })) }
 }
 
-function validateCustomEnginesList(raw, { strict = false } = {}) {
+function validateCustomEnginesList(
+  raw: unknown,
+  { strict = false }: { strict?: boolean } = {},
+): ValidateFieldResult<EngineAdapterDef[]> {
   if (!Array.isArray(raw)) {
     return { ok: false, error: 'customEngines 必须为数组' }
   }
-  const out = []
-  const seen = new Set()
+  const out: EngineAdapterDef[] = []
+  const seen = new Set<string>()
   for (const def of raw) {
     const check = validateCustomEngine(def)
     if (!check.ok) {
@@ -372,12 +450,15 @@ function validateCustomEnginesList(raw, { strict = false } = {}) {
   return { ok: true, value: out }
 }
 
-function validateErasedEngineIds(raw, { strict = false } = {}) {
+function validateErasedEngineIds(
+  raw: unknown,
+  { strict = false }: { strict?: boolean } = {},
+): ValidateFieldResult<string[]> {
   if (!Array.isArray(raw)) {
     return { ok: false, error: 'erasedEngineIds 必须为字符串数组' }
   }
-  const out = []
-  const seen = new Set()
+  const out: string[] = []
+  const seen = new Set<string>()
   for (const item of raw) {
     const clean = typeof item === 'string' ? item.trim().toLowerCase() : ''
     if (!ENGINE_ID_RE.test(clean)) {
@@ -392,7 +473,11 @@ function validateErasedEngineIds(raw, { strict = false } = {}) {
   return { ok: true, value: out }
 }
 
-function validateField(key, value, options = {}) {
+function validateField(
+  key: SettingKey,
+  value: unknown,
+  options: { strict?: boolean; homeDir?: string } = {},
+): ValidateFieldResult {
   const strict = options.strict === true
   const homeDir = options.homeDir || homedir()
   switch (key) {
@@ -421,8 +506,8 @@ function validateField(key, value, options = {}) {
     case 'routes':
       return validateRoutes(value, { strict })
     case 'glassPreset':
-      if (typeof value === 'string' && GLASS_PRESETS.includes(value.trim())) {
-        return { ok: true, value: value.trim() }
+      if (typeof value === 'string' && (GLASS_PRESETS as readonly string[]).includes(value.trim())) {
+        return { ok: true, value: value.trim() as GlassPreset }
       }
       return { ok: false, error: `glassPreset 仅支持 ${GLASS_PRESETS.join(' / ')}` }
     case 'customEngines':
@@ -430,43 +515,47 @@ function validateField(key, value, options = {}) {
     case 'erasedEngineIds':
       return validateErasedEngineIds(value, { strict })
     default:
-      return { ok: false, error: `未知配置项: ${key}` }
+      return { ok: false, error: `未知配置项: ${String(key)}` }
   }
 }
 
-export function validateSettingsPatch(patch, options = {}) {
+export function validateSettingsPatch(
+  patch: unknown,
+  options: ValidateSettingsPatchOptions = {},
+): ValidateSettingsPatchResult {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     return { ok: false, status: 400, error: '配置更新体必须为 JSON 对象' }
   }
   const strict = options.strict !== false
-  const values = {}
-  for (const [key, val] of Object.entries(patch)) {
-    if (!SETTING_KEYS.includes(key)) {
+  const values: Record<string, unknown> = {}
+  for (const [key, val] of Object.entries(patch as Record<string, unknown>)) {
+    if (!(SETTING_KEYS as readonly string[]).includes(key)) {
       if (strict) {
         return { ok: false, status: 400, error: `不支持的配置项: ${key}` }
       }
       continue
     }
-    const res = validateField(key, val, { strict, homeDir: options.homeDir })
+    const res = validateField(key as SettingKey, val, { strict, homeDir: options.homeDir })
     if (!res.ok) {
       if (strict) return { ok: false, status: 400, error: res.error }
       continue
     }
     values[key] = res.value
   }
-  const effectivePort = values.proxyPort ?? options.currentSettings?.proxyPort ?? DEFAULT_SETTINGS.proxyPort
-  const effectivePortMax = values.proxyPortMax ?? options.currentSettings?.proxyPortMax ?? DEFAULT_SETTINGS.proxyPortMax
+  const typedValues = values as Partial<PluginSettings>
+  const effectivePort = typedValues.proxyPort ?? options.currentSettings?.proxyPort ?? DEFAULT_SETTINGS.proxyPort
+  const effectivePortMax = typedValues.proxyPortMax ?? options.currentSettings?.proxyPortMax ?? DEFAULT_SETTINGS.proxyPortMax
   if (effectivePortMax < effectivePort) {
     if (strict) {
       return { ok: false, status: 400, error: 'proxyPortMax 不能小于 proxyPort' }
     }
-    values.proxyPortMax = Math.min(65535, effectivePort + 19)
+    typedValues.proxyPortMax = Math.min(65535, effectivePort + 19)
   }
-  return { ok: true, values }
+  return { ok: true, values: typedValues }
 }
 
-function readEnvLayer(env = process.env, homeDir = homedir()) {
-  const layer = {}
+function readEnvLayer(env: NodeJS.ProcessEnv = process.env, homeDir = homedir()): Partial<PluginSettings> {
+  const layer: Partial<PluginSettings> = {}
   const rawUrl = typeof env?.PERSONA_URL === 'string' && env.PERSONA_URL.trim()
     ? env.PERSONA_URL.trim()
     : (typeof env?.DSH_PERSONA_URL === 'string' ? env.DSH_PERSONA_URL.trim() : '')
@@ -498,7 +587,7 @@ function readEnvLayer(env = process.env, homeDir = homedir()) {
 
   if (typeof env?.DSH_PERSONA_EXTRA_BLOCKED_PATTERNS === 'string' && env.DSH_PERSONA_EXTRA_BLOCKED_PATTERNS.trim() !== '') {
     const raw = env.DSH_PERSONA_EXTRA_BLOCKED_PATTERNS.trim()
-    let arr = null
+    let arr: unknown[] | null = null
     if (raw.startsWith('[')) {
       try {
         const parsed = JSON.parse(raw)
@@ -537,19 +626,19 @@ function readEnvLayer(env = process.env, homeDir = homedir()) {
 
   if (typeof env?.DSH_PERSONA_GLASS_PRESET === 'string' && env.DSH_PERSONA_GLASS_PRESET.trim() !== '') {
     const preset = env.DSH_PERSONA_GLASS_PRESET.trim().toLowerCase()
-    if (GLASS_PRESETS.includes(preset)) layer.glassPreset = preset
+    if ((GLASS_PRESETS as readonly string[]).includes(preset)) layer.glassPreset = preset as GlassPreset
   }
 
   return layer
 }
 
-function readPluginConfigLayer(pluginConfig, homeDir = homedir()) {
+function readPluginConfigLayer(pluginConfig: unknown, homeDir = homedir()): Partial<PluginSettings> {
   if (!pluginConfig || typeof pluginConfig !== 'object') return {}
   const check = validateSettingsPatch(pluginConfig, { strict: false, homeDir })
   return check.ok ? check.values : {}
 }
 
-export async function loadPersistedSettings(options = {}) {
+export async function loadPersistedSettings(options: SettingsFileOptions = {}): Promise<Partial<PluginSettings>> {
   const filePath = resolveSettingsFilePath(options)
   const bypassCache = options.bypassCache === true
   const homeDir = options.homeDir || homedir()
@@ -588,7 +677,7 @@ export async function loadPersistedSettings(options = {}) {
   }
 }
 
-export function loadPersistedSettingsSync(options = {}) {
+export function loadPersistedSettingsSync(options: SettingsFileOptions = {}): Partial<PluginSettings> {
   const filePath = resolveSettingsFilePath(options)
   const bypassCache = options.bypassCache === true
   const homeDir = options.homeDir || homedir()
@@ -620,7 +709,10 @@ export function loadPersistedSettingsSync(options = {}) {
   }
 }
 
-export async function savePersistedSettings(nextPersisted, options = {}) {
+export async function savePersistedSettings(
+  nextPersisted: Partial<PluginSettings>,
+  options: SettingsFileOptions = {},
+): Promise<Partial<PluginSettings>> {
   const filePath = resolveSettingsFilePath(options)
   await mkdir(path.dirname(filePath), { recursive: true })
   const payload = JSON.stringify(nextPersisted, null, 2) + '\n'
@@ -629,15 +721,21 @@ export async function savePersistedSettings(nextPersisted, options = {}) {
   return nextPersisted
 }
 
-export function mergeSettingsLayers({ persisted = {}, pluginConfig = activePluginConfig, env = process.env, homeDir = homedir() } = {}) {
+export function mergeSettingsLayers({
+  persisted = {},
+  pluginConfig = activePluginConfig,
+  env = process.env,
+  homeDir = homedir(),
+}: MergeSettingsLayersInput = {}): MergedSettingsLayers {
   const defaults = cloneDefaultSettings()
-  const fileLayer = validateSettingsPatch(persisted, { strict: false, homeDir }).values || {}
+  const fileCheck = validateSettingsPatch(persisted, { strict: false, homeDir })
+  const fileLayer: Partial<PluginSettings> = fileCheck.ok ? fileCheck.values : {}
   const pluginLayer = readPluginConfigLayer(pluginConfig, homeDir)
   const envLayer = readEnvLayer(env, homeDir)
 
-  const effective = { ...defaults }
-  const sources = {}
-  const lockedByEnv = []
+  const effective = { ...defaults } as unknown as Record<string, unknown>
+  const sources = {} as Record<SettingKey, SettingSource>
+  const lockedByEnv: SettingKey[] = []
 
   for (const key of SETTING_KEYS) {
     if (Object.prototype.hasOwnProperty.call(envLayer, key)) {
@@ -655,24 +753,27 @@ export function mergeSettingsLayers({ persisted = {}, pluginConfig = activePlugi
     }
   }
 
-  if (effective.proxyPortMax < effective.proxyPort) {
-    effective.proxyPortMax = Math.min(65535, effective.proxyPort + 19)
+  const typedEffective = effective as unknown as PluginSettings
+  if (typedEffective.proxyPortMax < typedEffective.proxyPort) {
+    typedEffective.proxyPortMax = Math.min(65535, typedEffective.proxyPort + 19)
   }
 
   return {
-    settings: effective,
+    settings: typedEffective,
     persisted: fileLayer,
     sources,
     lockedByEnv,
   }
 }
 
-export async function getEffectiveSettingsState(options = {}) {
+export async function getEffectiveSettingsState(
+  options: SettingsFileOptions = {},
+): Promise<EffectiveSettingsState> {
   const env = options.env || process.env
   const pluginConfig = options.pluginConfig !== undefined ? options.pluginConfig : activePluginConfig
   const persisted = await loadPersistedSettings(options)
   const merged = mergeSettingsLayers({
-    persisted,
+    persisted: persisted as Record<string, unknown>,
     pluginConfig,
     env,
     homeDir: options.homeDir,
@@ -689,17 +790,17 @@ export async function getEffectiveSettingsState(options = {}) {
   }
 }
 
-export async function getEffectiveSettings(options = {}) {
+export async function getEffectiveSettings(options: SettingsFileOptions = {}): Promise<PluginSettings> {
   const state = await getEffectiveSettingsState(options)
   return state.settings
 }
 
-export function getEffectiveSettingsSync(options = {}) {
+export function getEffectiveSettingsSync(options: SettingsFileOptions = {}): PluginSettings {
   const env = options.env || process.env
   const pluginConfig = options.pluginConfig !== undefined ? options.pluginConfig : activePluginConfig
   const persisted = loadPersistedSettingsSync(options)
   const merged = mergeSettingsLayers({
-    persisted,
+    persisted: persisted as Record<string, unknown>,
     pluginConfig,
     env,
     homeDir: options.homeDir,
@@ -707,20 +808,24 @@ export function getEffectiveSettingsSync(options = {}) {
   return merged.settings
 }
 
-export async function handleSettingsMutation(body, options = {}) {
+export async function handleSettingsMutation(
+  body: unknown,
+  options: HandleSettingsMutationOptions = {},
+): Promise<SettingsMutationResult> {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return { ok: false, status: 400, error: '请求体必须为 JSON 对象' }
   }
+  const bodyObj = body as Record<string, unknown>
   const onChange = typeof options.onChange === 'function' ? options.onChange : null
   const currentPersisted = await loadPersistedSettings({ ...options, bypassCache: true })
   const currentEffective = mergeSettingsLayers({
-    persisted: currentPersisted,
+    persisted: currentPersisted as Record<string, unknown>,
     pluginConfig: options.pluginConfig !== undefined ? options.pluginConfig : activePluginConfig,
     env: options.env || process.env,
     homeDir: options.homeDir,
   }).settings
 
-  const action = typeof body.action === 'string' ? body.action.trim() : ''
+  const action = typeof bodyObj.action === 'string' ? bodyObj.action.trim() : ''
 
   if (action === 'reset') {
     await savePersistedSettings({}, options)
@@ -730,13 +835,13 @@ export async function handleSettingsMutation(body, options = {}) {
   }
 
   if (action === 'addEngine') {
-    const check = validateCustomEngine(body.engine || body)
+    const check = validateCustomEngine(bodyObj.engine || bodyObj)
     if (!check.ok) {
       return { ok: false, status: 400, error: check.error }
     }
     const existing = Array.isArray(currentPersisted.customEngines) ? [...currentPersisted.customEngines] : []
     const idx = existing.findIndex((e) => e.id === check.engine.id)
-    const cleanEngine = {
+    const cleanEngine: EngineAdapterDef = {
       id: check.engine.id,
       label: check.engine.label,
       color: check.engine.color,
@@ -746,7 +851,11 @@ export async function handleSettingsMutation(body, options = {}) {
     else existing.push(cleanEngine)
     const erased = (Array.isArray(currentPersisted.erasedEngineIds) ? currentPersisted.erasedEngineIds : [])
       .filter((id) => id !== check.engine.id)
-    const nextPersisted = { ...currentPersisted, customEngines: existing, erasedEngineIds: erased }
+    const nextPersisted: Partial<PluginSettings> = {
+      ...currentPersisted,
+      customEngines: existing,
+      erasedEngineIds: erased,
+    }
     await savePersistedSettings(nextPersisted, options)
     const nextState = await getEffectiveSettingsState({ ...options, bypassCache: true })
     if (onChange) onChange(nextState.settings)
@@ -754,7 +863,7 @@ export async function handleSettingsMutation(body, options = {}) {
   }
 
   if (action === 'eraseEngine') {
-    const cleanId = typeof body.id === 'string' ? body.id.trim().toLowerCase() : ''
+    const cleanId = typeof bodyObj.id === 'string' ? bodyObj.id.trim().toLowerCase() : ''
     if (!ENGINE_ID_RE.test(cleanId)) {
       return { ok: false, status: 400, error: '无效的引擎 ID' }
     }
@@ -762,7 +871,7 @@ export async function handleSettingsMutation(body, options = {}) {
       .filter((e) => e.id !== cleanId)
     const erasedSet = new Set(Array.isArray(currentPersisted.erasedEngineIds) ? currentPersisted.erasedEngineIds : [])
     erasedSet.add(cleanId)
-    const nextPersisted = {
+    const nextPersisted: Partial<PluginSettings> = {
       ...currentPersisted,
       customEngines: existing,
       erasedEngineIds: Array.from(erasedSet),
@@ -774,13 +883,13 @@ export async function handleSettingsMutation(body, options = {}) {
   }
 
   if (action === 'restoreEngine') {
-    const cleanId = typeof body.id === 'string' ? body.id.trim().toLowerCase() : ''
+    const cleanId = typeof bodyObj.id === 'string' ? bodyObj.id.trim().toLowerCase() : ''
     if (!ENGINE_ID_RE.test(cleanId)) {
       return { ok: false, status: 400, error: '无效的引擎 ID' }
     }
     const erased = (Array.isArray(currentPersisted.erasedEngineIds) ? currentPersisted.erasedEngineIds : [])
       .filter((id) => id !== cleanId)
-    const nextPersisted = { ...currentPersisted, erasedEngineIds: erased }
+    const nextPersisted: Partial<PluginSettings> = { ...currentPersisted, erasedEngineIds: erased }
     await savePersistedSettings(nextPersisted, options)
     const nextState = await getEffectiveSettingsState({ ...options, bypassCache: true })
     if (onChange) onChange(nextState.settings)
@@ -791,10 +900,10 @@ export async function handleSettingsMutation(body, options = {}) {
     return { ok: false, status: 400, error: `不支持的操作: ${action}` }
   }
 
-  const rawPatch = body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings)
-    ? body.settings
+  const rawPatch = bodyObj.settings && typeof bodyObj.settings === 'object' && !Array.isArray(bodyObj.settings)
+    ? bodyObj.settings
     : (() => {
-        const copy = { ...body }
+        const copy = { ...bodyObj }
         delete copy.action
         return copy
       })()
@@ -808,7 +917,7 @@ export async function handleSettingsMutation(body, options = {}) {
     return validated
   }
 
-  const nextPersisted = {
+  const nextPersisted: Partial<PluginSettings> = {
     ...currentPersisted,
     ...validated.values,
   }

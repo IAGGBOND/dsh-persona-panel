@@ -1,13 +1,71 @@
+import type { EngineMeta, ExternalSessionItem, ExternalSessionsResponse } from '../shared/types'
 import {
   DEFAULT_MACHINE_ID,
   classifySource,
   folderName,
-} from './constants.mjs'
-import { getEngineMeta, listEngineAdapters } from './engines.mjs'
-import { readLocalPersonaConfig } from './config.mjs'
-import { extractErrorCode, logWarn } from './logger.mjs'
+} from './constants'
+import { getEngineMeta, listEngineAdapters, type EngineRegistry } from './engines'
+import { readLocalPersonaConfig, type PersonaConfig } from './config'
+import { extractErrorCode, logWarn, type LogOptions } from './logger'
 
-export async function fetchRawPersonaSessions(options = {}) {
+export interface RawPersonaSession {
+  session_id?: string
+  id?: string
+  machine_id?: string
+  machineId?: string
+  title?: string
+  agent?: string
+  source_instance_id?: string
+  assistant?: boolean
+  workspace_cwd?: string
+  cwd?: string
+  status?: string
+  model?: string
+  updated_at?: string
+  seen_at?: string
+  state_since?: string
+  archived?: boolean
+  output_tokens?: number
+  context_tokens?: number
+  context_window?: number
+  context_breakdown?: Record<string, unknown>
+  last_text?: string
+  [key: string]: unknown
+}
+
+export interface FetchRawSessionsOptions extends LogOptions {
+  config?: PersonaConfig
+  fetchImpl?: typeof fetch
+}
+
+export interface FetchRawSessionsResult {
+  rawList: RawPersonaSession[]
+  authenticated: boolean
+  error?: string
+}
+
+export interface SessionTrackerLike {
+  ingestRawSessions(rawList: RawPersonaSession[]): void
+  hasKnownSession?(sessionId: string, machineId?: string, isAssistant?: boolean): boolean
+}
+
+export interface ToggleArchiveOptions extends LogOptions {
+  config?: PersonaConfig
+  tracker?: SessionTrackerLike | null
+  fetchActive?: () => Promise<FetchRawSessionsResult>
+  fetchArchived?: (cfg: PersonaConfig) => Promise<RawPersonaSession[]>
+  fetchImpl?: typeof fetch
+}
+
+export interface ToggleArchiveResult {
+  ok: boolean
+  status: number
+  error?: string
+}
+
+export async function fetchRawPersonaSessions(
+  options: FetchRawSessionsOptions = {},
+): Promise<FetchRawSessionsResult> {
   const cfg = options.config || await readLocalPersonaConfig()
   if (cfg.remoteBlocked) return { rawList: [], authenticated: false, error: 'remote-upstream-blocked' }
   if (cfg.token === null) return { rawList: [], authenticated: false }
@@ -24,8 +82,8 @@ export async function fetchRawPersonaSessions(options = {}) {
       }, options)
       return { rawList: [], authenticated: true, error: `http-${response.status}` }
     }
-    const data = await response.json()
-    const rawList = Array.isArray(data?.sessions) ? data.sessions : []
+    const data = await response.json() as { sessions?: unknown }
+    const rawList = Array.isArray(data?.sessions) ? (data.sessions as RawPersonaSession[]) : []
     return { rawList, authenticated: true }
   } catch (err) {
     const code = extractErrorCode(err)
@@ -33,11 +91,16 @@ export async function fetchRawPersonaSessions(options = {}) {
       route: '/api/v1/sessions',
       code,
     }, options)
-    return { rawList: [], authenticated: true, error: err?.name === 'TimeoutError' ? 'timeout' : 'offline' }
+    const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
+    return { rawList: [], authenticated: true, error: errName === 'TimeoutError' ? 'timeout' : 'offline' }
   }
 }
 
-export function normalizeExternalItem(item, archived = false, options = {}) {
+export function normalizeExternalItem(
+  item: RawPersonaSession | null | undefined,
+  archived = false,
+  options: { registry?: EngineRegistry } = {},
+): ExternalSessionItem | null {
   const rawTitle = typeof item?.title === 'string' ? item.title.trim() : ''
   const isAssistant = item?.assistant === true
   let source = classifySource(item, { includePersona: false, registry: options.registry })
@@ -76,18 +139,21 @@ export function normalizeExternalItem(item, archived = false, options = {}) {
   }
 }
 
-export async function fetchArchivedPersonaSessions(cfg, options = {}) {
+export async function fetchArchivedPersonaSessions(
+  cfg: PersonaConfig,
+  options: FetchRawSessionsOptions = {},
+): Promise<RawPersonaSession[]> {
   const headers = { authorization: `Bearer ${cfg.token}`, accept: 'application/json' }
   const fetchImpl = options.fetchImpl || fetch
   const [agentRes, assistantRes] = await Promise.allSettled([
     fetchImpl(`${cfg.baseUrl}/api/v1/sessions/archived`, {
       headers,
       signal: AbortSignal.timeout(4_000),
-    }).then(r => (r.ok ? r.json() : null)),
+    }).then((r) => (r.ok ? (r.json() as Promise<{ sessions?: RawPersonaSession[] }>) : null)),
     fetchImpl(`${cfg.baseUrl}/api/v1/assistant?archived=1`, {
       headers,
       signal: AbortSignal.timeout(4_000),
-    }).then(r => (r.ok ? r.json() : null)),
+    }).then((r) => (r.ok ? (r.json() as Promise<{ conversations?: RawPersonaSession[] }>) : null)),
   ])
   if (agentRes.status === 'rejected') {
     logWarn('sessions.archived', 'Failed to fetch archived agent sessions', {
@@ -101,8 +167,8 @@ export async function fetchArchivedPersonaSessions(cfg, options = {}) {
       code: extractErrorCode(assistantRes.reason),
     }, options)
   }
-  const out = []
-  const seen = new Set()
+  const out: RawPersonaSession[] = []
+  const seen = new Set<string>()
   if (agentRes.status === 'fulfilled' && Array.isArray(agentRes.value?.sessions)) {
     for (const s of agentRes.value.sessions) {
       if (s?.session_id && !seen.has(s.session_id)) {
@@ -122,7 +188,10 @@ export async function fetchArchivedPersonaSessions(cfg, options = {}) {
   return out
 }
 
-export async function readExternalSessions(tracker = null, options = {}) {
+export async function readExternalSessions(
+  tracker: SessionTrackerLike | null = null,
+  options: { includeArchived?: boolean } = {},
+): Promise<ExternalSessionsResponse> {
   const includeArchived = options.includeArchived === true
   const cfg = await readLocalPersonaConfig()
   if (cfg.remoteBlocked) {
@@ -164,7 +233,7 @@ export async function readExternalSessions(tracker = null, options = {}) {
   }
   const rawList = fetched.rawList
   if (tracker) tracker.ingestRawSessions(rawList)
-  const sessions = []
+  const sessions: ExternalSessionItem[] = []
   let mainWorking = false
   for (const item of rawList) {
     const rawTitle = typeof item?.title === 'string' ? item.title.trim() : ''
@@ -176,7 +245,7 @@ export async function readExternalSessions(tracker = null, options = {}) {
     const norm = normalizeExternalItem(item, false)
     if (norm) sessions.push(norm)
   }
-  const archivedSessions = []
+  const archivedSessions: ExternalSessionItem[] = []
   if (includeArchived) {
     const rawArchived = await fetchArchivedPersonaSessions(cfg)
     for (const item of rawArchived) {
@@ -186,7 +255,7 @@ export async function readExternalSessions(tracker = null, options = {}) {
     archivedSessions.sort((a, b) => b.updatedAt - a.updatedAt)
   }
   sessions.sort((a, b) => b.updatedAt - a.updatedAt)
-  const enginesMeta = {}
+  const enginesMeta: Record<string, EngineMeta> = {}
   for (const eng of listEngineAdapters().activeEngines) {
     enginesMeta[eng.id] = {
       id: eng.id,
@@ -215,7 +284,12 @@ export async function readExternalSessions(tracker = null, options = {}) {
   }
 }
 
-function matchSessionIdentity(item, machineId, sessionId, isAssistant) {
+function matchSessionIdentity(
+  item: RawPersonaSession | null | undefined,
+  machineId: string,
+  sessionId: string,
+  isAssistant: boolean,
+): boolean {
   const itemSessionId = typeof item?.session_id === 'string' ? item.session_id : (typeof item?.id === 'string' ? item.id : '')
   if (!itemSessionId || itemSessionId !== sessionId) return false
   const itemAssistant = item?.assistant === true
@@ -229,7 +303,13 @@ function matchSessionIdentity(item, machineId, sessionId, isAssistant) {
   return true
 }
 
-export async function togglePersonaArchive(machineId, sessionId, archived, isAssistant = false, options = {}) {
+export async function togglePersonaArchive(
+  machineId: string,
+  sessionId: string,
+  archived: boolean,
+  isAssistant = false,
+  options: ToggleArchiveOptions = {},
+): Promise<ToggleArchiveResult> {
   const cfg = options.config || await readLocalPersonaConfig()
   if (cfg.remoteBlocked) return { ok: false, status: 403, error: '已阻止非本机 Persona 上游地址' }
   if (cfg.token === null) return { ok: false, status: 401, error: 'Persona 未登录' }
@@ -248,10 +328,10 @@ export async function togglePersonaArchive(machineId, sessionId, archived, isAss
       const activeRes = await fetchActive()
       const rawList = Array.isArray(activeRes?.rawList) ? activeRes.rawList : []
       if (tracker && rawList.length > 0) tracker.ingestRawSessions(rawList)
-      verified = rawList.some(item => item?.archived !== true && matchSessionIdentity(item, effectiveMachineId, sessionId, isAssistant))
+      verified = rawList.some((item) => item?.archived !== true && matchSessionIdentity(item, effectiveMachineId, sessionId, isAssistant))
     } else {
       const archivedList = await fetchArchived(cfg)
-      verified = Array.isArray(archivedList) && archivedList.some(item => matchSessionIdentity(item, effectiveMachineId, sessionId, isAssistant))
+      verified = Array.isArray(archivedList) && archivedList.some((item) => matchSessionIdentity(item, effectiveMachineId, sessionId, isAssistant))
     }
   }
   if (!verified) {
@@ -290,6 +370,7 @@ export async function togglePersonaArchive(machineId, sessionId, archived, isAss
       route: '/api/dsh-persona-panel/archive',
       code: extractErrorCode(err),
     }, options)
-    return { ok: false, status: 502, error: err?.name === 'TimeoutError' ? 'Persona 响应超时' : '无法连接 Persona' }
+    const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
+    return { ok: false, status: 502, error: errName === 'TimeoutError' ? 'Persona 响应超时' : '无法连接 Persona' }
   }
 }

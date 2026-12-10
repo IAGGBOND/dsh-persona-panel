@@ -326,23 +326,23 @@ test('v0.10.0: client.js 注意力调度台 5 分区、首页行动指挥台 4 �
 
   // 1. 左侧栏注意力调度台 5 大分区 + 工作区模式切换
   assert.ok(clientSrc.includes('dsh-att-hero'), '应包含 Persona 指挥台头卡')
-  assert.ok(clientSrc.includes("'data-section': 'needs-you'"), '应包含「需要你」分区')
-  assert.ok(clientSrc.includes("'data-section': 'active-tasks'"), '应包含「长任务·进行中」分区')
-  assert.ok(clientSrc.includes("'data-section': 'quick-chat'"), '应包含「快问·今天」分区')
-  assert.ok(clientSrc.includes("'data-section': 'recent-deliveries'"), '应包含「最近完成」可折叠分区')
+  assert.match(clientSrc, /['"]data-section['"]:\s*['"]needs-you['"]/, '应包含「需要你」分区')
+  assert.match(clientSrc, /['"]data-section['"]:\s*['"]active-tasks['"]/, '应包含「长任务·进行中」分区')
+  assert.match(clientSrc, /['"]data-section['"]:\s*['"]quick-chat['"]/, '应包含「快问·今天」分区')
+  assert.match(clientSrc, /['"]data-section['"]:\s*['"]recent-deliveries['"]/, '应包含「最近完成」可折叠分区')
   assert.ok(clientSrc.includes('dsh-att-mode-tabs'), '应保留注意力调度 / 工作区切换入口')
 
   // 2. DSH 首页第一屏 4 模块 + 第二屏可折叠统计
-  assert.ok(clientSrc.includes("'data-module': 'needs-decision'"), '首页第一屏应包含「需要你拍板」')
-  assert.ok(clientSrc.includes("'data-module': 'live-tasks'"), '首页第一屏应包含「长任务实时看板」')
-  assert.ok(clientSrc.includes("'data-module': 'dual-track-launch'"), '首页第一屏应包含「双轨快速发起」')
-  assert.ok(clientSrc.includes("'data-module': 'system-health'"), '首页第一屏应包含「系统健康条」')
-  assert.ok(clientSrc.includes("'data-screen': 'second-screen-telemetry'"), '跨引擎统计应下移至第二屏可折叠区')
+  assert.match(clientSrc, /['"]data-module['"]:\s*['"]needs-decision['"]/, '首页第一屏应包含「需要你拍板」')
+  assert.match(clientSrc, /['"]data-module['"]:\s*['"]live-tasks['"]/, '首页第一屏应包含「长任务实时看板」')
+  assert.match(clientSrc, /['"]data-module['"]:\s*['"]dual-track-launch['"]/, '首页第一屏应包含「双轨快速发起」')
+  assert.match(clientSrc, /['"]data-module['"]:\s*['"]system-health['"]/, '首页第一屏应包含「系统健康条」')
+  assert.match(clientSrc, /['"]data-screen['"]:\s*['"]second-screen-telemetry['"]/, '跨引擎统计应下移至第二屏可折叠区')
   assert.ok(clientSrc.includes('dsh-home-telemetry-toggle'), '第二屏统计应支持折叠切换')
-  assert.ok(clientSrc.includes("typeId: 'dsh-persona-panel:command-center'"), '应向 @vlln/dsh-home 注册行动指挥台小组件')
+  assert.match(clientSrc, /typeId:\s*['"]dsh-persona-panel:command-center['"]/, '应向 @vlln/dsh-home 注册行动指挥台小组件')
 
   // 3. 双轨闭环：/promote 与最近交付回流
-  assert.ok(clientSrc.includes("PROMOTE_PATH = '/api/dsh-persona-panel/promote'"), '应接入 /promote 接口')
+  assert.match(clientSrc, /PROMOTE_PATH\s*=\s*['"]\/api\/dsh-persona-panel\/promote['"]/, '应接入 /promote 接口')
   assert.ok(clientSrc.includes('promoteToPersonaTask'), '应实现 DSH 快问一键升级 Persona 长任务')
   assert.ok(clientSrc.includes('quoteDeliveryToDsh'), '应实现最近交付一键引用/复制到 DSH 对话')
   assert.ok(clientSrc.includes('insertTextIntoDshComposer'), '应支持插入结论到 DSH 输入框')
@@ -366,7 +366,7 @@ test('v0.10.0: client.js 注意力调度台 5 分区、首页行动指挥台 4 �
     'home.launchTitle',
     'home.telemetryToggle',
   ]) {
-    assert.ok(zhBlock.includes(`'${key}':`), `zh 字典缺少 ${key}`)
-    assert.ok(enBlock.includes(`'${key}':`), `en 字典缺少 ${key}`)
+    assert.ok(zhBlock.includes(`'${key}':`) || zhBlock.includes(`"${key}":`), `zh 字典缺少 ${key}`)
+    assert.ok(enBlock.includes(`'${key}':`) || enBlock.includes(`"${key}":`), `en 字典缺少 ${key}`)
   }
 })

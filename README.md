@@ -1,13 +1,18 @@
 # @iaggbond/dsh-persona-panel
 
-适用于 **DeepSeek Harness（DSH）桌面端** 的社区开源集成插件（`v0.14.0`），用于对接 **[nwverse/persona](https://github.com/nwverse/persona) 多端个人 AI 助手与 Agent 编排中枢**（而非单个工作区内的角色人设记忆卡）。
+适用于 **DeepSeek Harness（DSH）桌面端** 的社区开源集成插件（`v0.15.0`），用于对接 **[nwverse/persona](https://github.com/nwverse/persona) 多端个人 AI 助手与 Agent 编排中枢**（而非单个工作区内的角色人设记忆卡）。
 
-所有功能均以标准 DSH 插件（`manifestVersion: 1`）与零构建原生 ESM 方式实现，无需修改 DSH 或 Persona 源码。
+所有功能均以标准 DSH 插件（`manifestVersion: 1`）与严格模式 TypeScript / TSX 模块化架构实现，保持 **0 运行时依赖**，无需修改 DSH 或 Persona 源码。
 
 > **命名说明（v0.13.0）**：因 npm 官方源上未加作用域的 `dsh-persona-panel` 已被其他项目注册，本插件自 `v0.13.0` 起统一采用作用域包名 **`@iaggbond/dsh-persona-panel`**，同时保留 `/api/dsh-persona-panel/...` 内部路由与 `~/.dsh/data/dsh-persona-panel/` 本地数据目录，确保升级过程 `telemetry.jsonl` 等历史数据零丢失。
 
 ## 功能特性
 
+- **全量 TypeScript / TSX 模块化架构与零运行时依赖构建（v0.15.0 新增）**：
+  - 服务端入口（`src/index.ts`）、14 个服务端模块（`src/server/*.ts`）与前后端共享类型契约（`src/shared/types.ts`）全部启用 `strict: true` 严格类型校验；
+  - 将原先单文件 8,790 行 `client.js` 拆分为 `src/client/` 下的常量、双语词典、样式、工具函数、Markdown 渲染、运行时状态与 5 个独立 UI 组件（`.ts` / `.tsx`）；
+  - 通过 `scripts/build.mjs`（`tsc --noEmit` + `esbuild`）编译输出 `index.mjs`、`dist/server/*.mjs` 与兼容 `window.__ModuleLoader__` 且不内联 `react` 的可读 `client.js`，同时通过 `prepare` / `prepack` / `pretest` 钩子确保 GitHub 直装与发包自动构建；
+  - 严格保持 `package.json` **0 运行时 `dependencies`**，开发依赖仅含 `typescript`、`esbuild`、`@types/node`、`@types/react`。
 - **全模块分层配置中心与可视化双语设置面板（v0.14.0 新增）**：
   - 统一持久化配置 `~/.dsh/data/dsh-persona-panel/settings.json` 与 `/api/dsh-persona-panel/settings` 热更新路由；
   - 严格四层确定性优先级合并：`进程环境变量 (DSH_PERSONA_* / PERSONA_URL) > Cordis pluginConfig > settings.json > 内置默认值`；
@@ -32,7 +37,7 @@
 
 - **必选**：
   - DeepSeek Harness 桌面端（`dsh >= 0.2.1-rc.5`）
-  - Node.js `>= 18.14.0`（服务端与测试均基于原生 ESM 与 `node:test`，零构建依赖）
+  - Node.js `>= 18.14.0`（构建期依赖 TypeScript / esbuild，运行期保持 0 `dependencies` 与原生 ESM）
 - **可选（按需启用）**：
   - 本地 **[nwverse/persona](https://github.com/nwverse/persona)** 服务（提供 Persona 主会话、注意力调度台及外部引擎桥接）
   - **Antigravity Desktop（AGY）** 与 / 或 **Codex** CLI（未安装时自动容差降级或隐藏）
@@ -88,7 +93,7 @@ pnpm --dir ~/.dsh/profiles/desktop add "$(pwd)/iaggbond-dsh-persona-panel-<versi
 
 ### 1. 四层确定性配置优先级
 
-插件通过 `src/server/settings.mjs` 统一管理所有行为、代理、预览安全边界与界面编排配置，合并优先级从高到低为：
+插件通过 `src/server/settings.ts`（编译产物 `dist/server/settings.mjs`）统一管理所有行为、代理、预览安全边界与界面编排配置，合并优先级从高到低为：
 
 1. **进程环境变量**（`PERSONA_URL` / `DSH_PERSONA_*`，锁定后在设置面板展示「环境变量锁定」标识）
 2. **Cordis `apply(ctx, pluginConfig)`** 传入的 `pluginConfig`
@@ -244,11 +249,20 @@ curl -s http://127.0.0.1:18660/api/v1/health
 ## 开发与测试
 
 ```bash
+# 安装开发依赖（typescript / esbuild / @types/node / @types/react）
+npm ci
+
+# 严格模式类型校验
+npm run typecheck
+
+# 构建服务端 ESM（index.mjs + dist/server/*.mjs）与前端产物（client.js）
+npm run build
+
 # 语法检查
 node --check index.mjs && node --check client.js
-for f in src/server/*.mjs; do node --check "$f"; done
+for f in dist/server/*.mjs test/*.mjs; do node --check "$f"; done
 
-# 运行全部单元测试
+# 运行全部单元测试（自动触发构建）
 npm test
 
 # 核验打包内容

@@ -1,3 +1,5 @@
+import type { EngineAdapterDef, EngineAdaptersListing, EngineMeta } from '../shared/types'
+
 const ENGINE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
 const IGNORED_AGENT_TOKENS = new Set(['', 'unknown', 'none', 'null', 'undefined', 'n/a'])
@@ -15,77 +17,107 @@ export const SOFT_ENGINE_PALETTE = Object.freeze([
   '#fda4af',
   '#7dd3fc',
   '#d8b4fe',
-])
+] as const)
 
-export const BUILTIN_ENGINES = Object.freeze([
+export const BUILTIN_ENGINES: readonly EngineAdapterDef[] = Object.freeze([
   Object.freeze({
     id: 'dsh',
     label: 'DSH',
     color: '#60a5fa',
-    matchPatterns: Object.freeze(['dsh', 'dsh-*']),
+    matchPatterns: ['dsh', 'dsh-*'],
     builtin: true,
   }),
   Object.freeze({
     id: 'persona',
     label: 'Persona',
     color: '#fbbf24',
-    matchPatterns: Object.freeze(['persona', 'persona-*']),
+    matchPatterns: ['persona', 'persona-*'],
     builtin: true,
   }),
   Object.freeze({
     id: 'agy',
     label: 'Antigravity',
     color: '#5eead4',
-    matchPatterns: Object.freeze(['agy', 'agy-*', '*antigravity*']),
+    matchPatterns: ['agy', 'agy-*', '*antigravity*'],
     builtin: true,
   }),
   Object.freeze({
     id: 'codex',
     label: 'Codex',
     color: '#a78bfa',
-    matchPatterns: Object.freeze(['codex*']),
+    matchPatterns: ['codex*'],
     builtin: true,
   }),
   Object.freeze({
     id: 'claude',
     label: 'Claude',
     color: '#f97316',
-    matchPatterns: Object.freeze(['claude*']),
+    matchPatterns: ['claude*'],
     builtin: true,
   }),
   Object.freeze({
     id: 'pi',
     label: 'Pi',
     color: '#34d399',
-    matchPatterns: Object.freeze(['pi', 'pi-*']),
+    matchPatterns: ['pi', 'pi-*'],
     builtin: true,
   }),
   Object.freeze({
     id: 'omp',
     label: 'OMP',
     color: '#38bdf8',
-    matchPatterns: Object.freeze(['omp', 'omp-*']),
+    matchPatterns: ['omp', 'omp-*'],
     builtin: true,
   }),
   Object.freeze({
     id: 'cursor',
     label: 'Cursor',
     color: '#818cf8',
-    matchPatterns: Object.freeze(['cursor*']),
+    matchPatterns: ['cursor*'],
     builtin: true,
   }),
   Object.freeze({
     id: 'trae',
     label: 'TRAE',
     color: '#f472b6',
-    matchPatterns: Object.freeze(['trae*']),
+    matchPatterns: ['trae*'],
     builtin: true,
   }),
 ])
 
-export const LEGACY_SOURCE_IDS = Object.freeze(['dsh', 'agy', 'codex', 'claude', 'persona'])
+export const LEGACY_SOURCE_IDS = Object.freeze(['dsh', 'agy', 'codex', 'claude', 'persona'] as const)
 
-export function pickDeterministicColor(id) {
+export interface EngineRegistryOptions {
+  onChange?: () => void
+}
+
+export interface ClassifySourceOptions {
+  includePersona?: boolean
+  autoDiscover?: boolean
+  registry?: EngineRegistry
+}
+
+export interface SessionLikeForClassify {
+  agent?: unknown
+  source_instance_id?: unknown
+  assistant?: unknown
+}
+
+export type ValidateCustomEngineResult =
+  | { ok: true; engine: EngineAdapterDef }
+  | { ok: false; error: string }
+
+export interface EngineRegistry {
+  addEngineAdapter(def: unknown): EngineAdapterDef
+  eraseEngineAdapter(id: unknown): boolean
+  restoreEngineAdapter(id: unknown): boolean
+  syncFromConfig(cfg?: { customEngines?: unknown[]; erasedEngineIds?: unknown[] }): void
+  listEngineAdapters(): EngineAdaptersListing
+  getEngineMeta(id: unknown): EngineMeta
+  classifySource(item: SessionLikeForClassify | null | undefined, opts?: ClassifySourceOptions): string | null
+}
+
+export function pickDeterministicColor(id: unknown): string {
   const s = String(id || 'engine').toLowerCase()
   let hash = 2166136261
   for (let i = 0; i < s.length; i++) {
@@ -96,7 +128,7 @@ export function pickDeterministicColor(id) {
   return SOFT_ENGINE_PALETTE[idx]
 }
 
-export function formatDynamicEngineLabel(id) {
+export function formatDynamicEngineLabel(id: unknown): string {
   const clean = String(id || '').trim()
   if (!clean) return 'Unknown'
   return clean
@@ -106,7 +138,7 @@ export function formatDynamicEngineLabel(id) {
     .join(' ')
 }
 
-export function normalizeDynamicEngineId(raw) {
+export function normalizeDynamicEngineId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const trimmed = raw.trim().toLowerCase()
   if (!trimmed || IGNORED_AGENT_TOKENS.has(trimmed)) return null
@@ -119,14 +151,14 @@ export function normalizeDynamicEngineId(raw) {
   return ENGINE_ID_RE.test(normalized) ? normalized : null
 }
 
-function compilePattern(pattern) {
+function compilePattern(pattern: unknown): RegExp | null {
   const clean = String(pattern || '').trim().toLowerCase()
   if (!clean) return null
   const escaped = clean.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
   return new RegExp(`^${escaped}$`, 'i')
 }
 
-function matchesAnyPattern(value, patterns) {
+function matchesAnyPattern(value: string, patterns: readonly string[]): boolean {
   if (!value || !Array.isArray(patterns) || patterns.length === 0) return false
   for (const p of patterns) {
     const re = compilePattern(p)
@@ -135,33 +167,34 @@ function matchesAnyPattern(value, patterns) {
   return false
 }
 
-export function validateCustomEngine(def) {
+export function validateCustomEngine(def: unknown): ValidateCustomEngineResult {
   if (!def || typeof def !== 'object') {
     return { ok: false, error: '引擎定义必须为对象' }
   }
-  const id = typeof def.id === 'string' ? def.id.trim().toLowerCase() : ''
+  const obj = def as Record<string, unknown>
+  const id = typeof obj.id === 'string' ? obj.id.trim().toLowerCase() : ''
   if (!ENGINE_ID_RE.test(id)) {
     return { ok: false, error: '引擎 ID 仅允许小写字母、数字、- 和 _，且长度 1–24' }
   }
-  const rawLabel = typeof def.label === 'string' ? def.label.trim() : ''
+  const rawLabel = typeof obj.label === 'string' ? obj.label.trim() : ''
   const label = rawLabel ? rawLabel.slice(0, 32) : formatDynamicEngineLabel(id)
-  const rawColor = typeof def.color === 'string' ? def.color.trim() : ''
+  const rawColor = typeof obj.color === 'string' ? obj.color.trim() : ''
   if (rawColor && !HEX_COLOR_RE.test(rawColor)) {
     return { ok: false, error: '引擎颜色必须为 #RGB 或 #RRGGBB 十六进制格式' }
   }
   const color = rawColor || pickDeterministicColor(id)
 
-  let matchPatterns = []
-  if (Array.isArray(def.matchPatterns)) {
-    for (const p of def.matchPatterns) {
+  let matchPatterns: string[] = []
+  if (Array.isArray(obj.matchPatterns)) {
+    for (const p of obj.matchPatterns) {
       if (typeof p !== 'string') continue
       const trimmed = p.trim().toLowerCase()
       if (!trimmed || trimmed.length > 64) continue
       if (!matchPatterns.includes(trimmed)) matchPatterns.push(trimmed)
       if (matchPatterns.length >= 16) break
     }
-  } else if (typeof def.matchPatterns === 'string' && def.matchPatterns.trim()) {
-    for (const part of def.matchPatterns.split(/[\s,]+/)) {
+  } else if (typeof obj.matchPatterns === 'string' && obj.matchPatterns.trim()) {
+    for (const part of obj.matchPatterns.split(/[\s,]+/)) {
       const trimmed = part.trim().toLowerCase()
       if (trimmed && trimmed.length <= 64 && !matchPatterns.includes(trimmed)) {
         matchPatterns.push(trimmed)
@@ -185,13 +218,15 @@ export function validateCustomEngine(def) {
   }
 }
 
-export function createEngineRegistry(options = {}) {
+export function createEngineRegistry(options: EngineRegistryOptions = {}): EngineRegistry {
   const onChange = typeof options.onChange === 'function' ? options.onChange : null
-  const builtinMap = new Map(BUILTIN_ENGINES.map((e) => [e.id, { ...e, matchPatterns: [...e.matchPatterns] }]))
-  const customMap = new Map()
-  const erasedIds = new Set()
+  const builtinMap = new Map<string, EngineAdapterDef>(
+    BUILTIN_ENGINES.map((e) => [e.id, { ...e, matchPatterns: [...e.matchPatterns] }]),
+  )
+  const customMap = new Map<string, EngineAdapterDef>()
+  const erasedIds = new Set<string>()
 
-  function notifyChange() {
+  function notifyChange(): void {
     if (onChange) {
       try {
         onChange()
@@ -199,12 +234,12 @@ export function createEngineRegistry(options = {}) {
     }
   }
 
-  function addEngineAdapter(def) {
+  function addEngineAdapter(def: unknown): EngineAdapterDef {
     const check = validateCustomEngine(def)
     if (!check.ok) {
       throw new Error(check.error)
     }
-    const engine = {
+    const engine: EngineAdapterDef = {
       ...check.engine,
       builtin: builtinMap.has(check.engine.id),
       custom: true,
@@ -215,7 +250,7 @@ export function createEngineRegistry(options = {}) {
     return { ...engine, matchPatterns: [...engine.matchPatterns] }
   }
 
-  function eraseEngineAdapter(id) {
+  function eraseEngineAdapter(id: unknown): boolean {
     const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : ''
     if (!ENGINE_ID_RE.test(cleanId)) return false
     let changed = false
@@ -231,7 +266,7 @@ export function createEngineRegistry(options = {}) {
     return changed
   }
 
-  function restoreEngineAdapter(id) {
+  function restoreEngineAdapter(id: unknown): boolean {
     const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : ''
     if (!cleanId) return false
     const existed = erasedIds.delete(cleanId)
@@ -239,7 +274,9 @@ export function createEngineRegistry(options = {}) {
     return existed
   }
 
-  function syncFromConfig({ customEngines = [], erasedEngineIds = [] } = {}) {
+  function syncFromConfig(
+    { customEngines = [], erasedEngineIds = [] }: { customEngines?: unknown[]; erasedEngineIds?: unknown[] } = {},
+  ): void {
     customMap.clear()
     erasedIds.clear()
     if (Array.isArray(customEngines)) {
@@ -266,13 +303,13 @@ export function createEngineRegistry(options = {}) {
     notifyChange()
   }
 
-  function listEngineAdapters() {
-    const activeEngines = []
-    const seen = new Set()
+  function listEngineAdapters(): EngineAdaptersListing {
+    const activeEngines: EngineAdapterDef[] = []
+    const seen = new Set<string>()
     for (const b of BUILTIN_ENGINES) {
       if (erasedIds.has(b.id)) continue
       const override = customMap.get(b.id)
-      const entry = override
+      const entry: EngineAdapterDef = override
         ? { ...override, matchPatterns: [...override.matchPatterns] }
         : { ...b, matchPatterns: [...b.matchPatterns], custom: false }
       activeEngines.push(entry)
@@ -296,7 +333,7 @@ export function createEngineRegistry(options = {}) {
     }
   }
 
-  function getEngineMeta(id) {
+  function getEngineMeta(id: unknown): EngineMeta {
     const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : ''
     if (!cleanId) {
       return { id: 'other', label: 'Other', color: '#94a3b8', builtin: false, custom: false, discovered: true }
@@ -333,7 +370,10 @@ export function createEngineRegistry(options = {}) {
     }
   }
 
-  function classifySource(item, opts = {}) {
+  function classifySource(
+    item: SessionLikeForClassify | null | undefined,
+    opts: ClassifySourceOptions = {},
+  ): string | null {
     const includePersona = opts.includePersona !== false
     const autoDiscover = opts.autoDiscover !== false
     const rawAgent = String(item?.agent ?? item?.source_instance_id ?? '').trim().toLowerCase()
@@ -384,38 +424,43 @@ export function createEngineRegistry(options = {}) {
 
 const defaultEngineRegistry = createEngineRegistry()
 
-export function addEngineAdapter(def) {
+export function addEngineAdapter(def: unknown): EngineAdapterDef {
   return defaultEngineRegistry.addEngineAdapter(def)
 }
 
-export function eraseEngineAdapter(id) {
+export function eraseEngineAdapter(id: unknown): boolean {
   return defaultEngineRegistry.eraseEngineAdapter(id)
 }
 
-export function restoreEngineAdapter(id) {
+export function restoreEngineAdapter(id: unknown): boolean {
   return defaultEngineRegistry.restoreEngineAdapter(id)
 }
 
-export function listEngineAdapters() {
+export function listEngineAdapters(): EngineAdaptersListing {
   return defaultEngineRegistry.listEngineAdapters()
 }
 
-export function getEngineMeta(id) {
+export function getEngineMeta(id: unknown): EngineMeta {
   return defaultEngineRegistry.getEngineMeta(id)
 }
 
-export function classifySource(item, options = {}) {
+export function classifySource(
+  item: SessionLikeForClassify | null | undefined,
+  options: ClassifySourceOptions = {},
+): string | null {
   const registry = options.registry || defaultEngineRegistry
   return registry.classifySource(item, options)
 }
 
-export function syncEngineRegistryFromSettings(settings = {}) {
+export function syncEngineRegistryFromSettings(
+  settings: { customEngines?: unknown[]; erasedEngineIds?: unknown[] } = {},
+): void {
   defaultEngineRegistry.syncFromConfig({
     customEngines: settings?.customEngines,
     erasedEngineIds: settings?.erasedEngineIds,
   })
 }
 
-export function resetDefaultEngineRegistry() {
+export function resetDefaultEngineRegistry(): void {
   defaultEngineRegistry.syncFromConfig({ customEngines: [], erasedEngineIds: [] })
 }

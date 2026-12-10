@@ -475,10 +475,10 @@ test('P1-9: validateWriteRequest 校验 Content-Type / Origin / Sec-Fetch-Site�
 
 test('P1-9 & P0-3: client.js 切会话清空 activeCwd、移除 :18660 与 "mac" 硬编码、校验 iframe source/origin', async () => {
   const clientSrc = await readFile(new URL('../client.js', import.meta.url), 'utf8')
-  assert.ok(clientSrc.includes("activeCwd = typeof nextCwd === 'string' ? nextCwd.trim() : ''"))
+  assert.match(clientSrc, /activeCwd = typeof nextCwd === ['"]string['"] \? nextCwd\.trim\(\) : ['"]['"]/)
   assert.ok(!clientSrc.includes('if (nextCwd) activeCwd = nextCwd'))
-  assert.ok(!clientSrc.includes("DEFAULT_PORT = '18660'"))
-  assert.ok(!clientSrc.includes("|| 'mac'"))
+  assert.ok(!/DEFAULT_PORT\s*=\s*['"]18660['"]/.test(clientSrc))
+  assert.ok(!/\|\|\s*['"]mac['"]/.test(clientSrc))
   assert.ok(clientSrc.includes('ev.source !== frameWin'))
   assert.ok(clientSrc.includes('ev.origin !== expectedProxyOrigin'))
 })

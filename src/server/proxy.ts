@@ -1,7 +1,8 @@
-import http from 'node:http'
+import http, { type IncomingMessage, type OutgoingHttpHeaders } from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
 import tls from 'node:tls'
+import type { Duplex } from 'node:stream'
 import {
   DEFAULT_MAX_PROXY_HTML_BYTES,
   DEFAULT_PROXY_HTTP_TIMEOUT_MS,
@@ -10,23 +11,48 @@ import {
   DEFAULT_PROXY_WS_CONNECT_TIMEOUT_MS,
   DEFAULT_PROXY_WS_IDLE_TIMEOUT_MS,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
-} from './constants.mjs'
+} from './constants'
 import {
   buildFrameAncestorsCsp,
   formatHostHeader,
   isAllowedProxyHost,
   isAllowedUpgradeOrigin,
   normalizeParentOrigin,
-} from './security.mjs'
-import { readLocalPersonaConfig } from './config.mjs'
-import { getEffectiveSettingsSync } from './settings.mjs'
-import { injectGlassThemeHtml } from './boot-inject.mjs'
-import { extractSendTarget } from './telemetry.mjs'
-import { extractErrorCode, logWarn } from './logger.mjs'
+} from './security'
+import { readLocalPersonaConfig, type PersonaConfig } from './config'
+import { getEffectiveSettingsSync } from './settings'
+import { injectGlassThemeHtml } from './boot-inject'
+import { extractSendTarget, type SendTarget } from './telemetry'
+import { extractErrorCode, logWarn, type LogOptions } from './logger'
 
-export function rewriteUpstreamPathWithToken(rawUrl, realToken) {
+export interface GlassProxyTrackerLike {
+  noteSend(target: SendTarget): void
+}
+
+export interface StartGlassProxyOptions extends LogOptions {
+  readConfig?: () => Promise<PersonaConfig>
+  maxHtmlBytes?: number
+  httpTimeoutMs?: number
+  wsConnectTimeoutMs?: number
+  wsIdleTimeoutMs?: number
+  env?: NodeJS.ProcessEnv
+  settingsFile?: string
+  preferredPort?: number
+  maxPort?: number
+  parentOrigins?: string[]
+  tlsOptions?: tls.ConnectionOptions
+}
+
+export interface GlassProxyHandle {
+  getPort(): Promise<number | null>
+  registerParentOrigin(origin: string): string
+  close(): void
+}
+
+export function rewriteUpstreamPathWithToken(rawUrl: string | undefined, realToken: string | null): string {
+  const urlStr = rawUrl ?? '/'
   if (!realToken || typeof rawUrl !== 'string' || !rawUrl.includes('token=')) {
-    return rawUrl
+    return urlStr
   }
   try {
     const parsed = new URL(rawUrl, 'http://127.0.0.1')
@@ -36,10 +62,13 @@ export function rewriteUpstreamPathWithToken(rawUrl, realToken) {
       return `${parsed.pathname}${parsed.search}`
     }
   } catch {}
-  return rawUrl
+  return urlStr
 }
 
-export function startGlassProxy(tracker = null, options = {}) {
+export function startGlassProxy(
+  tracker: GlassProxyTrackerLike | null = null,
+  options: StartGlassProxyOptions = {},
+): GlassProxyHandle {
   const readConfig = options.readConfig || readLocalPersonaConfig
   const maxHtmlBytes = typeof options.maxHtmlBytes === 'number' && options.maxHtmlBytes > 0
     ? options.maxHtmlBytes
@@ -65,8 +94,8 @@ export function startGlassProxy(tracker = null, options = {}) {
       ? Math.max(preferredPort, initialSettings.proxyPortMax || DEFAULT_PROXY_PORT_MAX)
       : Math.min(65535, preferredPort + 19))
 
-  const allowedParentOrigins = new Set()
-  const activeUpgradeSockets = new Set()
+  const allowedParentOrigins = new Set<string>()
+  const activeUpgradeSockets = new Set<Duplex>()
   let lastParentOrigin = ''
   if (Array.isArray(options.parentOrigins)) {
     for (const origin of options.parentOrigins) {
@@ -78,9 +107,9 @@ export function startGlassProxy(tracker = null, options = {}) {
     }
   }
 
-  let port = null
+  let port: number | null = null
 
-  function registerParentOrigin(origin) {
+  function registerParentOrigin(origin: string): string {
     const norm = normalizeParentOrigin(origin)
     if (!norm) return ''
     allowedParentOrigins.add(norm)
@@ -88,7 +117,7 @@ export function startGlassProxy(tracker = null, options = {}) {
     return norm
   }
 
-  function resolveParentOriginForRequest(req) {
+  function resolveParentOriginForRequest(req: IncomingMessage): string {
     const refOrigin = normalizeParentOrigin(req.headers.referer || req.headers.origin || '')
     if (refOrigin && allowedParentOrigins.has(refOrigin)) {
       return refOrigin
@@ -96,8 +125,11 @@ export function startGlassProxy(tracker = null, options = {}) {
     return lastParentOrigin || Array.from(allowedParentOrigins)[0] || ''
   }
 
-  function buildPassthroughHeaders(upstreamHeaders, extraHeaders = null) {
-    const outHeaders = { ...upstreamHeaders }
+  function buildPassthroughHeaders(
+    upstreamHeaders: http.IncomingHttpHeaders,
+    extraHeaders: Record<string, string> | null = null,
+  ): OutgoingHttpHeaders {
+    const outHeaders: OutgoingHttpHeaders = { ...upstreamHeaders }
     delete outHeaders['x-frame-options']
     outHeaders['content-security-policy'] = buildFrameAncestorsCsp(
       upstreamHeaders['content-security-policy'],
@@ -125,7 +157,7 @@ export function startGlassProxy(tracker = null, options = {}) {
     }
 
     const upstreamHostHeader = formatHostHeader(cfg.host, cfg.port, cfg.protocol)
-    const reqHeaders = { ...req.headers, host: upstreamHostHeader }
+    const reqHeaders: OutgoingHttpHeaders = { ...req.headers, host: upstreamHostHeader }
     delete reqHeaders.authorization
     if (cfg.token) {
       reqHeaders.authorization = `Bearer ${cfg.token}`
@@ -140,7 +172,7 @@ export function startGlassProxy(tracker = null, options = {}) {
 
     const requestFn = cfg.protocol === 'https:' ? https.request : http.request
     const upstreamPath = rewriteUpstreamPathWithToken(req.url, cfg.token)
-    const reqOptions = {
+    const reqOptions: https.RequestOptions = {
       hostname: cfg.host,
       port: cfg.port,
       method: req.method,
@@ -151,9 +183,9 @@ export function startGlassProxy(tracker = null, options = {}) {
       Object.assign(reqOptions, options.tlsOptions)
     }
 
-    let upstreamRes = null
+    let upstreamRes: IncomingMessage | null = null
     let settled = false
-    const cleanupUpstream = () => {
+    const cleanupUpstream = (): void => {
       if (settled) return
       settled = true
       if (upstreamRes && !upstreamRes.destroyed) upstreamRes.destroy()
@@ -207,11 +239,11 @@ export function startGlassProxy(tracker = null, options = {}) {
           return
         }
 
-        const chunks = []
+        const chunks: Buffer[] = []
         let bufferedBytes = 0
         let passthrough = false
 
-        proxyRes.on('data', (chunk) => {
+        proxyRes.on('data', (chunk: Buffer) => {
           if (passthrough) {
             if (!res.writableEnded && !res.destroyed) res.write(chunk)
             return
@@ -246,7 +278,7 @@ export function startGlassProxy(tracker = null, options = {}) {
           const currentPreset = getEffectiveSettingsSync({ env, settingsFile: options.settingsFile }).glassPreset
           const html = injectGlassThemeHtml(rawHtml, parentOrigin, { glassPreset: currentPreset })
           const body = Buffer.from(html, 'utf8')
-          const outHeaders = { ...proxyRes.headers }
+          const outHeaders: OutgoingHttpHeaders = { ...proxyRes.headers }
           delete outHeaders['content-encoding']
           delete outHeaders['content-length']
           delete outHeaders['transfer-encoding']
@@ -320,16 +352,19 @@ export function startGlassProxy(tracker = null, options = {}) {
     }
     activeUpgradeSockets.add(socket)
     const upstreamHostHeader = formatHostHeader(cfg.host, cfg.port, cfg.protocol)
-    let upstream = null
-    const destroyBoth = () => {
+    let upstream: net.Socket | tls.TLSSocket | null = null
+    const destroyBoth = (): void => {
       activeUpgradeSockets.delete(socket)
       if (upstream) activeUpgradeSockets.delete(upstream)
       if (!socket.destroyed) socket.destroy()
       if (upstream && !upstream.destroyed) upstream.destroy()
     }
-    const onConnect = () => {
+    const onConnect = (): void => {
+      if (!upstream) return
       upstream.setTimeout(wsIdleTimeoutMs)
-      socket.setTimeout(wsIdleTimeoutMs)
+      if ('setTimeout' in socket && typeof socket.setTimeout === 'function') {
+        socket.setTimeout(wsIdleTimeoutMs)
+      }
       const upstreamWsPath = rewriteUpstreamPathWithToken(req.url, cfg.token)
       const lines = [`${req.method} ${upstreamWsPath} HTTP/${req.httpVersion}`]
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
@@ -361,7 +396,9 @@ export function startGlassProxy(tracker = null, options = {}) {
       : net.connect(cfg.port, cfg.host, onConnect)
     activeUpgradeSockets.add(upstream)
     upstream.setTimeout(wsConnectTimeoutMs)
-    socket.setTimeout(wsConnectTimeoutMs)
+    if ('setTimeout' in socket && typeof socket.setTimeout === 'function') {
+      socket.setTimeout(wsConnectTimeoutMs)
+    }
     upstream.on('timeout', destroyBoth)
     socket.on('timeout', destroyBoth)
     upstream.on('error', (err) => {
@@ -373,8 +410,8 @@ export function startGlassProxy(tracker = null, options = {}) {
     socket.on('close', destroyBoth)
   })
 
-  const ready = new Promise((resolve) => {
-    const candidates = []
+  const ready = new Promise<number | null>((resolve) => {
+    const candidates: number[] = []
     if (preferredPort > 0) {
       for (let p = preferredPort; p <= maxPort; p++) {
         candidates.push(p)
@@ -383,14 +420,14 @@ export function startGlassProxy(tracker = null, options = {}) {
     candidates.push(0)
 
     let idx = 0
-    const tryListen = () => {
+    const tryListen = (): void => {
       if (idx >= candidates.length) {
         logWarn('proxy.listen', 'Exhausted proxy port candidates without binding', {}, options)
         resolve(null)
         return
       }
       const candidate = candidates[idx++]
-      const onError = (err) => {
+      const onError = (err: NodeJS.ErrnoException): void => {
         server.removeListener('listening', onListening)
         if ((err?.code === 'EADDRINUSE' || err?.code === 'EACCES') && idx < candidates.length) {
           tryListen()
@@ -402,7 +439,7 @@ export function startGlassProxy(tracker = null, options = {}) {
         }, options)
         resolve(null)
       }
-      const onListening = () => {
+      const onListening = (): void => {
         server.removeListener('error', onError)
         const addr = server.address()
         port = typeof addr === 'object' && addr !== null ? addr.port : null

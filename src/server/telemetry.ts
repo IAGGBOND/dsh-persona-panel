@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { appendFile, mkdir, readFile, rename, stat } from 'node:fs/promises'
+import type { RouteTelemetryResponse, TelemetryContextBreakdown, TelemetryTurnInfo } from '../shared/types'
 import {
   DEFAULT_GHOST_GRACE_MS,
   DEFAULT_MACHINE_ID,
@@ -10,23 +11,132 @@ import {
   TELEMETRY_FILE,
   classifySource,
   toPositiveInt,
-} from './constants.mjs'
-import { fetchRawPersonaSessions } from './sessions.mjs'
-import { extractErrorCode, logWarn } from './logger.mjs'
+} from './constants'
+import { fetchRawPersonaSessions, type FetchRawSessionsResult, type RawPersonaSession } from './sessions'
+import { extractErrorCode, logWarn, type LogOptions } from './logger'
 
-function normalizeBreakdown(raw) {
+export interface SendTarget {
+  kind: 'session' | 'main'
+  sessionId: string
+}
+
+export interface EffectiveTurnMetricsInput {
+  deltaTokens?: number
+  decodeMs?: number
+  totalMs?: number
+  ttftMs?: number | null
+  crossTurnBackfill?: boolean
+}
+
+export interface EffectiveTurnMetrics {
+  tokPerSec: number | null
+  ttftMs: number | null
+  batchArtifact: boolean
+}
+
+export interface TelemetryRecord {
+  ts: number
+  source: string
+  sessionId: string
+  machineId: string
+  title: string
+  model: string
+  isMain: boolean
+  ttftMs: number | null
+  totalMs: number
+  decodeMs: number
+  deltaTokens: number
+  tokPerSec: number | null
+  outputTokens: number
+  contextTokens: number
+  contextWindow: number
+  contextPercent: number | null
+  ghostClosed?: boolean
+}
+
+interface SessionSnapshot {
+  sessionId: string
+  machineId: string
+  source: string
+  assistant: boolean
+  cwd: string
+  title: string
+  model: string
+  status: string
+  isMain: boolean
+  outputTokens: number
+  contextTokens: number
+  contextWindow: number
+  contextPercent: number | null
+  contextBreakdown: TelemetryContextBreakdown | null
+  lastText: string
+  stateSinceMs: number
+  updatedAt: number
+  lastSeenAt: number
+}
+
+interface ActiveTurnState {
+  t0: number
+  t1: number | null
+  ttftMs: number | null
+  startTokens: number
+  baselineText: string
+  model: string
+  source: string
+  title: string
+  machineId: string
+  isMain: boolean
+  lastSeenAt: number
+  missingSince: number | null
+}
+
+interface PendingSendState {
+  t0: number
+  startTokens: number | null
+  baselineText: string | null
+}
+
+export interface TelemetryTrackerOptions extends LogOptions {
+  telemetryFile?: string
+  fetchRaw?: () => Promise<FetchRawSessionsResult>
+  ghostGraceMs?: number
+  maxSnapshots?: number
+  maxLastTurns?: number
+  snapshotTtlMs?: number
+  maxTelemetryBytes?: number
+}
+
+export interface TelemetryTracker {
+  noteSend(target: SendTarget | null | undefined): void
+  ingestRawSessions(rawList: RawPersonaSession[], now?: number): void
+  getRouteTelemetry(route: string): Promise<RouteTelemetryResponse>
+  getKnownCwds(): string[]
+  hasKnownSession(sessionId: string, machineId?: string, isAssistant?: boolean): boolean
+  pollNow(): Promise<void>
+  flushPersisted(): Promise<void>
+  getStats(): {
+    snapshotsSize: number
+    activeTurnsSize: number
+    lastTurnsSize: number
+    hasPollTimer: boolean
+  }
+  close(): void
+}
+
+function normalizeBreakdown(raw: unknown): TelemetryContextBreakdown | null {
   if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
   return {
-    source: typeof raw.source === 'string' ? raw.source : 'estimated',
-    systemAndRules: toPositiveInt(raw.system_and_rules),
-    toolsAndMcp: toPositiveInt(raw.tools_and_mcp),
-    conversation: toPositiveInt(raw.conversation),
-    toolOutputs: toPositiveInt(raw.tool_outputs),
-    free: toPositiveInt(raw.free),
+    source: typeof obj.source === 'string' ? obj.source : 'estimated',
+    systemAndRules: toPositiveInt(obj.system_and_rules),
+    toolsAndMcp: toPositiveInt(obj.tools_and_mcp),
+    conversation: toPositiveInt(obj.conversation),
+    toolOutputs: toPositiveInt(obj.tool_outputs),
+    free: toPositiveInt(obj.free),
   }
 }
 
-export function extractSendTarget(method, rawUrl) {
+export function extractSendTarget(method: unknown, rawUrl: unknown): SendTarget | null {
   if (String(method || '').toUpperCase() !== 'POST' || typeof rawUrl !== 'string') return null
   const pathname = rawUrl.split('?')[0]
   const m0 = pathname.match(/^\/api\/v1\/sessions\/[^/]+\/([^/]+)\/(?:messages|send|prompt|input)(?:\/|$)/)
@@ -61,22 +171,13 @@ export function extractSendTarget(method, rawUrl) {
 
 export const MAX_PLAUSIBLE_TPS = 500
 
-/**
- * Sanitize polled turn throughput / TTFT metrics.
- *
- * Non-streaming engines (notably AGY) often report `output_tokens` in bulk right before a
- * turn ends—or report 0 across several turns and flush the cumulative session total on a
- * later turn. When that happens, `decodeMs = tEnd - t1` shrinks to 1–2 poll intervals
- * (~1–2s), inflating `deltaTokens / decodeMs` to 10k+ tok/s and turning `ttftMs` into
- * end-of-turn flush latency.
- */
 export function computeEffectiveTurnMetrics({
   deltaTokens = 0,
   decodeMs = 0,
   totalMs = 0,
   ttftMs = null,
   crossTurnBackfill = false,
-} = {}) {
+}: EffectiveTurnMetricsInput = {}): EffectiveTurnMetrics {
   const delta = toPositiveInt(deltaTokens)
   const dec = toPositiveInt(decodeMs)
   const tot = toPositiveInt(totalMs)
@@ -111,7 +212,14 @@ export function computeEffectiveTurnMetrics({
   return { tokPerSec: null, ttftMs: null, batchArtifact: true }
 }
 
-function pruneMapByTtlAndCap(map, maxEntries, ttlMs, now, getTs, protectedKeys = null) {
+function pruneMapByTtlAndCap<K, V>(
+  map: Map<K, V>,
+  maxEntries: number,
+  ttlMs: number,
+  now: number,
+  getTs: (v: V) => number,
+  protectedKeys: Set<K> | null = null,
+): void {
   if (ttlMs > 0) {
     for (const [k, v] of map.entries()) {
       if (protectedKeys && protectedKeys.has(k)) continue
@@ -122,7 +230,7 @@ function pruneMapByTtlAndCap(map, maxEntries, ttlMs, now, getTs, protectedKeys =
     }
   }
   if (maxEntries > 0 && map.size > maxEntries) {
-    const entries = []
+    const entries: Array<[K, number]> = []
     for (const [k, v] of map.entries()) {
       if (protectedKeys && protectedKeys.has(k)) continue
       entries.push([k, Number(getTs(v)) || 0])
@@ -137,7 +245,7 @@ function pruneMapByTtlAndCap(map, maxEntries, ttlMs, now, getTs, protectedKeys =
   }
 }
 
-export function createTelemetryTracker(options = {}) {
+export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): TelemetryTracker {
   const telemetryFile = options.telemetryFile || TELEMETRY_FILE
   const telemetryDir = path.dirname(telemetryFile)
   const fetchRaw = options.fetchRaw || fetchRawPersonaSessions
@@ -157,19 +265,19 @@ export function createTelemetryTracker(options = {}) {
     ? options.maxTelemetryBytes
     : DEFAULT_MAX_TELEMETRY_BYTES
 
-  const snapshots = new Map()
-  const activeTurns = new Map()
-  const lastTurnBySession = new Map()
-  const pendingSends = new Map()
-  const zeroTokenSessions = new Set()
-  let mainSessionId = null
-  let pollTimer = null
+  const snapshots = new Map<string, SessionSnapshot>()
+  const activeTurns = new Map<string, ActiveTurnState>()
+  const lastTurnBySession = new Map<string, TelemetryRecord>()
+  const pendingSends = new Map<string, PendingSendState>()
+  const zeroTokenSessions = new Set<string>()
+  let mainSessionId: string | null = null
+  let pollTimer: ReturnType<typeof setTimeout> | null = null
   let polling = false
   let closed = false
   let lastFetchAt = 0
-  let persistChain = Promise.resolve()
+  let persistChain: Promise<void> = Promise.resolve()
 
-  async function loadPersistedHistory() {
+  async function loadPersistedHistory(): Promise<void> {
     try {
       const content = await readFile(telemetryFile, 'utf8')
       const lines = content.trim().split('\n').slice(-Math.min(maxLastTurns, 200))
@@ -177,7 +285,7 @@ export function createTelemetryTracker(options = {}) {
       for (const line of lines) {
         if (!line.trim()) continue
         try {
-          const rec = JSON.parse(line)
+          const rec = JSON.parse(line) as TelemetryRecord
           if (rec && typeof rec.sessionId === 'string' && rec.sessionId) {
             const outTok = toPositiveInt(rec.outputTokens)
             if (outTok === 0) zeroTokenSessions.add(rec.sessionId)
@@ -208,9 +316,9 @@ export function createTelemetryTracker(options = {}) {
           reason: `skipped_${badLines}`,
         }, options)
       }
-      const protectedTurnKeys = new Set(['__main__'])
+      const protectedTurnKeys = new Set<string>(['__main__'])
       if (mainSessionId) protectedTurnKeys.add(mainSessionId)
-      pruneMapByTtlAndCap(lastTurnBySession, maxLastTurns, 0, Date.now(), r => r?.ts || 0, protectedTurnKeys)
+      pruneMapByTtlAndCap(lastTurnBySession, maxLastTurns, 0, Date.now(), (r) => r?.ts || 0, protectedTurnKeys)
     } catch (err) {
       const code = extractErrorCode(err)
       if (code !== 'ENOENT') {
@@ -219,7 +327,7 @@ export function createTelemetryTracker(options = {}) {
     }
   }
 
-  function persistTurn(record) {
+  function persistTurn(record: TelemetryRecord): Promise<void> {
     const task = persistChain.then(async () => {
       try {
         await mkdir(telemetryDir, { recursive: true })
@@ -243,14 +351,14 @@ export function createTelemetryTracker(options = {}) {
     return task
   }
 
-  function clearPoll() {
+  function clearPoll(): void {
     if (pollTimer !== null) {
       clearTimeout(pollTimer)
       pollTimer = null
     }
   }
 
-  function schedulePoll(delayMs) {
+  function schedulePoll(delayMs: number): void {
     if (closed) return
     clearPoll()
     pollTimer = setTimeout(async () => {
@@ -259,7 +367,7 @@ export function createTelemetryTracker(options = {}) {
     }, delayMs)
   }
 
-  function noteSend(target) {
+  function noteSend(target: SendTarget | null | undefined): void {
     if (!target || !target.sessionId) return
     const now = Date.now()
     const snap = target.kind === 'main' && mainSessionId
@@ -273,7 +381,13 @@ export function createTelemetryTracker(options = {}) {
     schedulePoll(500)
   }
 
-  function finalizeTurn(sessionId, turn, snap, now, ghostClosed = false) {
+  function finalizeTurn(
+    sessionId: string,
+    turn: ActiveTurnState,
+    snap: SessionSnapshot | null,
+    now: number,
+    ghostClosed = false,
+  ): TelemetryRecord {
     const tEnd = now
     const totalMs = Math.max(1, tEnd - turn.t0)
     const outputTokens = snap ? snap.outputTokens : turn.startTokens
@@ -296,7 +410,7 @@ export function createTelemetryTracker(options = {}) {
       ttftMs: turn.ttftMs,
       crossTurnBackfill,
     })
-    const record = {
+    const record: TelemetryRecord = {
       ts: tEnd,
       source: turn.source || snap?.source || 'persona',
       sessionId,
@@ -321,15 +435,15 @@ export function createTelemetryTracker(options = {}) {
     return record
   }
 
-  function ingestRawSessions(rawList, now = Date.now()) {
+  function ingestRawSessions(rawList: RawPersonaSession[], now = Date.now()): void {
     if (!Array.isArray(rawList)) return
     for (const [k, p] of pendingSends.entries()) {
       if (now - p.t0 > 20_000) pendingSends.delete(k)
     }
 
-    let fallbackMainId = null
+    let fallbackMainId: string | null = null
     let fallbackMainUpdated = -1
-    const seenIds = new Set()
+    const seenIds = new Set<string>()
 
     for (const item of rawList) {
       const sessionId = typeof item?.session_id === 'string' ? item.session_id : ''
@@ -362,7 +476,7 @@ export function createTelemetryTracker(options = {}) {
       const lastText = typeof item?.last_text === 'string' ? item.last_text : ''
       const stateSinceMs = Date.parse(item?.state_since ?? '') || 0
 
-      const snap = {
+      const snap: SessionSnapshot = {
         sessionId,
         machineId,
         source,
@@ -432,7 +546,7 @@ export function createTelemetryTracker(options = {}) {
           }
         }
       } else if (activeTurns.has(sessionId)) {
-        const turn = activeTurns.get(sessionId)
+        const turn = activeTurns.get(sessionId)!
         activeTurns.delete(sessionId)
         finalizeTurn(sessionId, turn, snap, now, false)
       }
@@ -455,13 +569,13 @@ export function createTelemetryTracker(options = {}) {
       mainSessionId = fallbackMainId
     }
 
-    const protectedSnapKeys = new Set(activeTurns.keys())
+    const protectedSnapKeys = new Set<string>(activeTurns.keys())
     if (mainSessionId) protectedSnapKeys.add(mainSessionId)
-    pruneMapByTtlAndCap(snapshots, maxSnapshots, snapshotTtlMs, now, s => s?.lastSeenAt || s?.updatedAt || 0, protectedSnapKeys)
+    pruneMapByTtlAndCap(snapshots, maxSnapshots, snapshotTtlMs, now, (s) => s?.lastSeenAt || s?.updatedAt || 0, protectedSnapKeys)
 
-    const protectedTurnKeys = new Set(['__main__'])
+    const protectedTurnKeys = new Set<string>(['__main__'])
     if (mainSessionId) protectedTurnKeys.add(mainSessionId)
-    pruneMapByTtlAndCap(lastTurnBySession, maxLastTurns, snapshotTtlMs, now, r => r?.ts || 0, protectedTurnKeys)
+    pruneMapByTtlAndCap(lastTurnBySession, maxLastTurns, snapshotTtlMs, now, (r) => r?.ts || 0, protectedTurnKeys)
 
     if (activeTurns.size > 0 || pendingSends.size > 0) {
       let youngestMs = Infinity
@@ -477,7 +591,7 @@ export function createTelemetryTracker(options = {}) {
     }
   }
 
-  async function pollNow() {
+  async function pollNow(): Promise<void> {
     if (closed || polling) return
     polling = true
     try {
@@ -493,7 +607,7 @@ export function createTelemetryTracker(options = {}) {
     }
   }
 
-  function resolveSessionIdFromRoute(route) {
+  function resolveSessionIdFromRoute(route: unknown): string | null {
     if (typeof route !== 'string') return null
     const pathname = route.split('?')[0].split('#')[0]
     if (pathname === '/' || pathname === '/a') {
@@ -518,7 +632,7 @@ export function createTelemetryTracker(options = {}) {
     return null
   }
 
-  async function getRouteTelemetry(route) {
+  async function getRouteTelemetry(route: string): Promise<RouteTelemetryResponse> {
     const now = Date.now()
     if (now - lastFetchAt > 1200 || snapshots.size === 0) {
       await pollNow()
@@ -561,7 +675,7 @@ export function createTelemetryTracker(options = {}) {
     }
 
     const active = activeTurns.get(snap.sessionId) || null
-    let turn = null
+    let turn: TelemetryTurnInfo | null = null
     if (active) {
       const elapsedMs = Math.max(0, Date.now() - active.t0)
       const deltaTokens = Math.max(0, snap.outputTokens - active.startTokens)
@@ -612,8 +726,8 @@ export function createTelemetryTracker(options = {}) {
     }
   }
 
-  function getKnownCwds() {
-    const cwds = new Set()
+  function getKnownCwds(): string[] {
+    const cwds = new Set<string>()
     for (const snap of snapshots.values()) {
       if (snap?.cwd && path.isAbsolute(snap.cwd)) {
         cwds.add(snap.cwd)
@@ -622,7 +736,7 @@ export function createTelemetryTracker(options = {}) {
     return Array.from(cwds)
   }
 
-  function hasKnownSession(sessionId, machineId = '', isAssistant = false) {
+  function hasKnownSession(sessionId: string, machineId = '', isAssistant = false): boolean {
     if (!sessionId) return false
     const snap = snapshots.get(sessionId)
     if (!snap) return false

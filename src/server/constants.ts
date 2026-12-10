@@ -2,7 +2,7 @@ import path from 'node:path'
 import { homedir, hostname } from 'node:os'
 
 export const PLUGIN_NAME = 'dsh-persona-panel-host'
-export const PLUGIN_VERSION = '0.14.0'
+export const PLUGIN_VERSION = '0.15.0'
 export const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
 export const SESSIONS_PATH = '/api/dsh-persona-panel/sessions'
 export const FILE_PATH = '/api/dsh-persona-panel/file'
@@ -45,7 +45,7 @@ export const DEFAULT_ATTENTION_CACHE_TTL_MS = 5_000
 export const DEFAULT_QUOTAS_CACHE_TTL_MS = 90_000
 export const MAX_PARSE_CACHE_ENTRIES = 32
 
-export const IMAGE_MIME = new Map([
+export const IMAGE_MIME = new Map<string, string>([
   ['.png', 'image/png'],
   ['.jpg', 'image/jpeg'],
   ['.jpeg', 'image/jpeg'],
@@ -55,14 +55,14 @@ export const IMAGE_MIME = new Map([
   ['.avif', 'image/avif'],
 ])
 
-export function toPositiveInt(v) {
+export function toPositiveInt(v: unknown): number {
   const n = Number(v)
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0
 }
 
-export { classifySource } from './engines.mjs'
+export { classifySource } from './engines'
 
-export function folderName(cwd, fallback = '未分组') {
+export function folderName(cwd: unknown, fallback = '未分组'): string {
   if (typeof cwd !== 'string' || cwd.trim() === '') return fallback
   const cleaned = cwd.replace(/[\\/]+$/, '')
   const parts = cleaned.split(/[\\/]/).filter(Boolean)

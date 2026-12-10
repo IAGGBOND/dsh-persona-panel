@@ -4,12 +4,20 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
+import type {
+  CustomHttpQuotaProviderConfig,
+  ProviderQuotaResult,
+  QuotaDisplayMode,
+  QuotaProviderDef,
+  QuotasSnapshot,
+  QuotaWindowItem,
+} from '../shared/types'
 import {
   DEFAULT_QUOTAS_CACHE_TTL_MS,
   PLUGIN_VERSION,
   QUOTA_PROVIDERS_FILE,
-} from './constants.mjs'
-import { extractErrorCode, logWarn } from './logger.mjs'
+} from './constants'
+import { extractErrorCode, logWarn } from './logger'
 
 const CLI_TIMEOUT_MS = 8_000
 const BALANCE_FETCH_TIMEOUT_MS = 8_000
@@ -21,47 +29,128 @@ const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/u
 const FORBIDDEN_PATH_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype'])
 const FORBIDDEN_SECRET_KEYS = new Set(['apikey', 'api_key', 'token', 'secret', 'password', 'authorization'])
 const FORBIDDEN_EXEC_KEYS = new Set(['command', 'cmd', 'exec', 'shell', 'script', 'spawn', 'args'])
-const ALLOWED_DISPLAY_MODES = new Set(['money', 'percent', 'metric'])
+const ALLOWED_DISPLAY_MODES = new Set<string>(['money', 'percent', 'metric'])
 const DEFAULT_CUSTOM_ACCENT = '#38bdf8'
 
-let quotasCache = null
-let inFlightQuotas = null
+export interface QuotaHostContextLike {
+  get?(name: string): unknown
+}
 
-export function clearQuotasCache() {
+export interface QuotaReadHelpers {
+  fetchImpl?: typeof fetch
+  readDsh?: (() => Promise<ProviderQuotaResult>) | null
+  readCodex?: (() => Promise<ProviderQuotaResult>) | null
+  readAntigravity?: (() => Promise<ProviderQuotaResult>) | null
+}
+
+export interface InternalQuotaProviderEntry {
+  id: string
+  label: string
+  accentColor: string
+  kind: string
+  order: number
+  builtin: boolean
+  customConfig?: CustomHttpQuotaProviderConfig
+  read: (ctx: QuotaHostContextLike | null, helpers?: QuotaReadHelpers) => Promise<ProviderQuotaResult>
+}
+
+export interface PersistedQuotaProvidersConfig {
+  version: number
+  erasedIds: string[]
+  hideUnavailable: boolean
+  customProviders: CustomHttpQuotaProviderConfig[]
+}
+
+export interface QuotaProvidersListing {
+  activeProviders: QuotaProviderDef[]
+  builtinProviders: QuotaProviderDef[]
+  erasedBuiltins: QuotaProviderDef[]
+  erasedIds: string[]
+  customProviders: CustomHttpQuotaProviderConfig[]
+  hideUnavailable: boolean
+}
+
+export interface QuotaRegistry {
+  addQuotaProvider(definition: unknown): QuotaProviderDef
+  eraseQuotaProvider(id: unknown): boolean
+  restoreQuotaProvider(id: unknown): boolean
+  setHideUnavailable(flag: unknown): boolean
+  buildActiveEntries(persisted?: PersistedQuotaProvidersConfig | null): {
+    ordered: InternalQuotaProviderEntry[]
+    erasedIds: string[]
+    erasedBuiltins: QuotaProviderDef[]
+    builtinProviders: QuotaProviderDef[]
+    customProviders: CustomHttpQuotaProviderConfig[]
+    hideUnavailable: boolean
+  }
+  listQuotaProviders(persisted?: PersistedQuotaProvidersConfig | null): QuotaProvidersListing
+  resetMemoryState(): void
+  hasBuiltin(id: string): boolean
+}
+
+export interface CommandRunResult {
+  ok: boolean
+  reason?: string
+  stdout: string
+  stderr: string
+}
+
+export interface GetQuotasSnapshotOptions {
+  ctx?: QuotaHostContextLike | null
+  bypassCache?: boolean
+  cacheTtlMs?: number
+  now?: number
+  fetchImpl?: typeof fetch
+  readDsh?: (() => Promise<ProviderQuotaResult>) | null
+  readCodex?: (() => Promise<ProviderQuotaResult>) | null
+  readAntigravity?: (() => Promise<ProviderQuotaResult>) | null
+  logger?: typeof logWarn
+  registry?: QuotaRegistry
+  configPath?: string | null
+}
+
+export type QuotaProvidersMutationResult =
+  | ({ ok: true; status: number; provider?: CustomHttpQuotaProviderConfig } & QuotaProvidersListing)
+  | { ok: false; status: number; error: string }
+
+let quotasCache: { at: number; value: QuotasSnapshot } | null = null
+let inFlightQuotas: Promise<QuotasSnapshot> | null = null
+
+export function clearQuotasCache(): void {
   quotasCache = null
   inFlightQuotas = null
 }
 
-function finiteNumber(value) {
+function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-function round2(value) {
+function round2(value: number): number {
   return Math.round(value * 100) / 100
 }
 
-function clampPercent(value) {
+function clampPercent(value: unknown): number | null {
   const n = finiteNumber(value)
   return n === null || n < 0 || n > 100 ? null : Math.round(n)
 }
 
-function normalizeResetEpoch(value) {
+function normalizeResetEpoch(value: unknown): number | null {
   const n = finiteNumber(value)
   return n === null || n <= 0 ? null : Math.floor(n)
 }
 
-function unavailable(provider, reason) {
+function unavailable(provider: string, reason: string): ProviderQuotaResult {
   return { available: false, provider, reason }
 }
 
-function normalizeAccentColor(color, fallback = DEFAULT_CUSTOM_ACCENT) {
+function normalizeAccentColor(color: unknown, fallback = DEFAULT_CUSTOM_ACCENT): string {
   if (typeof color === 'string' && HEX_COLOR_RE.test(color.trim())) {
     return color.trim()
   }
   return fallback
 }
 
-export function slugifyProviderId(label) {
+export function slugifyProviderId(label: unknown): string {
   if (typeof label !== 'string') return ''
   const slug = label
     .trim()
@@ -73,11 +162,13 @@ export function slugifyProviderId(label) {
   return PROVIDER_ID_RE.test(slug) ? slug : ''
 }
 
-export function validateProviderId(id) {
+export function validateProviderId(id: unknown): boolean {
   return typeof id === 'string' && PROVIDER_ID_RE.test(id.trim())
 }
 
-export function validateSafeJsonPath(pathStr) {
+export function validateSafeJsonPath(
+  pathStr: unknown,
+): { ok: true; path: string; segments: string[] } | { ok: false; error: string } {
   if (typeof pathStr !== 'string') return { ok: false, error: 'JSON 路径必须为字符串' }
   const trimmed = pathStr.trim()
   if (!trimmed || trimmed.length > 160) return { ok: false, error: 'JSON 路径不能为空且长度不超过 160' }
@@ -93,13 +184,10 @@ export function validateSafeJsonPath(pathStr) {
   return { ok: true, path: trimmed, segments }
 }
 
-/**
- * 安全点号路径取值：仅沿对象自身属性（hasOwnProperty）或数组数字下标访问，严禁原型链穿越
- */
-export function extractSafeJsonPath(payload, pathStr) {
+export function extractSafeJsonPath(payload: unknown, pathStr: unknown): unknown {
   const check = validateSafeJsonPath(pathStr)
   if (!check.ok) return undefined
-  let current = payload
+  let current: unknown = payload
   for (const seg of check.segments) {
     if (current === null || current === undefined || typeof current !== 'object') {
       return undefined
@@ -114,21 +202,22 @@ export function extractSafeJsonPath(payload, pathStr) {
     if (!Object.prototype.hasOwnProperty.call(current, seg)) {
       return undefined
     }
-    current = current[seg]
+    current = (current as Record<string, unknown>)[seg]
   }
   return current
 }
 
-/**
- * 校验并规范化自定义 HTTP JSON 额度源定义（防 RCE、零明文密钥）
- */
-export function validateCustomHttpProvider(input, options = {}) {
+export function validateCustomHttpProvider(
+  input: unknown,
+  options: { builtinIds?: Set<string> } = {},
+): { ok: true; provider: CustomHttpQuotaProviderConfig } | { ok: false; error: string } {
   const { builtinIds = new Set(['antigravity', 'codex', 'dsh']) } = options
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, error: '自定义额度源配置必须为对象' }
   }
+  const obj = input as Record<string, unknown>
 
-  for (const key of Object.keys(input)) {
+  for (const key of Object.keys(obj)) {
     const lower = key.toLowerCase()
     if (FORBIDDEN_EXEC_KEYS.has(lower)) {
       return { ok: false, error: `安全限制：禁止声明命令执行字段 "${key}"` }
@@ -138,13 +227,13 @@ export function validateCustomHttpProvider(input, options = {}) {
     }
   }
 
-  const label = typeof input.label === 'string' ? input.label.trim() : ''
+  const label = typeof obj.label === 'string' ? obj.label.trim() : ''
   if (!label || label.length > 64) {
     return { ok: false, error: '展示名称 label 不能为空且不超过 64 字符' }
   }
 
-  const rawId = typeof input.id === 'string' && input.id.trim() !== ''
-    ? input.id.trim().toLowerCase()
+  const rawId = typeof obj.id === 'string' && obj.id.trim() !== ''
+    ? obj.id.trim().toLowerCase()
     : slugifyProviderId(label)
   if (!validateProviderId(rawId)) {
     return { ok: false, error: '额度源 id 须匹配 ^[a-z0-9][a-z0-9_-]{0,47}$' }
@@ -153,18 +242,18 @@ export function validateCustomHttpProvider(input, options = {}) {
     return { ok: false, error: `id "${rawId}" 为内置额度源保留标识` }
   }
 
-  const displayMode = typeof input.displayMode === 'string' && input.displayMode.trim() !== ''
-    ? input.displayMode.trim().toLowerCase()
+  const displayMode = typeof obj.displayMode === 'string' && obj.displayMode.trim() !== ''
+    ? obj.displayMode.trim().toLowerCase()
     : 'metric'
   if (!ALLOWED_DISPLAY_MODES.has(displayMode)) {
     return { ok: false, error: 'displayMode 仅支持 money / percent / metric' }
   }
 
-  const rawUrl = typeof input.url === 'string' ? input.url.trim() : ''
+  const rawUrl = typeof obj.url === 'string' ? obj.url.trim() : ''
   if (!rawUrl) {
     return { ok: false, error: '接口 URL 不能为空' }
   }
-  let parsedUrl
+  let parsedUrl: URL
   try {
     parsedUrl = new URL(rawUrl)
   } catch {
@@ -177,16 +266,16 @@ export function validateCustomHttpProvider(input, options = {}) {
     return { ok: false, error: '安全限制：接口 URL 禁止嵌入用户名或密码' }
   }
 
-  const method = typeof input.method === 'string' && input.method.trim() !== ''
-    ? input.method.trim().toUpperCase()
+  const method = typeof obj.method === 'string' && obj.method.trim() !== ''
+    ? obj.method.trim().toUpperCase()
     : 'GET'
   if (method !== 'GET' && method !== 'POST') {
     return { ok: false, error: 'HTTP method 仅支持 GET 或 POST' }
   }
 
   let apiKeyEnv = ''
-  if (input.apiKeyEnv !== undefined && input.apiKeyEnv !== null && String(input.apiKeyEnv).trim() !== '') {
-    const candidate = String(input.apiKeyEnv).trim()
+  if (obj.apiKeyEnv !== undefined && obj.apiKeyEnv !== null && String(obj.apiKeyEnv).trim() !== '') {
+    const candidate = String(obj.apiKeyEnv).trim()
     if (!ENV_NAME_RE.test(candidate)) {
       return { ok: false, error: 'apiKeyEnv 须为合法环境变量名（^[A-Za-z_][A-Za-z0-9_]{0,63}$）' }
     }
@@ -194,42 +283,42 @@ export function validateCustomHttpProvider(input, options = {}) {
   }
 
   let authHeader = 'Authorization'
-  if (input.authHeader !== undefined && input.authHeader !== null && String(input.authHeader).trim() !== '') {
-    const candidate = String(input.authHeader).trim()
+  if (obj.authHeader !== undefined && obj.authHeader !== null && String(obj.authHeader).trim() !== '') {
+    const candidate = String(obj.authHeader).trim()
     if (!HEADER_NAME_RE.test(candidate) || candidate.length > 64) {
       return { ok: false, error: 'authHeader 须为合法 HTTP 请求头名称' }
     }
     authHeader = candidate
   }
 
-  const valuePathCheck = validateSafeJsonPath(input.valuePath)
+  const valuePathCheck = validateSafeJsonPath(obj.valuePath)
   if (!valuePathCheck.ok) {
     return { ok: false, error: valuePathCheck.error }
   }
 
   let secondaryValuePath = ''
   if (
-    input.secondaryValuePath !== undefined &&
-    input.secondaryValuePath !== null &&
-    String(input.secondaryValuePath).trim() !== ''
+    obj.secondaryValuePath !== undefined &&
+    obj.secondaryValuePath !== null &&
+    String(obj.secondaryValuePath).trim() !== ''
   ) {
-    const secCheck = validateSafeJsonPath(String(input.secondaryValuePath))
+    const secCheck = validateSafeJsonPath(String(obj.secondaryValuePath))
     if (!secCheck.ok) {
       return { ok: false, error: `secondaryValuePath 无效：${secCheck.error}` }
     }
     secondaryValuePath = secCheck.path
   }
 
-  const currency = typeof input.currency === 'string' ? input.currency.trim().slice(0, 12) : ''
-  const unit = typeof input.unit === 'string' ? input.unit.trim().slice(0, 24) : ''
-  const accentColor = normalizeAccentColor(input.accentColor, DEFAULT_CUSTOM_ACCENT)
-  const order = finiteNumber(input.order)
+  const currency = typeof obj.currency === 'string' ? obj.currency.trim().slice(0, 12) : ''
+  const unit = typeof obj.unit === 'string' ? obj.unit.trim().slice(0, 24) : ''
+  const accentColor = normalizeAccentColor(obj.accentColor, DEFAULT_CUSTOM_ACCENT)
+  const order = finiteNumber(obj.order)
 
-  const sanitized = {
+  const sanitized: CustomHttpQuotaProviderConfig = {
     id: rawId,
     label,
     accentColor,
-    displayMode,
+    displayMode: displayMode as QuotaDisplayMode,
     url: parsedUrl.toString(),
     method,
     ...(apiKeyEnv ? { apiKeyEnv } : {}),
@@ -244,19 +333,23 @@ export function validateCustomHttpProvider(input, options = {}) {
   return { ok: true, provider: sanitized }
 }
 
-/**
- * 解析 DSH 宿主 deepseekAccount.getBalance() 返回值
- */
-export function parseAccountBalance(outcome) {
-  if (outcome?.status !== 'ready') return null
-  const primary = Array.isArray(outcome.value) ? outcome.value : []
-  const bonus = Array.isArray(outcome.bonusWallets) ? outcome.bonusWallets : []
+interface WalletLike {
+  currency?: unknown
+  balance?: unknown
+}
+
+export function parseAccountBalance(outcome: unknown): ProviderQuotaResult | null {
+  if (!outcome || typeof outcome !== 'object') return null
+  const obj = outcome as { status?: unknown; value?: unknown; bonusWallets?: unknown }
+  if (obj.status !== 'ready') return null
+  const primary = Array.isArray(obj.value) ? (obj.value as WalletLike[]) : []
+  const bonus = Array.isArray(obj.bonusWallets) ? (obj.bonusWallets as WalletLike[]) : []
   const all = [...primary, ...bonus].filter(
-    (w) => typeof w?.currency === 'string' && Number.isFinite(Number(w?.balance)),
+    (w): w is { currency: string; balance: unknown } => typeof w?.currency === 'string' && Number.isFinite(Number(w?.balance)),
   )
   if (all.length === 0) return null
   const currency = all.some((w) => w.currency === 'CNY') ? 'CNY' : all[0].currency
-  const sum = (list) =>
+  const sum = (list: WalletLike[]): number =>
     list
       .filter((w) => w.currency === currency && Number.isFinite(Number(w?.balance)))
       .reduce((acc, w) => acc + Number(w.balance), 0)
@@ -276,11 +369,9 @@ export function parseAccountBalance(outcome) {
   }
 }
 
-/**
- * 解析 DeepSeek 平台 /user/balance 响应
- */
-export function parsePlatformBalance(body) {
-  const infos = Array.isArray(body?.balance_infos) ? body.balance_infos : []
+export function parsePlatformBalance(body: unknown): ProviderQuotaResult {
+  const obj = body && typeof body === 'object' ? (body as { balance_infos?: unknown }) : null
+  const infos = Array.isArray(obj?.balance_infos) ? (obj.balance_infos as Record<string, unknown>[]) : []
   const info = infos.find((entry) => entry?.currency === 'CNY') || infos[0]
   const total = Number(info?.total_balance)
   if (!info || typeof info.currency !== 'string' || !Number.isFinite(total)) {
@@ -299,12 +390,13 @@ export function parsePlatformBalance(body) {
   }
 }
 
-function normalizeCodexWindow(id, value) {
+function normalizeCodexWindow(id: string, value: unknown): QuotaWindowItem | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const usedPercent = clampPercent(value.usedPercent)
+  const obj = value as Record<string, unknown>
+  const usedPercent = clampPercent(obj.usedPercent)
   if (usedPercent === null) return null
-  const windowDurationMins = finiteNumber(value.windowDurationMins)
-  const resetsAt = normalizeResetEpoch(value.resetsAt)
+  const windowDurationMins = finiteNumber(obj.windowDurationMins)
+  const resetsAt = normalizeResetEpoch(obj.resetsAt)
   return {
     id,
     usedPercent,
@@ -316,18 +408,19 @@ function normalizeCodexWindow(id, value) {
   }
 }
 
-/**
- * 解析 Codex app-server `account/rateLimits/read` 返回值
- */
-export function parseCodexRateLimits(body) {
-  const source = body?.rateLimitsByLimitId?.codex ?? body?.rateLimits
+export function parseCodexRateLimits(body: unknown): ProviderQuotaResult {
+  const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : null
+  const byLimitId = obj?.rateLimitsByLimitId && typeof obj.rateLimitsByLimitId === 'object'
+    ? (obj.rateLimitsByLimitId as Record<string, unknown>)
+    : null
+  const source = (byLimitId?.codex ?? obj?.rateLimits) as Record<string, unknown> | undefined
   if (!source || typeof source !== 'object' || Array.isArray(source)) {
     return unavailable('codex', 'bad-response')
   }
   const windows = [
     normalizeCodexWindow('primary', source.primary),
     normalizeCodexWindow('secondary', source.secondary),
-  ].filter(Boolean)
+  ].filter((w): w is QuotaWindowItem => w !== null)
   if (windows.length === 0) {
     return unavailable('codex', 'bad-response')
   }
@@ -340,13 +433,13 @@ export function parseCodexRateLimits(body) {
   }
 }
 
-function usageWindowId(label) {
+function usageWindowId(label: string): string | null {
   if (/weekly/iu.test(label)) return 'weekly'
   if (/(?:five[-_\s]*hour|\b5\s*h\b)/iu.test(label)) return 'five-hour'
   return null
 }
 
-function usageBucketWindowId(bucket) {
+function usageBucketWindowId(bucket: Record<string, unknown> | null | undefined): string | null {
   const win = typeof bucket?.window === 'string' ? bucket.window.trim() : ''
   if (/^weekly$/iu.test(win)) return 'weekly'
   if (/^(?:5h|five[-_\s]*hour)$/iu.test(win)) return 'five-hour'
@@ -358,7 +451,7 @@ function usageBucketWindowId(bucket) {
   return null
 }
 
-function fractionToRemainingPercent(fraction) {
+function fractionToRemainingPercent(fraction: unknown): number | null {
   const frac = finiteNumber(fraction)
   if (frac === null || frac < 0 || frac > 1) return null
   if (frac === 0) return 0
@@ -366,15 +459,12 @@ function fractionToRemainingPercent(fraction) {
   return Math.min(100, Math.max(1, Math.round(frac * 100)))
 }
 
-function isValidIsoTimestamp(value) {
+function isValidIsoTimestamp(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/u.test(value) && !Number.isNaN(Date.parse(value))
 }
 
-/**
- * 解析 `agy usage --json` 结构化输出（提取 groups[].buckets[] 精确 remaining_fraction 与 reset_time）
- */
-export function parseAntigravityUsageJson(payload) {
-  let obj = payload
+export function parseAntigravityUsageJson(payload: unknown): ProviderQuotaResult {
+  let obj: unknown = payload
   if (typeof payload === 'string') {
     const trimmed = payload.trim()
     if (!trimmed.startsWith('{')) return unavailable('antigravity', 'bad-response')
@@ -387,18 +477,24 @@ export function parseAntigravityUsageJson(payload) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
     return unavailable('antigravity', 'bad-response')
   }
-  const groups = obj?.command?.data?.groups ?? obj?.data?.groups ?? obj?.groups
+  const rec = obj as {
+    command?: { data?: { groups?: unknown } }
+    data?: { groups?: unknown }
+    groups?: unknown
+    response?: unknown
+  }
+  const groups = rec?.command?.data?.groups ?? rec?.data?.groups ?? rec?.groups
   if (!Array.isArray(groups)) {
-    if (typeof obj?.response === 'string' && obj.response.trim() !== '') {
-      return parseAntigravityUsageTsv(obj.response)
+    if (typeof rec?.response === 'string' && rec.response.trim() !== '') {
+      return parseAntigravityUsageTsv(rec.response)
     }
     return unavailable('antigravity', 'bad-response')
   }
-  const windows = []
-  for (const grp of groups) {
+  const windows: QuotaWindowItem[] = []
+  for (const grp of groups as Array<{ name?: unknown; buckets?: unknown }>) {
     const group = typeof grp?.name === 'string' ? grp.name.trim() : ''
     if (!group || !Array.isArray(grp?.buckets)) continue
-    for (const bucket of grp.buckets) {
+    for (const bucket of grp.buckets as Record<string, unknown>[]) {
       const id = usageBucketWindowId(bucket)
       const remainingPercent = fractionToRemainingPercent(bucket?.remaining_fraction)
       const resetsAt = typeof bucket?.reset_time === 'string' ? bucket.reset_time.trim() : ''
@@ -412,8 +508,8 @@ export function parseAntigravityUsageJson(payload) {
     }
   }
   if (windows.length === 0) {
-    if (typeof obj?.response === 'string' && obj.response.trim() !== '') {
-      return parseAntigravityUsageTsv(obj.response)
+    if (typeof rec?.response === 'string' && rec.response.trim() !== '') {
+      return parseAntigravityUsageTsv(rec.response)
     }
     return unavailable('antigravity', 'bad-response')
   }
@@ -424,9 +520,9 @@ export function parseAntigravityUsageJson(payload) {
   }
 }
 
-function parseAntigravityUsageTsv(text) {
+function parseAntigravityUsageTsv(text: unknown): ProviderQuotaResult {
   if (typeof text !== 'string') return unavailable('antigravity', 'bad-response')
-  const windows = []
+  const windows: QuotaWindowItem[] = []
   for (const line of text.split(/\r?\n/u)) {
     const parts = line.split('\t')
     if (parts.length < 4) continue
@@ -453,10 +549,7 @@ function parseAntigravityUsageTsv(text) {
   }
 }
 
-/**
- * 解析 `agy usage --json` 或旧版制表符（TSV）输出
- */
-export function parseAntigravityUsage(text) {
+export function parseAntigravityUsage(text: unknown): ProviderQuotaResult {
   if (typeof text !== 'string') return unavailable('antigravity', 'bad-response')
   if (text.trim().startsWith('{')) {
     const jsonParsed = parseAntigravityUsageJson(text)
@@ -465,7 +558,7 @@ export function parseAntigravityUsage(text) {
   return parseAntigravityUsageTsv(text)
 }
 
-function resolveLocalCommand(command) {
+function resolveLocalCommand(command: string): string | null {
   const candidates = [
     ...(process.env.PATH ?? '')
       .split(path.delimiter)
@@ -486,7 +579,7 @@ function resolveLocalCommand(command) {
   return null
 }
 
-function runLocalCommand(command, args, timeoutMs = CLI_TIMEOUT_MS) {
+function runLocalCommand(command: string, args: string[], timeoutMs = CLI_TIMEOUT_MS): Promise<CommandRunResult> {
   const executable = resolveLocalCommand(command)
   if (executable === null) {
     return Promise.resolve({ ok: false, reason: 'not-installed', stdout: '', stderr: '' })
@@ -502,7 +595,7 @@ function runLocalCommand(command, args, timeoutMs = CLI_TIMEOUT_MS) {
     let stdout = ''
     let stderr = ''
     let settled = false
-    const finish = (value) => {
+    const finish = (value: CommandRunResult): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
@@ -514,9 +607,9 @@ function runLocalCommand(command, args, timeoutMs = CLI_TIMEOUT_MS) {
     }, timeoutMs)
     child.stdout.setEncoding('utf8')
     child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk) => { stdout += chunk })
-    child.stderr.on('data', (chunk) => { stderr += chunk })
-    child.on('error', (err) => finish({
+    child.stdout.on('data', (chunk: string) => { stdout += chunk })
+    child.stderr.on('data', (chunk: string) => { stderr += chunk })
+    child.on('error', (err: NodeJS.ErrnoException) => finish({
       ok: false,
       reason: err?.code === 'ENOENT' ? 'not-installed' : 'unreachable',
       stdout,
@@ -531,13 +624,15 @@ function runLocalCommand(command, args, timeoutMs = CLI_TIMEOUT_MS) {
   })
 }
 
-async function resolveSecretFromEnvRef(ctx, envName) {
+async function resolveSecretFromEnvRef(ctx: QuotaHostContextLike | null, envName: string): Promise<string | null> {
   if (!envName || !ENV_NAME_RE.test(envName)) return null
   try {
-    const credentials = ctx?.get?.('credentials')
+    const credentials = ctx?.get?.('credentials') as { resolve?(name: string): Promise<unknown> } | undefined
     if (typeof credentials?.resolve === 'function') {
       const resolved = await credentials.resolve(envName)
-      const secret = typeof resolved === 'string' ? resolved : resolved?.value
+      const secret = typeof resolved === 'string'
+        ? resolved
+        : (resolved && typeof resolved === 'object' ? (resolved as { value?: unknown }).value : undefined)
       if (typeof secret === 'string' && secret.trim() !== '') {
         return secret.trim()
       }
@@ -550,42 +645,45 @@ async function resolveSecretFromEnvRef(ctx, envName) {
   return null
 }
 
-export async function resolveDeepSeekKeys(ctx) {
-  const preferred = []
-  const fallback = []
-  const pushUnique = (list, value) => {
+export async function resolveDeepSeekKeys(ctx: QuotaHostContextLike | null | undefined): Promise<string[]> {
+  const preferred: string[] = []
+  const fallback: string[] = []
+  const pushUnique = (list: string[], value: unknown): void => {
     if (typeof value !== 'string') return
     const trimmed = value.trim()
     if (trimmed !== '' && !preferred.includes(trimmed) && !fallback.includes(trimmed)) {
       list.push(trimmed)
     }
   }
-  let credentials = null
+  let credentials: { resolve?(name: string): Promise<unknown> } | null = null
   try {
-    credentials = ctx?.get?.('credentials')
+    credentials = (ctx?.get?.('credentials') as { resolve?(name: string): Promise<unknown> } | undefined) ?? null
   } catch {}
 
   try {
-    const settings = ctx?.get?.('settings')
+    const settings = ctx?.get?.('settings') as { describe?(): unknown } | undefined
     const rows = typeof settings?.describe === 'function' ? settings.describe() : []
-    for (const row of Array.isArray(rows) ? rows : []) {
+    for (const row of Array.isArray(rows) ? (rows as Record<string, unknown>[]) : []) {
       const ref = row?.apiKeyEnv
       if (typeof ref !== 'string' || ref === '') continue
       if (typeof credentials?.resolve !== 'function') continue
       try {
         const resolved = await credentials.resolve(ref)
-        const secret = typeof resolved === 'string' ? resolved : resolved?.value
+        const secret = typeof resolved === 'string'
+          ? resolved
+          : (resolved && typeof resolved === 'object' ? (resolved as { value?: unknown }).value : undefined)
         const hint = `${row?.id ?? ''} ${row?.name ?? ''} ${row?.provider ?? ''} ${row?.baseUrl ?? ''} ${ref}`.toLowerCase()
         pushUnique(hint.includes('deepseek') ? preferred : fallback, secret)
       } catch {}
     }
   } catch {}
 
-  // 直接尝试解析 DEEPSEEK_API_KEY（兼容 ~/.dsh/.credentials.yaml 已配置但未出现在 settings.describe() 的场景）
   try {
     if (typeof credentials?.resolve === 'function') {
       const direct = await credentials.resolve('DEEPSEEK_API_KEY')
-      const secret = typeof direct === 'string' ? direct : direct?.value
+      const secret = typeof direct === 'string'
+        ? direct
+        : (direct && typeof direct === 'object' ? (direct as { value?: unknown }).value : undefined)
       pushUnique(preferred, secret)
     }
   } catch {}
@@ -594,9 +692,12 @@ export async function resolveDeepSeekKeys(ctx) {
   return [...preferred, ...fallback]
 }
 
-async function readDshBalance(ctx, fetchImpl = fetch) {
+async function readDshBalance(
+  ctx: QuotaHostContextLike | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ProviderQuotaResult> {
   try {
-    const account = ctx?.get?.('deepseekAccount')
+    const account = ctx?.get?.('deepseekAccount') as { getBalance?(opts: Record<string, unknown>): Promise<unknown> } | undefined
     if (typeof account?.getBalance === 'function') {
       const parsed = parseAccountBalance(
         await account.getBalance({
@@ -626,11 +727,12 @@ async function readDshBalance(ctx, fetchImpl = fetch) {
     }
     return unavailable('dsh', lastReason)
   } catch (err) {
-    return unavailable('dsh', err?.name === 'TimeoutError' ? 'timeout' : 'unreachable')
+    const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
+    return unavailable('dsh', errName === 'TimeoutError' ? 'timeout' : 'unreachable')
   }
 }
 
-function readCodexQuota() {
+function readCodexQuota(): Promise<ProviderQuotaResult> {
   const executable = resolveLocalCommand('codex')
   if (executable === null) return Promise.resolve(unavailable('codex', 'not-installed'))
   return new Promise((resolve) => {
@@ -643,7 +745,7 @@ function readCodexQuota() {
     }
     let buffer = ''
     let settled = false
-    const finish = (value) => {
+    const finish = (value: ProviderQuotaResult): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
@@ -652,14 +754,14 @@ function readCodexQuota() {
     }
     const timer = setTimeout(() => finish(unavailable('codex', 'timeout')), CLI_TIMEOUT_MS)
     child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (chunk) => {
+    child.stdout.on('data', (chunk: string) => {
       buffer += chunk
-      let newline
+      let newline: number
       while ((newline = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, newline)
         buffer = buffer.slice(newline + 1)
-        let msg
-        try { msg = JSON.parse(line) } catch { continue }
+        let msg: { id?: unknown; error?: unknown; result?: unknown }
+        try { msg = JSON.parse(line) as { id?: unknown; error?: unknown; result?: unknown } } catch { continue }
         if (msg?.id === 2) {
           if (msg.error !== undefined) finish(unavailable('codex', 'unavailable'))
           else finish(parseCodexRateLimits(msg.result))
@@ -667,7 +769,9 @@ function readCodexQuota() {
         }
       }
     })
-    child.on('error', (err) => finish(unavailable('codex', err?.code === 'ENOENT' ? 'not-installed' : 'unreachable')))
+    child.on('error', (err: NodeJS.ErrnoException) =>
+      finish(unavailable('codex', err?.code === 'ENOENT' ? 'not-installed' : 'unreachable')),
+    )
     child.stdin.on('error', () => {})
     try {
       child.stdin.write(
@@ -694,7 +798,9 @@ function readCodexQuota() {
   })
 }
 
-export async function readAntigravityQuota(runCommandImpl = runLocalCommand) {
+export async function readAntigravityQuota(
+  runCommandImpl: (command: string, args: string[], timeoutMs?: number) => Promise<CommandRunResult> = runLocalCommand,
+): Promise<ProviderQuotaResult> {
   const jsonResult = await runCommandImpl('agy', ['usage', '--json'])
   if (jsonResult.reason === 'not-installed') {
     return unavailable('antigravity', 'not-installed')
@@ -704,7 +810,6 @@ export async function readAntigravityQuota(runCommandImpl = runLocalCommand) {
     if (parsedJson.available) return parsedJson
   }
 
-  // 回退兼容不支持 --json 的旧版 `agy usage` TSV 输出
   const tsvResult = await runCommandImpl('agy', ['usage'])
   if (!tsvResult.ok && tsvResult.stdout.trim() === '') {
     return unavailable('antigravity', tsvResult.reason || jsonResult.reason || 'unavailable')
@@ -715,9 +820,13 @@ export async function readAntigravityQuota(runCommandImpl = runLocalCommand) {
     : unavailable('antigravity', parsedTsv.reason ?? tsvResult.reason ?? jsonResult.reason ?? 'unavailable')
 }
 
-async function readCustomHttpProvider(def, ctx, helpers = {}) {
+async function readCustomHttpProvider(
+  def: CustomHttpQuotaProviderConfig,
+  ctx: QuotaHostContextLike | null,
+  helpers: QuotaReadHelpers = {},
+): Promise<ProviderQuotaResult> {
   const fetchImpl = helpers.fetchImpl ?? fetch
-  const headers = { accept: 'application/json' }
+  const headers: Record<string, string> = { accept: 'application/json' }
   if (def.apiKeyEnv) {
     const secret = await resolveSecretFromEnvRef(ctx, def.apiKeyEnv)
     if (!secret) {
@@ -743,7 +852,7 @@ async function readCustomHttpProvider(def, ctx, helpers = {}) {
       return unavailable(def.id, 'bad-response')
     }
 
-    let secondaryNum = null
+    let secondaryNum: number | null = null
     if (def.secondaryValuePath) {
       const rawSec = extractSafeJsonPath(body, def.secondaryValuePath)
       const secCandidate = Number(rawSec)
@@ -787,11 +896,12 @@ async function readCustomHttpProvider(def, ctx, helpers = {}) {
       ...(def.unit ? { unit: def.unit } : {}),
     }
   } catch (err) {
-    return unavailable(def.id, err?.name === 'TimeoutError' ? 'timeout' : 'unreachable')
+    const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
+    return unavailable(def.id, errName === 'TimeoutError' ? 'timeout' : 'unreachable')
   }
 }
 
-function createBuiltinDefinitions() {
+function createBuiltinDefinitions(): InternalQuotaProviderEntry[] {
   return [
     {
       id: 'antigravity',
@@ -826,7 +936,7 @@ function createBuiltinDefinitions() {
   ]
 }
 
-function resolveDefaultConfigPath(overridePath) {
+function resolveDefaultConfigPath(overridePath?: string | null): string | null {
   if (overridePath === null) return null
   if (typeof overridePath === 'string' && overridePath.trim() !== '') return overridePath
   if (typeof process.env.DSH_PERSONA_QUOTA_PROVIDERS_FILE === 'string' && process.env.DSH_PERSONA_QUOTA_PROVIDERS_FILE.trim() !== '') {
@@ -835,7 +945,7 @@ function resolveDefaultConfigPath(overridePath) {
   return QUOTA_PROVIDERS_FILE
 }
 
-function defaultPersistedConfig() {
+function defaultPersistedConfig(): PersistedQuotaProvidersConfig {
   return {
     version: 1,
     erasedIds: [],
@@ -844,21 +954,23 @@ function defaultPersistedConfig() {
   }
 }
 
-export async function loadQuotaProvidersConfig(options = {}) {
+export async function loadQuotaProvidersConfig(
+  options: { configPath?: string | null } = {},
+): Promise<PersistedQuotaProvidersConfig> {
   const filePath = resolveDefaultConfigPath(options.configPath)
   if (!filePath) return defaultPersistedConfig()
   try {
     const raw = await readFile(filePath, 'utf8')
-    const parsed = JSON.parse(raw)
+    const parsed = JSON.parse(raw) as Record<string, unknown>
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return defaultPersistedConfig()
     }
     const erasedIds = Array.isArray(parsed.erasedIds)
-      ? [...new Set(parsed.erasedIds.filter((id) => validateProviderId(id)).map((id) => id.trim().toLowerCase()))]
+      ? [...new Set(parsed.erasedIds.filter((id): id is string => validateProviderId(id)).map((id) => id.trim().toLowerCase()))]
       : []
     const hideUnavailable = parsed.hideUnavailable === true
-    const customProviders = []
-    const seen = new Set()
+    const customProviders: CustomHttpQuotaProviderConfig[] = []
+    const seen = new Set<string>()
     for (const item of Array.isArray(parsed.customProviders) ? parsed.customProviders : []) {
       const checked = validateCustomHttpProvider(item)
       if (checked.ok && !seen.has(checked.provider.id)) {
@@ -873,7 +985,8 @@ export async function loadQuotaProvidersConfig(options = {}) {
       customProviders,
     }
   } catch (err) {
-    if (err?.code !== 'ENOENT') {
+    const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : undefined
+    if (code !== 'ENOENT') {
       logWarn('quotas.config', 'Failed to read quota-providers.json, using defaults', {
         code: extractErrorCode(err),
       })
@@ -882,10 +995,13 @@ export async function loadQuotaProvidersConfig(options = {}) {
   }
 }
 
-export async function saveQuotaProvidersConfig(config, options = {}) {
+export async function saveQuotaProvidersConfig(
+  config: Partial<PersistedQuotaProvidersConfig> | null | undefined,
+  options: { configPath?: string | null } = {},
+): Promise<void> {
   const filePath = resolveDefaultConfigPath(options.configPath)
   if (!filePath) return
-  const payload = {
+  const payload: PersistedQuotaProvidersConfig = {
     version: 1,
     erasedIds: Array.isArray(config?.erasedIds) ? [...new Set(config.erasedIds)] : [],
     hideUnavailable: config?.hideUnavailable === true,
@@ -897,7 +1013,7 @@ export async function saveQuotaProvidersConfig(config, options = {}) {
   await rename(tmpPath, filePath)
 }
 
-function toPublicProviderMeta(def) {
+function toPublicProviderMeta(def: InternalQuotaProviderEntry): QuotaProviderDef {
   return {
     id: def.id,
     label: def.label,
@@ -905,46 +1021,57 @@ function toPublicProviderMeta(def) {
     kind: def.kind,
     order: def.order,
     builtin: Boolean(def.builtin),
-    ...(def.customConfig ? { custom: true, displayMode: def.customConfig.displayMode, url: def.customConfig.url, method: def.customConfig.method, apiKeyEnv: def.customConfig.apiKeyEnv || '', authHeader: def.customConfig.authHeader || 'Authorization', valuePath: def.customConfig.valuePath, secondaryValuePath: def.customConfig.secondaryValuePath || '', currency: def.customConfig.currency || '', unit: def.customConfig.unit || '' } : {}),
+    ...(def.customConfig
+      ? {
+          custom: true,
+          displayMode: def.customConfig.displayMode,
+          url: def.customConfig.url,
+          method: def.customConfig.method,
+          apiKeyEnv: def.customConfig.apiKeyEnv || '',
+          authHeader: def.customConfig.authHeader || 'Authorization',
+          valuePath: def.customConfig.valuePath,
+          secondaryValuePath: def.customConfig.secondaryValuePath || '',
+          currency: def.customConfig.currency || '',
+          unit: def.customConfig.unit || '',
+        }
+      : {}),
   }
 }
 
-/**
- * 创建有序可扩展的额度提供方注册表（QuotaProviderRegistry）
- */
-export function createQuotaRegistry(options = {}) {
-  const builtins = new Map()
+export function createQuotaRegistry(options: { onChange?: () => void } = {}): QuotaRegistry {
+  const builtins = new Map<string, InternalQuotaProviderEntry>()
   for (const def of createBuiltinDefinitions()) {
     builtins.set(def.id, def)
   }
 
-  const programmatic = new Map()
-  const memoryErased = new Set()
+  const programmatic = new Map<string, InternalQuotaProviderEntry>()
+  const memoryErased = new Set<string>()
   let memoryHideUnavailable = false
   let customCounter = 100
   const onChange = typeof options.onChange === 'function' ? options.onChange : clearQuotasCache
 
-  function addQuotaProvider(definition) {
+  function addQuotaProvider(definition: unknown): QuotaProviderDef {
     if (!definition || typeof definition !== 'object' || Array.isArray(definition)) {
       throw new Error('Quota provider definition must be an object')
     }
-    const id = typeof definition.id === 'string' ? definition.id.trim().toLowerCase() : ''
+    const def = definition as Record<string, unknown>
+    const id = typeof def.id === 'string' ? def.id.trim().toLowerCase() : ''
     if (!validateProviderId(id)) {
-      throw new Error(`Invalid quota provider id: ${String(definition.id)}`)
+      throw new Error(`Invalid quota provider id: ${String(def.id)}`)
     }
-    const label = typeof definition.label === 'string' && definition.label.trim() !== '' ? definition.label.trim() : id
-    if (typeof definition.read !== 'function') {
+    const label = typeof def.label === 'string' && def.label.trim() !== '' ? def.label.trim() : id
+    if (typeof def.read !== 'function') {
       throw new Error(`Quota provider "${id}" must provide a read(ctx, helpers) function`)
     }
     const existingBuiltin = builtins.get(id)
-    const entry = {
+    const entry: InternalQuotaProviderEntry = {
       id,
       label,
-      accentColor: normalizeAccentColor(definition.accentColor, existingBuiltin?.accentColor ?? DEFAULT_CUSTOM_ACCENT),
-      kind: typeof definition.kind === 'string' && definition.kind.trim() !== '' ? definition.kind.trim() : 'metric',
-      order: finiteNumber(definition.order) ?? existingBuiltin?.order ?? ++customCounter,
-      builtin: definition.builtin === true || Boolean(existingBuiltin),
-      read: definition.read,
+      accentColor: normalizeAccentColor(def.accentColor, existingBuiltin?.accentColor ?? DEFAULT_CUSTOM_ACCENT),
+      kind: typeof def.kind === 'string' && def.kind.trim() !== '' ? def.kind.trim() : 'metric',
+      order: finiteNumber(def.order) ?? existingBuiltin?.order ?? ++customCounter,
+      builtin: def.builtin === true || Boolean(existingBuiltin),
+      read: def.read as InternalQuotaProviderEntry['read'],
     }
     programmatic.set(id, entry)
     memoryErased.delete(id)
@@ -952,7 +1079,7 @@ export function createQuotaRegistry(options = {}) {
     return toPublicProviderMeta(entry)
   }
 
-  function eraseQuotaProvider(id) {
+  function eraseQuotaProvider(id: unknown): boolean {
     const normalized = typeof id === 'string' ? id.trim().toLowerCase() : ''
     if (!validateProviderId(normalized)) {
       return false
@@ -969,7 +1096,7 @@ export function createQuotaRegistry(options = {}) {
     return changed
   }
 
-  function restoreQuotaProvider(id) {
+  function restoreQuotaProvider(id: unknown): boolean {
     const normalized = typeof id === 'string' ? id.trim().toLowerCase() : ''
     if (!builtins.has(normalized)) return false
     const removed = memoryErased.delete(normalized)
@@ -977,17 +1104,17 @@ export function createQuotaRegistry(options = {}) {
     return removed
   }
 
-  function setHideUnavailable(flag) {
+  function setHideUnavailable(flag: unknown): boolean {
     memoryHideUnavailable = Boolean(flag)
     onChange()
     return memoryHideUnavailable
   }
 
-  function buildActiveEntries(persisted = null) {
+  function buildActiveEntries(persisted: PersistedQuotaProvidersConfig | null = null) {
     const persistedErased = new Set(Array.isArray(persisted?.erasedIds) ? persisted.erasedIds : [])
     const combinedErased = new Set([...memoryErased, ...persistedErased])
 
-    const activeMap = new Map()
+    const activeMap = new Map<string, InternalQuotaProviderEntry>()
     for (const [id, def] of builtins.entries()) {
       if (!combinedErased.has(id)) {
         activeMap.set(id, def)
@@ -1030,7 +1157,7 @@ export function createQuotaRegistry(options = {}) {
     }
   }
 
-  function listQuotaProviders(persisted = null) {
+  function listQuotaProviders(persisted: PersistedQuotaProvidersConfig | null = null): QuotaProvidersListing {
     const state = buildActiveEntries(persisted)
     return {
       activeProviders: state.ordered.map(toPublicProviderMeta),
@@ -1042,7 +1169,7 @@ export function createQuotaRegistry(options = {}) {
     }
   }
 
-  function resetMemoryState() {
+  function resetMemoryState(): void {
     programmatic.clear()
     memoryErased.clear()
     memoryHideUnavailable = false
@@ -1057,29 +1184,31 @@ export function createQuotaRegistry(options = {}) {
     buildActiveEntries,
     listQuotaProviders,
     resetMemoryState,
-    hasBuiltin: (id) => builtins.has(id),
+    hasBuiltin: (id: string) => builtins.has(id),
   }
 }
 
 const defaultRegistry = createQuotaRegistry({ onChange: clearQuotasCache })
 
-export function addQuotaProvider(definition) {
+export function addQuotaProvider(definition: unknown): QuotaProviderDef {
   return defaultRegistry.addQuotaProvider(definition)
 }
 
-export function eraseQuotaProvider(id) {
+export function eraseQuotaProvider(id: unknown): boolean {
   return defaultRegistry.eraseQuotaProvider(id)
 }
 
-export function restoreQuotaProvider(id) {
+export function restoreQuotaProvider(id: unknown): boolean {
   return defaultRegistry.restoreQuotaProvider(id)
 }
 
-export function listQuotaProviders() {
+export function listQuotaProviders(): QuotaProvidersListing {
   return defaultRegistry.listQuotaProviders()
 }
 
-export async function getQuotaProvidersState(options = {}) {
+export async function getQuotaProvidersState(
+  options: { registry?: QuotaRegistry; configPath?: string | null } = {},
+): Promise<{ ok: true } & QuotaProvidersListing> {
   const registry = options.registry ?? defaultRegistry
   const persisted = await loadQuotaProvidersConfig({ configPath: options.configPath })
   return {
@@ -1088,14 +1217,18 @@ export async function getQuotaProvidersState(options = {}) {
   }
 }
 
-export async function handleQuotaProvidersMutation(body, options = {}) {
+export async function handleQuotaProvidersMutation(
+  body: unknown,
+  options: { registry?: QuotaRegistry; configPath?: string | null } = {},
+): Promise<QuotaProvidersMutationResult> {
   const registry = options.registry ?? defaultRegistry
   const configPath = options.configPath
-  const action = typeof body?.action === 'string' ? body.action.trim().toLowerCase() : ''
+  const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+  const action = typeof obj?.action === 'string' ? obj.action.trim().toLowerCase() : ''
   const persisted = await loadQuotaProvidersConfig({ configPath })
 
   if (action === 'erase') {
-    const id = typeof body?.id === 'string' ? body.id.trim().toLowerCase() : ''
+    const id = typeof obj?.id === 'string' ? obj.id.trim().toLowerCase() : ''
     if (!validateProviderId(id)) {
       return { ok: false, status: 400, error: '无效的额度源 id' }
     }
@@ -1126,9 +1259,8 @@ export async function handleQuotaProvidersMutation(body, options = {}) {
   }
 
   if (action === 'add') {
-    // 1. 恢复被移除的内置源：{ action: 'add', id: 'codex' }
-    if (typeof body?.id === 'string' && body.id.trim() !== '' && !body.provider) {
-      const id = body.id.trim().toLowerCase()
+    if (typeof obj?.id === 'string' && obj.id.trim() !== '' && !obj.provider) {
+      const id = obj.id.trim().toLowerCase()
       if (!registry.hasBuiltin(id)) {
         return { ok: false, status: 400, error: `未知内置额度源: ${id}` }
       }
@@ -1143,8 +1275,7 @@ export async function handleQuotaProvidersMutation(body, options = {}) {
       }
     }
 
-    // 2. 新增或更新自定义 HTTP JSON 额度源：{ action: 'add', provider: { ... } }
-    const candidate = body?.provider
+    const candidate = obj?.provider
     const checked = validateCustomHttpProvider(candidate)
     if (!checked.ok) {
       return { ok: false, status: 400, error: checked.error }
@@ -1168,11 +1299,11 @@ export async function handleQuotaProvidersMutation(body, options = {}) {
   }
 
   if (action === 'set-preferences') {
-    if (typeof body?.hideUnavailable !== 'boolean') {
+    if (typeof obj?.hideUnavailable !== 'boolean') {
       return { ok: false, status: 400, error: 'hideUnavailable 必须为布尔值' }
     }
-    persisted.hideUnavailable = body.hideUnavailable
-    registry.setHideUnavailable(body.hideUnavailable)
+    persisted.hideUnavailable = obj.hideUnavailable
+    registry.setHideUnavailable(obj.hideUnavailable)
     await saveQuotaProvidersConfig(persisted, { configPath })
     clearQuotasCache()
     return {
@@ -1185,10 +1316,7 @@ export async function handleQuotaProvidersMutation(body, options = {}) {
   return { ok: false, status: 400, error: `不支持的 action: ${action || '(empty)'}` }
 }
 
-/**
- * 聚合所有活跃额度源快照（强容差 Promise.allSettled + TTL 缓存 + 向后兼容顶层字段）
- */
-export async function getQuotasSnapshot(options = {}) {
+export async function getQuotasSnapshot(options: GetQuotasSnapshotOptions = {}): Promise<QuotasSnapshot> {
   const {
     ctx = null,
     bypassCache = false,
@@ -1212,15 +1340,15 @@ export async function getQuotasSnapshot(options = {}) {
     return inFlightQuotas
   }
 
-  const run = (async () => {
+  const run = (async (): Promise<QuotasSnapshot> => {
     const persisted = configPath === null
       ? null
       : await loadQuotaProvidersConfig({ configPath })
     const state = registry.buildActiveEntries(persisted)
-    const helpers = { fetchImpl, readDsh, readCodex, readAntigravity }
+    const helpers: QuotaReadHelpers = { fetchImpl, readDsh, readCodex, readAntigravity }
 
     const settled = await Promise.allSettled(
-      state.ordered.map(async (def) => {
+      state.ordered.map(async (def): Promise<ProviderQuotaResult> => {
         try {
           const raw = await def.read(ctx, helpers)
           const base = raw && typeof raw === 'object' ? raw : unavailable(def.id, 'bad-response')
@@ -1251,7 +1379,7 @@ export async function getQuotasSnapshot(options = {}) {
       }),
     )
 
-    const providers = settled.map((item, idx) => {
+    const providers: ProviderQuotaResult[] = settled.map((item, idx) => {
       if (item.status === 'fulfilled') return item.value
       const def = state.ordered[idx]
       logger('quotas.read', `Quota reader rejected for ${def.id}`, {
@@ -1269,13 +1397,14 @@ export async function getQuotasSnapshot(options = {}) {
       }
     })
 
-    const byId = new Map(providers.map((p) => [p.id, p]))
-    const builtinSnapshot = (id) => {
-      if (byId.has(id)) return byId.get(id)
+    const byId = new Map(providers.map((p) => [p.id || p.provider, p]))
+    const builtinSnapshot = (id: string): ProviderQuotaResult => {
+      const hit = byId.get(id)
+      if (hit) return hit
       return { available: false, provider: id, reason: 'erased', erased: true }
     }
 
-    const value = {
+    const value: QuotasSnapshot = {
       ok: true,
       generatedAt: now,
       hideUnavailable: state.hideUnavailable,

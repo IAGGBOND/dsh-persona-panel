@@ -1,26 +1,43 @@
 import path from 'node:path'
 import { homedir } from 'node:os'
-import { realpathSync } from 'node:fs'
+import { realpathSync, type Stats } from 'node:fs'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import type { PluginSettings } from '../shared/types'
 import {
   DSH_LEDGER_FILE,
   FILE_PATH,
   IMAGE_MIME,
   MAX_IMAGE_BYTES,
   MAX_TEXT_BYTES,
-} from './constants.mjs'
-import { getEffectiveSettingsSync } from './settings.mjs'
-import { extractErrorCode, logWarn } from './logger.mjs'
+} from './constants'
+import { getEffectiveSettingsSync } from './settings'
+import { extractErrorCode, logWarn, type LogOptions } from './logger'
 
 const DEFAULT_CASE_INSENSITIVE = process.platform === 'darwin' || process.platform === 'win32'
 
-function normalizePathForCompare(targetPath, caseInsensitive = DEFAULT_CASE_INSENSITIVE) {
+export interface PathCheckOptions {
+  caseInsensitive?: boolean
+  homeDir?: string
+  extraBlockedPatterns?: string[]
+  env?: NodeJS.ProcessEnv
+  settingsFile?: string
+}
+
+export interface ServeLocalFileOptions extends PathCheckOptions, LogOptions {
+  settings?: Partial<PluginSettings>
+  maxTextBytes?: number
+  maxImageBytes?: number
+  allowedRoots?: string[]
+  getAllowedRoots?: () => Promise<string[]>
+}
+
+function normalizePathForCompare(targetPath: string, caseInsensitive = DEFAULT_CASE_INSENSITIVE): string {
   const resolved = path.resolve(targetPath)
   const trimmed = resolved.length > 1 ? resolved.replace(/[\\/]+$/, '') : resolved
   return caseInsensitive ? trimmed.toLowerCase() : trimmed
 }
 
-function getHomeVariants(homeDirOverride = null) {
+function getHomeVariants(homeDirOverride: string | null | undefined = null): string[] {
   const base = homeDirOverride || homedir()
   const out = [path.resolve(base)]
   try {
@@ -30,7 +47,7 @@ function getHomeVariants(homeDirOverride = null) {
   return out
 }
 
-function isRootOrHomeDir(targetPath, options = {}) {
+function isRootOrHomeDir(targetPath: string, options: PathCheckOptions = {}): boolean {
   const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
   const resolved = path.resolve(targetPath)
   if (path.parse(resolved).root === resolved) return true
@@ -66,7 +83,12 @@ const SENSITIVE_HOME_FILES = [
 ]
 const SENSITIVE_BASENAME_RE = /^(?:\.env(?:\..+)?|\.envrc|\.zsh_history|\.bash_history|\.git-credentials|id_rsa(?:\.pub)?|id_ecdsa(?:\.pub)?|id_ed25519(?:\.pub)?|id_dsa(?:\.pub)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i
 
-function matchesExtraBlockedPattern(resolvedPath, baseName, patterns, caseInsensitive = DEFAULT_CASE_INSENSITIVE) {
+function matchesExtraBlockedPattern(
+  resolvedPath: string,
+  baseName: string,
+  patterns: readonly string[] | undefined,
+  caseInsensitive = DEFAULT_CASE_INSENSITIVE,
+): boolean {
   if (!Array.isArray(patterns) || patterns.length === 0) return false
   const slashPath = resolvedPath.replace(/\\/g, '/')
   const cmpPath = caseInsensitive ? slashPath.toLowerCase() : slashPath
@@ -87,7 +109,7 @@ function matchesExtraBlockedPattern(resolvedPath, baseName, patterns, caseInsens
   return false
 }
 
-export function isSensitivePath(targetPath, options = {}) {
+export function isSensitivePath(targetPath: unknown, options: PathCheckOptions = {}): boolean {
   if (typeof targetPath !== 'string' || !targetPath) return true
   const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
   const resolved = path.resolve(targetPath)
@@ -112,18 +134,18 @@ export function isSensitivePath(targetPath, options = {}) {
   return false
 }
 
-function hasParentTraversal(rawRelPath) {
+function hasParentTraversal(rawRelPath: unknown): boolean {
   if (typeof rawRelPath !== 'string') return true
   const segments = rawRelPath.split(/[\\/]+/)
-  return segments.some(seg => seg === '..')
+  return segments.some((seg) => seg === '..')
 }
 
-async function canonicalizePathForCheck(targetPath) {
+async function canonicalizePathForCheck(targetPath: string): Promise<string> {
   const resolved = path.resolve(targetPath)
   try {
     return await realpath(resolved)
   } catch {}
-  const remainder = []
+  const remainder: string[] = []
   let current = resolved
   while (true) {
     const parent = path.dirname(current)
@@ -139,7 +161,11 @@ async function canonicalizePathForCheck(targetPath) {
   }
 }
 
-function isPathWithinAnyRoot(targetReal, allowedRoots, caseInsensitive = DEFAULT_CASE_INSENSITIVE) {
+function isPathWithinAnyRoot(
+  targetReal: string,
+  allowedRoots: readonly string[],
+  caseInsensitive = DEFAULT_CASE_INSENSITIVE,
+): boolean {
   if (!Array.isArray(allowedRoots) || allowedRoots.length === 0) return false
   const targetNorm = normalizePathForCompare(targetReal, caseInsensitive)
   for (const root of allowedRoots) {
@@ -151,10 +177,13 @@ function isPathWithinAnyRoot(targetReal, allowedRoots, caseInsensitive = DEFAULT
   return false
 }
 
-export async function resolveAllowedRoots(rawRoots, options = {}) {
+export async function resolveAllowedRoots(
+  rawRoots: readonly unknown[] | null | undefined,
+  options: PathCheckOptions = {},
+): Promise<string[]> {
   const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
-  const seen = new Set()
-  const roots = []
+  const seen = new Set<string>()
+  const roots: string[] = []
   for (const candidate of rawRoots || []) {
     if (typeof candidate !== 'string' || !candidate.trim()) continue
     let expanded = candidate.trim()
@@ -162,7 +191,7 @@ export async function resolveAllowedRoots(rawRoots, options = {}) {
       expanded = path.join(options.homeDir || homedir(), expanded.slice(2))
     }
     if (!path.isAbsolute(expanded)) continue
-    let realRoot
+    let realRoot: string
     try {
       realRoot = await realpath(expanded)
     } catch {
@@ -179,20 +208,25 @@ export async function resolveAllowedRoots(rawRoots, options = {}) {
   return roots
 }
 
-function parseConfiguredAllowedRoots(env = process.env) {
+function parseConfiguredAllowedRoots(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = typeof env?.DSH_PERSONA_ALLOWED_ROOTS === 'string' ? env.DSH_PERSONA_ALLOWED_ROOTS.trim() : ''
   if (!raw) return []
-  return raw.split(path.delimiter).map(s => s.trim()).filter(Boolean)
+  return raw.split(path.delimiter).map((s) => s.trim()).filter(Boolean)
 }
 
-export async function readDshLedgerCwds(ledgerFile = DSH_LEDGER_FILE, options = {}) {
-  const cwds = []
+export async function readDshLedgerCwds(
+  ledgerFile = DSH_LEDGER_FILE,
+  options: LogOptions = {},
+): Promise<string[]> {
+  const cwds: string[] = []
   try {
     const raw = await readFile(ledgerFile, 'utf8')
-    const ledger = JSON.parse(raw)
+    const ledger = JSON.parse(raw) as { sessions?: Record<string, { cwd?: unknown; workspaceCwd?: unknown }> }
     const sessionsObj = ledger?.sessions && typeof ledger.sessions === 'object' ? ledger.sessions : {}
     for (const sess of Object.values(sessionsObj)) {
-      const cwd = typeof sess?.cwd === 'string' ? sess.cwd.trim() : (typeof sess?.workspaceCwd === 'string' ? sess.workspaceCwd.trim() : '')
+      const cwd = typeof sess?.cwd === 'string'
+        ? sess.cwd.trim()
+        : (typeof sess?.workspaceCwd === 'string' ? sess.workspaceCwd.trim() : '')
       if (cwd && path.isAbsolute(cwd)) cwds.push(cwd)
     }
   } catch (err) {
@@ -204,10 +238,15 @@ export async function readDshLedgerCwds(ledgerFile = DSH_LEDGER_FILE, options = 
   return cwds
 }
 
-async function findRelativeMatches(baseDir, relPath, allowedRoots, options = {}) {
+async function findRelativeMatches(
+  baseDir: string,
+  relPath: string,
+  allowedRoots: readonly string[],
+  options: PathCheckOptions & LogOptions = {},
+): Promise<Array<{ name: string; path: string; isDir: boolean; mtime: number }>> {
   if (hasParentTraversal(relPath)) return []
   const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
-  const matches = []
+  const matches: Array<{ name: string; path: string; isDir: boolean; mtime: number }> = []
   const skip = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.cache'])
   try {
     const top = await readdir(baseDir, { withFileTypes: true })
@@ -236,7 +275,10 @@ async function findRelativeMatches(baseDir, relPath, allowedRoots, options = {})
   return matches
 }
 
-export async function serveLocalFile(request, options = {}) {
+export async function serveLocalFile(
+  request: { url: string },
+  options: ServeLocalFileOptions = {},
+): Promise<Response> {
   const url = new URL(request.url)
   const rawPath = (url.searchParams.get('path') ?? '').trim()
   const rawCwd = (url.searchParams.get('cwd') ?? '').trim()
@@ -261,9 +303,9 @@ export async function serveLocalFile(request, options = {}) {
   const maxImageBytes = typeof options.maxImageBytes === 'number' && options.maxImageBytes > 0
     ? options.maxImageBytes
     : (effectiveSettings.maxImageBytes || MAX_IMAGE_BYTES)
-  const checkOpts = { caseInsensitive, homeDir, extraBlockedPatterns }
+  const checkOpts: PathCheckOptions = { caseInsensitive, homeDir, extraBlockedPatterns }
 
-  const rawRoots = []
+  const rawRoots: string[] = []
   if (Array.isArray(options.allowedRoots)) {
     rawRoots.push(...options.allowedRoots)
   } else {
@@ -323,7 +365,7 @@ export async function serveLocalFile(request, options = {}) {
     return Response.json({ ok: false, path: resolved, error: '出于安全限制，该路径不在允许预览的工作目录范围内或属于敏感路径' }, { status: 403 })
   }
 
-  let info
+  let info: Stats | undefined
   try {
     info = await stat(realTarget)
   } catch {
@@ -363,11 +405,11 @@ export async function serveLocalFile(request, options = {}) {
     }
     try {
       const dirents = await readdir(realTarget, { withFileTypes: true })
-      const entries = []
+      const entries: Array<{ name: string; isDir: boolean; path: string }> = []
       for (const d of dirents) {
         if (d.name === '.git' || d.name === 'node_modules') continue
         const full = path.join(realTarget, d.name)
-        let entryReal
+        let entryReal: string
         try {
           entryReal = await realpath(full)
         } catch {
@@ -426,7 +468,7 @@ export async function serveLocalFile(request, options = {}) {
     }
     if (wantRaw) {
       const bytes = await readFile(realTarget)
-      const headers = {
+      const headers: Record<string, string> = {
         'content-type': imageMime,
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',

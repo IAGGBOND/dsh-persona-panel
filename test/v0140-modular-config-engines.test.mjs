@@ -32,8 +32,8 @@ const ROOT_DIR = path.resolve(process.cwd())
 
 test('v0.14.0: 版本号 0.14.0 一致性与 README.md 配置化/EngineRegistry 文档核验', async () => {
   const pkg = JSON.parse(await readFile(path.join(ROOT_DIR, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '0.14.0')
-  assert.equal(PLUGIN_VERSION, '0.14.0')
+  assert.equal(pkg.version, PLUGIN_VERSION)
+  assert.match(PLUGIN_VERSION, /^\d+\.\d+\.\d+$/)
   assert.equal(SETTINGS_PATH, '/api/dsh-persona-panel/settings')
 
   const readme = await readFile(path.join(ROOT_DIR, 'README.md'), 'utf8')
@@ -412,7 +412,7 @@ test('v0.14.0: boot-inject.mjs glassPreset 三档主题注入（smoky / clear / 
 
 test('v0.14.0: client.js 首页 homeSections 开关排序、Persona 离线精简模式、自定义 routes 与双语设置面板 VDOM 渲染', async () => {
   const clientSrc = await readFile(path.join(ROOT_DIR, 'client.js'), 'utf8')
-  const dictMatch = clientSrc.match(/const dictionaries = (\{[\s\S]*?\n    \})\n\n    \/\/ === 3\. Styles ===/)
+  const dictMatch = clientSrc.match(/(?:const|var) dictionaries = (\{[\s\S]*?\n    \});?\s*\n\s*\/\/ === 3\. Styles ===/)
   assert.ok(dictMatch)
   const dictionaries = vm.runInNewContext(`(${dictMatch[1]})`)
   assert.deepEqual(Object.keys(dictionaries.zh).sort(), Object.keys(dictionaries.en).sort(), '中英词典键必须严格对称')

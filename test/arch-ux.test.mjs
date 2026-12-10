@@ -57,25 +57,27 @@ test('P2-Arch: 根 index.mjs 保持完整 re-export 且 package.json 配置 engi
   }
 
   const serverFiles = await readdir(path.join(ROOT_DIR, 'src', 'server'))
-  for (const expected of [
-    'constants.mjs',
-    'logger.mjs',
-    'security.mjs',
-    'config.mjs',
-    'boot-inject.mjs',
-    'proxy.mjs',
-    'telemetry.mjs',
-    'sessions.mjs',
-    'analytics.mjs',
-    'file-preview.mjs',
+  const distServerFiles = await readdir(path.join(ROOT_DIR, 'dist', 'server'))
+  for (const base of [
+    'constants',
+    'logger',
+    'security',
+    'config',
+    'boot-inject',
+    'proxy',
+    'telemetry',
+    'sessions',
+    'analytics',
+    'file-preview',
   ]) {
-    assert.ok(serverFiles.includes(expected), `src/server/ 应包含 ${expected}`)
+    assert.ok(serverFiles.includes(`${base}.ts`), `src/server/ 应包含 ${base}.ts`)
+    assert.ok(distServerFiles.includes(`${base}.mjs`), `dist/server/ 应包含 ${base}.mjs`)
   }
 
   const pkg = JSON.parse(await readFile(path.join(ROOT_DIR, 'package.json'), 'utf8'))
   assert.equal(pkg.engines?.node, '>=18.14.0')
   assert.equal(pkg.engines?.dsh, '>=0.2.1-rc.5')
-  assert.ok(Array.isArray(pkg.files) && pkg.files.includes('src/'), 'package.json files 应包含 src/')
+  assert.ok(Array.isArray(pkg.files) && pkg.files.includes('dist/'), 'package.json files 应包含 dist/')
 })
 
 test('P2-1/P2-2: 主题变量在 boot script 与 GLASS_THEME_INJECT 中完全一致，且带属性 <head> 注入正常', () => {
@@ -113,7 +115,7 @@ test('P2-Cleanup: 移除死代码 readLocalPersonaToken、合并重复辅助函�
   const serverFiles = await readdir(serverDir)
   let allServerSrc = indexSrc
   for (const f of serverFiles) {
-    if (f.endsWith('.mjs')) {
+    if (f.endsWith('.ts') || f.endsWith('.mjs')) {
       allServerSrc += '\n' + await readFile(path.join(serverDir, f), 'utf8')
     }
   }
@@ -211,8 +213,8 @@ test('P2-UX & CI: client.js 体验打磨、去重、无硬编码中文，README 
   assert.ok(!clientSrc.includes('setTabs([])'), 'Escape 不应一把清空全部预览 Tab')
 
   // mdMode 按每个 Tab 独立保存
-  assert.ok(!clientSrc.includes("React.useState('rendered')"), 'mdMode 不应再是全局单一 state')
-  assert.ok(clientSrc.includes("const activeMdMode = activeTab?.mdMode || 'rendered'"), '应从 activeTab 读取独立 mdMode')
+  assert.ok(!/React\.useState\(['"]rendered['"]\)/.test(clientSrc), 'mdMode 不应再是全局单一 state')
+  assert.match(clientSrc, /const activeMdMode = activeTab\?\.mdMode \|\| ['"]rendered['"]/, '应从 activeTab 读取独立 mdMode')
   assert.ok(clientSrc.includes('toggleActiveMdMode'), '应仅切换当前 Tab 的 mdMode')
 
   // 刷新优先保留 observedRoute
@@ -220,12 +222,12 @@ test('P2-UX & CI: client.js 体验打磨、去重、无硬编码中文，README 
   assert.ok(clientSrc.includes('observedRoute !== iframeRoute'), '刷新应优先同步 observedRoute')
 
   // 统计页用 CSS display: none 隐藏 iframe 而非销毁重建，且设置 referrerPolicy
-  assert.ok(clientSrc.includes("style: { display: isAnalyticsRoute ? 'none' : undefined }"), '切换统计页时应用 display: none 隐藏 iframe')
-  assert.ok(clientSrc.includes("referrerPolicy: 'no-referrer'"), 'iframe 应设置 referrerPolicy="no-referrer"')
+  assert.match(clientSrc, /style:\s*\{\s*display:\s*isAnalyticsRoute\s*\?\s*['"]none['"]\s*:\s*void 0|style:\s*\{\s*display:\s*isAnalyticsRoute\s*\?\s*['"]none['"]\s*:\s*undefined/, '切换统计页时应用 display: none 隐藏 iframe')
+  assert.match(clientSrc, /referrerPolicy:\s*['"]no-referrer['"]/, 'iframe 应设置 referrerPolicy="no-referrer"')
 
   // 启动自动跳转受开关与用户导航状态控制
-  assert.ok(clientSrc.includes("AUTO_LANDING_KEY = 'dsh-persona-panel:auto-landing'"), '应支持 auto-landing 开关')
-  assert.ok(clientSrc.includes('if (!isAutoLandingEnabled() || userNavigated)'), '用户手动导航后不应被启动探测抢占')
+  assert.match(clientSrc, /AUTO_LANDING_KEY\s*=\s*['"]dsh-persona-panel:auto-landing['"]/, '应支持 auto-landing 开关')
+  assert.match(clientSrc, /if \(!isAutoLandingEnabled\(\) \|\| (?:userNavigated|runtime\.hasUserNavigated\(\))\)/, '用户手动导航后不应被启动探测抢占')
 
   // 侧栏超过 80 条展示真实总数并提供加载更多按钮
   assert.ok(clientSrc.includes('SIDEBAR_PAGE_SIZE = 80'), '侧栏分页大小应为 80')
@@ -233,7 +235,7 @@ test('P2-UX & CI: client.js 体验打磨、去重、无硬编码中文，README 
   assert.ok(clientSrc.includes('dsh-unified-ws-loadmore'), '侧栏应提供加载更多按钮')
 
   // 工具函数去重：统一 formatSourceLabel，无残余硬编码中文（dictionaries 之外）
-  assert.ok(clientSrc.includes('function formatSourceLabel(src)'), '应统一 formatSourceLabel')
+  assert.match(clientSrc, /function formatSourceLabel\(src\b/, '应统一 formatSourceLabel')
   const dictEndIdx = clientSrc.indexOf('// === 3. Styles ===')
   assert.ok(dictEndIdx > 0)
   const afterDict = clientSrc.slice(dictEndIdx)

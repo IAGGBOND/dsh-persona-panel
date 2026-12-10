@@ -1,6 +1,43 @@
 const DESKTOP_PARENT_PROTOCOLS = new Set(['dsh-app:', 'dsh:', 'app:', 'electron:', 'file:'])
 
-export function normalizeHttpOrigin(raw) {
+export interface ParsePersonaUrlOptions {
+  allowRemote?: boolean
+}
+
+export type ParsePersonaUrlResult =
+  | {
+      ok: true
+      protocol: 'http:' | 'https:'
+      host: string
+      port: number
+      baseUrl: string
+    }
+  | {
+      ok: false
+      error: string
+      protocol?: string
+      host?: string
+      port?: number
+    }
+
+export type ExternalBaseValidationResult =
+  | { ok: true; baseUrl: string }
+  | { ok: false; status: number; error: string }
+
+export type RequestValidationResult =
+  | { ok: true }
+  | { ok: false; status: number; error: string }
+
+export interface HeaderMapLike {
+  get?(name: string): string | null | undefined
+}
+
+export interface RequestLike {
+  url: string
+  headers: HeaderMapLike
+}
+
+export function normalizeHttpOrigin(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim()) return ''
   try {
     const u = new URL(raw.trim())
@@ -11,7 +48,7 @@ export function normalizeHttpOrigin(raw) {
   }
 }
 
-export function normalizeParentOrigin(raw) {
+export function normalizeParentOrigin(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim()) return ''
   const trimmed = raw.trim()
   if (DESKTOP_PARENT_PROTOCOLS.has(trimmed.toLowerCase())) {
@@ -33,29 +70,29 @@ export function normalizeParentOrigin(raw) {
   }
 }
 
-export function isLoopbackHost(host) {
+export function isLoopbackHost(host: unknown): boolean {
   if (typeof host !== 'string' || !host.trim()) return false
   const normalized = host.trim().replace(/^\[|\]$/g, '').toLowerCase()
   return normalized === '127.0.0.1' || normalized === 'localhost' || normalized === '::1'
 }
 
-export function formatHostForUrl(host) {
+export function formatHostForUrl(host: unknown): string {
   const clean = String(host || '').replace(/^\[|\]$/g, '')
   return clean.includes(':') ? `[${clean}]` : clean
 }
 
-export function formatHostHeader(host, port, protocol = 'http:') {
+export function formatHostHeader(host: string, port: number, protocol = 'http:'): string {
   const formattedHost = formatHostForUrl(host)
   const isDefaultPort = (protocol === 'http:' && port === 80) || (protocol === 'https:' && port === 443)
   return isDefaultPort ? formattedHost : `${formattedHost}:${port}`
 }
 
-export function parsePersonaUrl(rawUrl, options = {}) {
+export function parsePersonaUrl(rawUrl: unknown, options: ParsePersonaUrlOptions = {}): ParsePersonaUrlResult {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
     return { ok: false, error: 'empty-url' }
   }
   const allowRemote = options.allowRemote ?? (process.env.DSH_PERSONA_ALLOW_REMOTE === '1')
-  let u
+  let u: URL
   try {
     u = new URL(rawUrl.trim())
   } catch {
@@ -88,7 +125,7 @@ export function parsePersonaUrl(rawUrl, options = {}) {
   }
 }
 
-export function validateExternalBase(rawExternalBase, cfgBaseUrl) {
+export function validateExternalBase(rawExternalBase: unknown, cfgBaseUrl: string): ExternalBaseValidationResult {
   if (rawExternalBase === undefined || rawExternalBase === null || rawExternalBase === '') {
     return { ok: true, baseUrl: cfgBaseUrl }
   }
@@ -99,7 +136,7 @@ export function validateExternalBase(rawExternalBase, cfgBaseUrl) {
   if (!trimmed) {
     return { ok: true, baseUrl: cfgBaseUrl }
   }
-  let parsed
+  let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
@@ -123,7 +160,7 @@ export function validateExternalBase(rawExternalBase, cfgBaseUrl) {
   return { ok: true, baseUrl: parsed.origin }
 }
 
-export function validateReadRequest(request) {
+export function validateReadRequest(request: RequestLike | null | undefined): RequestValidationResult {
   const secFetchSite = String(request?.headers?.get?.('sec-fetch-site') || '').trim().toLowerCase()
   if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
     return { ok: false, status: 403, error: '拒绝跨站读取请求' }
@@ -132,7 +169,7 @@ export function validateReadRequest(request) {
   if (originHeader) {
     let requestOrigin = ''
     try {
-      requestOrigin = new URL(request.url).origin
+      requestOrigin = new URL(request?.url || '').origin
     } catch {
       requestOrigin = ''
     }
@@ -143,16 +180,16 @@ export function validateReadRequest(request) {
   return { ok: true }
 }
 
-export function validateWriteRequest(request) {
-  const contentType = String(request.headers.get('content-type') || '').toLowerCase()
+export function validateWriteRequest(request: RequestLike): RequestValidationResult {
+  const contentType = String(request.headers.get?.('content-type') || '').toLowerCase()
   if (!contentType.includes('application/json')) {
     return { ok: false, status: 415, error: 'Content-Type 必须为 application/json' }
   }
-  const secFetchSite = String(request.headers.get('sec-fetch-site') || '').trim().toLowerCase()
+  const secFetchSite = String(request.headers.get?.('sec-fetch-site') || '').trim().toLowerCase()
   if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
     return { ok: false, status: 403, error: '拒绝跨站写入请求' }
   }
-  const originHeader = String(request.headers.get('origin') || '').trim()
+  const originHeader = String(request.headers.get?.('origin') || '').trim()
   if (originHeader) {
     let requestOrigin = ''
     try {
@@ -167,7 +204,7 @@ export function validateWriteRequest(request) {
   return { ok: true }
 }
 
-export function isAllowedProxyHost(hostHeader, listenPort) {
+export function isAllowedProxyHost(hostHeader: unknown, listenPort: number | null): boolean {
   if (typeof hostHeader !== 'string' || !listenPort) return false
   const normalized = hostHeader.trim().toLowerCase()
   return (
@@ -177,7 +214,11 @@ export function isAllowedProxyHost(hostHeader, listenPort) {
   )
 }
 
-export function isAllowedUpgradeOrigin(originHeader, listenPort, allowedParentOrigins) {
+export function isAllowedUpgradeOrigin(
+  originHeader: unknown,
+  listenPort: number | null,
+  allowedParentOrigins: Set<string>,
+): boolean {
   const origin = normalizeHttpOrigin(originHeader)
   if (!origin || !listenPort) return false
   if (
@@ -190,7 +231,10 @@ export function isAllowedUpgradeOrigin(originHeader, listenPort, allowedParentOr
   return allowedParentOrigins.has(origin)
 }
 
-export function buildFrameAncestorsCsp(existingCsp, allowedParentOrigins) {
+export function buildFrameAncestorsCsp(
+  existingCsp: string | string[] | undefined,
+  allowedParentOrigins: Iterable<string>,
+): string {
   const list = ["'self'"]
   const seen = new Set(list)
   let hasDshInternal = false
@@ -218,11 +262,12 @@ export function buildFrameAncestorsCsp(existingCsp, allowedParentOrigins) {
     }
   }
   const directive = `frame-ancestors ${list.join(' ')}`
-  if (typeof existingCsp !== 'string' || !existingCsp.trim()) {
+  const existingStr = Array.isArray(existingCsp) ? existingCsp.join('; ') : existingCsp
+  if (typeof existingStr !== 'string' || !existingStr.trim()) {
     return directive
   }
-  if (/frame-ancestors\b/i.test(existingCsp)) {
-    return existingCsp.replace(/frame-ancestors[^;]*/i, directive)
+  if (/frame-ancestors\b/i.test(existingStr)) {
+    return existingStr.replace(/frame-ancestors[^;]*/i, directive)
   }
-  return `${existingCsp.trim().replace(/;+$/, '')}; ${directive}`
+  return `${existingStr.trim().replace(/;+$/, '')}; ${directive}`
 }
