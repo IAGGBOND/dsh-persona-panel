@@ -2,7 +2,7 @@ import path from 'node:path'
 import { homedir, hostname } from 'node:os'
 
 export const PLUGIN_NAME = 'dsh-persona-panel-host'
-export const PLUGIN_VERSION = '0.13.0'
+export const PLUGIN_VERSION = '0.14.0'
 export const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
 export const SESSIONS_PATH = '/api/dsh-persona-panel/sessions'
 export const FILE_PATH = '/api/dsh-persona-panel/file'
@@ -13,6 +13,7 @@ export const ATTENTION_PATH = '/api/dsh-persona-panel/attention'
 export const PROMOTE_PATH = '/api/dsh-persona-panel/promote'
 export const QUOTAS_PATH = '/api/dsh-persona-panel/quotas'
 export const QUOTA_PROVIDERS_PATH = '/api/dsh-persona-panel/quotas/providers'
+export const SETTINGS_PATH = '/api/dsh-persona-panel/settings'
 
 export const DEFAULT_UPSTREAM_HOST = '127.0.0.1'
 export const DEFAULT_UPSTREAM_PORT = 18660
@@ -25,6 +26,7 @@ export const PERSONA_HUB_CONFIG = path.join(homedir(), '.persona', 'hub.json')
 export const TELEMETRY_DIR = path.join(homedir(), '.dsh', 'data', 'dsh-persona-panel')
 export const TELEMETRY_FILE = path.join(TELEMETRY_DIR, 'telemetry.jsonl')
 export const QUOTA_PROVIDERS_FILE = path.join(TELEMETRY_DIR, 'quota-providers.json')
+export const SETTINGS_FILE = path.join(TELEMETRY_DIR, 'settings.json')
 export const DSH_LEDGER_FILE = path.join(homedir(), '.dsh', 'data', 'dsh-home', 'ledger.json')
 
 export const MAX_TEXT_BYTES = 1024 * 1024
@@ -58,15 +60,7 @@ export function toPositiveInt(v) {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0
 }
 
-export function classifySource(item, options = {}) {
-  const includePersona = options.includePersona !== false
-  const agent = String(item?.agent ?? item?.source_instance_id ?? '').toLowerCase()
-  if (agent === 'codex' || agent.startsWith('codex-')) return 'codex'
-  if (agent === 'antigravity-desktop' || agent === 'agy' || agent.includes('antigravity')) return 'agy'
-  if (agent === 'claude' || agent.startsWith('claude-')) return 'claude'
-  if (includePersona && item?.assistant === true) return 'persona'
-  return null
-}
+export { classifySource } from './engines.mjs'
 
 export function folderName(cwd, fallback = '未分组') {
   if (typeof cwd !== 'string' || cwd.trim() === '') return fallback

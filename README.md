@@ -1,6 +1,6 @@
 # @iaggbond/dsh-persona-panel
 
-适用于 **DeepSeek Harness（DSH）桌面端** 的社区开源集成插件（`v0.13.0`），用于对接 **[nwverse/persona](https://github.com/nwverse/persona) 多端个人 AI 助手与 Agent 编排中枢**（而非单个工作区内的角色人设记忆卡）。
+适用于 **DeepSeek Harness（DSH）桌面端** 的社区开源集成插件（`v0.14.0`），用于对接 **[nwverse/persona](https://github.com/nwverse/persona) 多端个人 AI 助手与 Agent 编排中枢**（而非单个工作区内的角色人设记忆卡）。
 
 所有功能均以标准 DSH 插件（`manifestVersion: 1`）与零构建原生 ESM 方式实现，无需修改 DSH 或 Persona 源码。
 
@@ -8,6 +8,15 @@
 
 ## 功能特性
 
+- **全模块分层配置中心与可视化双语设置面板（v0.14.0 新增）**：
+  - 统一持久化配置 `~/.dsh/data/dsh-persona-panel/settings.json` 与 `/api/dsh-persona-panel/settings` 热更新路由；
+  - 严格四层确定性优先级合并：`进程环境变量 (DSH_PERSONA_* / PERSONA_URL) > Cordis pluginConfig > settings.json > 内置默认值`；
+  - 支持首页区块 `homeSections` 开关与上下排序、Persona 离线自动精简首页（仅本地模式）、嵌入式顶部导航 `routes` 增删与显隐、三档毛玻璃预设（`smoky` / `clear` / `solid`）、额度轮询间隔以及只增不减内置高敏黑名单的 `extraBlockedPatterns`；
+  - 首页与 Persona 面板顶部栏均提供轻量 **「⚙ 设置 / Settings」** 中英双语可视化抽屉，实时展示环境变量锁定状态并支持一键恢复默认。
+- **可扩展 `EngineRegistry` 与未知引擎自动发现（v0.14.0 新增）**：
+  - 内置 `dsh`、`persona`、`agy`、`codex`、`claude`、`pi`、`omp`、`cursor`、`trae` 引擎适配器；
+  - 导出 `createEngineRegistry` / `addEngineAdapter` / `eraseEngineAdapter` / `restoreEngineAdapter` / `listEngineAdapters` / `classifySource` 编程接口并支持在 `settings.json` 持久化自定义引擎；
+  - 遇到未知非空 `agent`（如 `opencode`、`amp`、`herdr`）且未被显式 `erase` 时自动归一化并分配柔和色盘颜色，统计看板动态分桶（`bySource` / `daily.tokensBySource` / `enginesMeta`）且 100% 兼容旧字段。
 - **原生毛玻璃指挥台首页**：接管 DSH 首页并提供深色烟熏毛玻璃（L0 ～ L3）视觉层次，整合「需要你拍板」、长任务实时看板、最近交付、双轨快速发起（Enter 直达 DSH 对话 / 主按钮派发 Persona 长任务）与系统健康指示器。
 - **可扩展弹性模型额度看板（v0.13.0 新增）**：
   - 首屏内置 **Google Antigravity**、**OpenAI Codex**、**DeepSeek API** 三大额度源，支持多时间窗进度条、重置/恢复倒计时与余额明细；
@@ -74,6 +83,52 @@ pnpm --dir ~/.dsh/profiles/desktop add "$(pwd)/iaggbond-dsh-persona-panel-<versi
 ```
 
 完成后完全退出 DeepSeek Harness 桌面端（macOS 按 `Cmd + Q`）并重新启动即可生效。
+
+## 统一分层配置中心与 `EngineRegistry`（v0.14.0）
+
+### 1. 四层确定性配置优先级
+
+插件通过 `src/server/settings.mjs` 统一管理所有行为、代理、预览安全边界与界面编排配置，合并优先级从高到低为：
+
+1. **进程环境变量**（`PERSONA_URL` / `DSH_PERSONA_*`，锁定后在设置面板展示「环境变量锁定」标识）
+2. **Cordis `apply(ctx, pluginConfig)`** 传入的 `pluginConfig`
+3. **本机持久化配置** `~/.dsh/data/dsh-persona-panel/settings.json`（可通过 `DSH_PERSONA_SETTINGS_FILE` 覆盖，或通过前端 **「⚙ 设置」** 抽屉热更新）
+4. **内置默认值**
+
+### 2. 可视化设置面板与 HTTP API
+
+点击首页或 Persona 面板右上角的 **「⚙ 设置 / Settings」** 即可可视化调整并保存到 `POST /api/dsh-persona-panel/settings`（同样支持 `GET` / `PUT` 与 `{ "action": "reset" }` 一键恢复默认）：
+- **基础行为与视觉**：`autoLanding`（启动默认打开首页）、`autoHidePersonaSectionsWhenOffline`（Persona 未运行时自动折叠空的 Persona 专属区块，仅保留发起栏、模型额度与统计）、`glassPreset`（`smoky` 烟熏 / `clear` 通透 / `solid` 沉稳）、`quotasRefreshIntervalMs`（`15000–3600000ms`）；
+- **首页区块编排（`homeSections`）**：自由开关与上移/下移 `quotas` / `needsYou` / `tasks` / `deliveries` / `analytics`；
+- **顶部导航路由（`routes`）**：显隐内置 Tab 或新增自定义 Persona 站内相对路径（严格校验必须以单个 `/` 开头且禁止 `//` 协议相对 URL）；
+- **上游与文件预览边界**：`personaUrl`、`allowRemote`、`allowedRoots`（禁止 `/` 与 `$HOME`）、`extraBlockedPatterns`（仅追加屏蔽规则，绝不削弱内置高敏黑名单）、`maxTextBytes`、`maxImageBytes`。
+
+### 3. `EngineRegistry` 引擎自动发现与扩展
+
+无需修改插件源码即可识别新 Agent 引擎：
+- **内置引擎**：`dsh`、`persona`、`agy`、`codex`、`claude`、`pi`、`omp`、`cursor`、`trae`；
+- **未知引擎自动发现**：遇到未登记的非空 `item.agent`（如 `opencode`、`amp`、`herdr`）且未被显式 `erase` 时，自动归一化 ID、生成首字母大写标签与确定性柔和色盘颜色，并动态聚合到侧栏筛选、会话徽章（`--engine-color`）与统计看板；
+- **编程接口**：
+
+```js
+import {
+  addEngineAdapter,
+  eraseEngineAdapter,
+  restoreEngineAdapter,
+  listEngineAdapters,
+  classifySource,
+} from '@iaggbond/dsh-persona-panel'
+
+addEngineAdapter({
+  id: 'opencode',
+  label: 'OpenCode',
+  color: '#6ee7b7',
+  matchPatterns: ['opencode', 'opencode-*'],
+})
+eraseEngineAdapter('trae')
+restoreEngineAdapter('trae')
+console.log(listEngineAdapters())
+```
 
 ## 自定义模型额度源（UI / 配置文件 / 编程接口）
 
@@ -157,6 +212,9 @@ curl -s http://127.0.0.1:18660/api/v1/health
 | `DSH_PERSONA_ALLOWED_ROOTS` | 额外允许右侧文件预览访问的白名单根目录（按系统路径分隔符 `:` / `;` 分隔） | 仅允许当前已知会话 `cwd` |
 | `DSH_PERSONA_ALLOW_REMOTE` | 设为 `1` 时允许 `PERSONA_URL` 指向非本机 loopback 上游 | 未开启（仅允许 loopback） |
 | `DSH_PERSONA_QUOTA_PROVIDERS_FILE` | 覆盖 `quota-providers.json` 的存储路径（主要用于测试或定制部署） | `~/.dsh/data/dsh-persona-panel/quota-providers.json` |
+| `DSH_PERSONA_SETTINGS_FILE` | 覆盖 `settings.json` 的存储路径（用于多配置或测试隔离） | `~/.dsh/data/dsh-persona-panel/settings.json` |
+| `DSH_PERSONA_GLASS_PRESET` | 强制毛玻璃视觉预设（`smoky` / `clear` / `solid`） | `smoky` |
+| `DSH_PERSONA_EXTRA_BLOCKED_PATTERNS` | 额外追加的文件预览屏蔽规则（逗号分隔或 JSON 数组，只增不减） | 空 |
 
 > 提示：若不希望启动时自动跳转到 Persona 主会话，可在前端 `localStorage` 中设置 `dsh-persona-panel:auto-landing` 为 `"0"`。
 

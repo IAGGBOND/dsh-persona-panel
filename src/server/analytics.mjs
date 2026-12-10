@@ -7,6 +7,12 @@ import {
 } from './constants.mjs'
 import { extractErrorCode, logWarn } from './logger.mjs'
 import { MAX_PLAUSIBLE_TPS, computeEffectiveTurnMetrics } from './telemetry.mjs'
+import {
+  LEGACY_SOURCE_IDS,
+  getEngineMeta,
+  listEngineAdapters,
+  normalizeDynamicEngineId,
+} from './engines.mjs'
 
 function localDateKey(ms) {
   const d = new Date(ms)
@@ -123,13 +129,20 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
     cutoffDate = localDateKey(cutoffMs)
   }
 
-  const bySource = {
-    dsh: { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 },
-    agy: { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 },
-    codex: { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 },
-    claude: { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 },
-    persona: { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 },
+  const engineRegistry = options.registry || null
+  const resolveEngineMeta = (id) => (engineRegistry ? engineRegistry.getEngineMeta(id) : getEngineMeta(id))
+
+  const bySource = {}
+  const ensureSource = (id) => {
+    if (!bySource[id]) {
+      bySource[id] = { turns: 0, outputTokens: 0, inputTokens: 0, cacheReadTokens: 0 }
+    }
+    return bySource[id]
   }
+  for (const legacyId of LEGACY_SOURCE_IDS) {
+    ensureSource(legacyId)
+  }
+
   const dailyMap = new Map()
   const ensureDay = (date) => {
     let row = dailyMap.get(date)
@@ -141,6 +154,7 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
         codexTokens: 0,
         claudeTokens: 0,
         personaTokens: 0,
+        tokensBySource: {},
         totalTokens: 0,
         totalTurns: 0,
       }
@@ -177,8 +191,10 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
   for (const rec of telemetryRecords) {
     const ts = Number(rec?.ts) || 0
     if (cutoffMs > 0 && ts < cutoffMs) continue
-    const src = ['agy', 'codex', 'claude', 'persona'].includes(rec?.source) ? rec.source : 'persona'
-    const model = typeof rec?.model === 'string' && rec.model.trim() ? rec.model.trim() : src.toUpperCase()
+    const rawSrc = typeof rec?.source === 'string' ? rec.source.trim().toLowerCase() : ''
+    const src = (rawSrc && rawSrc !== 'other' ? normalizeDynamicEngineId(rawSrc) : null) || 'persona'
+    const srcBucket = ensureSource(src)
+    const model = typeof rec?.model === 'string' && rec.model.trim() ? rec.model.trim() : resolveEngineMeta(src).label
     const deltaTokens = toPositiveInt(rec?.deltaTokens)
     const totalMs = toPositiveInt(rec?.totalMs)
     const decodeMs = toPositiveInt(rec?.decodeMs)
@@ -200,8 +216,8 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
     const tokPerSec = effective.tokPerSec
     const ctxPct = typeof rec?.contextPercent === 'number' && Number.isFinite(rec.contextPercent) ? rec.contextPercent : null
 
-    bySource[src].turns += 1
-    bySource[src].outputTokens += deltaTokens
+    srcBucket.turns += 1
+    srcBucket.outputTokens += deltaTokens
 
     const m = ensureModel(src, model)
     m.turns += 1
@@ -221,10 +237,12 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
       const day = ensureDay(localDateKey(ts))
       day.totalTurns += 1
       day.totalTokens += deltaTokens
-      if (src === 'agy') day.agyTokens += deltaTokens
+      day.tokensBySource[src] = (day.tokensBySource[src] || 0) + deltaTokens
+      if (src === 'dsh') day.dshTokens += deltaTokens
+      else if (src === 'agy') day.agyTokens += deltaTokens
       else if (src === 'codex') day.codexTokens += deltaTokens
       else if (src === 'claude') day.claudeTokens += deltaTokens
-      else day.personaTokens += deltaTokens
+      else if (src === 'persona') day.personaTokens += deltaTokens
     }
 
     recentTurns.push({
@@ -268,6 +286,7 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
         const day = ensureDay(dateStr)
         day.totalTurns += turns
         day.dshTokens += outTok
+        day.tokensBySource.dsh = (day.tokensBySource.dsh || 0) + outTok
         day.totalTokens += outTok
       }
     }
@@ -316,18 +335,30 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
     .sort((a, b) => b.turns - a.turns || b.totalOutputTokens - a.totalOutputTokens)
 
   const sortedAllTtft = [...allTtfts].sort((a, b) => a - b)
-  const totalTurns =
-    bySource.dsh.turns +
-    bySource.agy.turns +
-    bySource.codex.turns +
-    bySource.claude.turns +
-    bySource.persona.turns
-  const totalOutputTokens =
-    bySource.dsh.outputTokens +
-    bySource.agy.outputTokens +
-    bySource.codex.outputTokens +
-    bySource.claude.outputTokens +
-    bySource.persona.outputTokens
+  let totalTurns = 0
+  let totalOutputTokens = 0
+  for (const bucket of Object.values(bySource)) {
+    totalTurns += bucket.turns
+    totalOutputTokens += bucket.outputTokens
+  }
+
+  const enginesMeta = {}
+  const activeList = engineRegistry ? engineRegistry.listEngineAdapters().activeEngines : listEngineAdapters().activeEngines
+  for (const eng of activeList) {
+    enginesMeta[eng.id] = {
+      id: eng.id,
+      label: eng.label,
+      color: eng.color,
+      builtin: Boolean(eng.builtin),
+      custom: Boolean(eng.custom),
+      discovered: false,
+    }
+  }
+  for (const srcId of Object.keys(bySource)) {
+    if (!enginesMeta[srcId]) {
+      enginesMeta[srcId] = resolveEngineMeta(srcId)
+    }
+  }
 
   const daily = Array.from(dailyMap.values())
     .sort((a, b) => a.date.localeCompare(b.date))
@@ -338,6 +369,7 @@ export async function buildCrossEngineAnalytics(range = '7d', options = {}) {
     ok: true,
     range: normalizedRange,
     generatedAt: now,
+    enginesMeta,
     summary: {
       totalTurns,
       totalOutputTokens,

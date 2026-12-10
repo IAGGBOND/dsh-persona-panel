@@ -31,8 +31,8 @@ const DSH_APP_BOOT_ENTRY = '/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node
 test('v0.13.0: package.json 改名 @iaggbond/dsh-persona-panel@0.13.0、双语 locale 与 DSH readPluginMeta 实测通过', async () => {
   const pkg = JSON.parse(await readFile(path.join(ROOT_DIR, 'package.json'), 'utf8'))
   assert.equal(pkg.name, '@iaggbond/dsh-persona-panel')
-  assert.equal(pkg.version, '0.13.0')
-  assert.equal(PLUGIN_VERSION, '0.13.0')
+  assert.equal(pkg.version, PLUGIN_VERSION)
+  assert.match(PLUGIN_VERSION, /^\d+\.\d+\.\d+$/)
   assert.deepEqual(pkg.publishConfig, { access: 'public' })
   assert.equal(pkg.author, 'IAGGBOND')
   assert.equal(pkg.homepage, 'https://github.com/IAGGBOND/dsh-persona-panel#readme')

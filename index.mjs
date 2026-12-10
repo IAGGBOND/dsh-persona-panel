@@ -13,10 +13,45 @@ import {
   QUOTA_PROVIDERS_FILE,
   QUOTA_PROVIDERS_PATH,
   SESSIONS_PATH,
+  SETTINGS_FILE,
+  SETTINGS_PATH,
   TELEMETRY_PATH,
   classifySource,
   folderName,
 } from './src/server/constants.mjs'
+import {
+  BUILTIN_ENGINES,
+  LEGACY_SOURCE_IDS,
+  addEngineAdapter,
+  createEngineRegistry,
+  eraseEngineAdapter,
+  getEngineMeta,
+  listEngineAdapters,
+  normalizeDynamicEngineId,
+  pickDeterministicColor,
+  resetDefaultEngineRegistry,
+  restoreEngineAdapter,
+  syncEngineRegistryFromSettings,
+  validateCustomEngine,
+} from './src/server/engines.mjs'
+import {
+  DEFAULT_HOME_SECTIONS,
+  DEFAULT_ROUTES,
+  DEFAULT_SETTINGS,
+  GLASS_PRESETS,
+  clearSettingsCache,
+  getEffectiveSettings,
+  getEffectiveSettingsState,
+  getEffectiveSettingsSync,
+  getPluginConfig,
+  handleSettingsMutation,
+  loadPersistedSettings,
+  mergeSettingsLayers,
+  savePersistedSettings,
+  setPluginConfig,
+  validateRoutePath,
+  validateSettingsPatch,
+} from './src/server/settings.mjs'
 import {
   formatHostHeader,
   isLoopbackHost,
@@ -34,9 +69,13 @@ import {
 } from './src/server/config.mjs'
 import {
   GLASS_THEME_INJECT,
+  GLASS_THEME_PRESETS,
   GLASS_THEME_VARS,
   buildDarkBootScript,
+  buildGlassThemeInject,
+  getGlassThemeVars,
   injectGlassThemeHtml,
+  normalizeGlassPreset,
 } from './src/server/boot-inject.mjs'
 import {
   MAX_PLAUSIBLE_TPS,
@@ -103,9 +142,40 @@ export {
   QUOTAS_PATH,
   QUOTA_PROVIDERS_FILE,
   QUOTA_PROVIDERS_PATH,
+  SETTINGS_FILE,
+  SETTINGS_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
   classifySource,
   folderName,
+  BUILTIN_ENGINES,
+  LEGACY_SOURCE_IDS,
+  createEngineRegistry,
+  addEngineAdapter,
+  eraseEngineAdapter,
+  restoreEngineAdapter,
+  listEngineAdapters,
+  getEngineMeta,
+  syncEngineRegistryFromSettings,
+  resetDefaultEngineRegistry,
+  normalizeDynamicEngineId,
+  pickDeterministicColor,
+  validateCustomEngine,
+  DEFAULT_SETTINGS,
+  DEFAULT_HOME_SECTIONS,
+  DEFAULT_ROUTES,
+  GLASS_PRESETS,
+  clearSettingsCache,
+  setPluginConfig,
+  getPluginConfig,
+  loadPersistedSettings,
+  savePersistedSettings,
+  mergeSettingsLayers,
+  getEffectiveSettings,
+  getEffectiveSettingsSync,
+  getEffectiveSettingsState,
+  handleSettingsMutation,
+  validateSettingsPatch,
+  validateRoutePath,
   normalizeHttpOrigin,
   isLoopbackHost,
   formatHostHeader,
@@ -116,7 +186,11 @@ export {
   clearPersonaConfigCache,
   readLocalPersonaConfig,
   GLASS_THEME_VARS,
+  GLASS_THEME_PRESETS,
   GLASS_THEME_INJECT,
+  getGlassThemeVars,
+  buildGlassThemeInject,
+  normalizeGlassPreset,
   buildDarkBootScript,
   injectGlassThemeHtml,
   extractSendTarget,
@@ -156,7 +230,9 @@ export {
   serveLocalFile,
 }
 
-export function apply(ctx) {
+export function apply(ctx, pluginConfig = {}) {
+  setPluginConfig(pluginConfig)
+  syncEngineRegistryFromSettings(getEffectiveSettingsSync())
   const tracker = createTelemetryTracker()
   const proxy = startGlassProxy(tracker)
   ctx.effect(() => () => {
@@ -499,6 +575,64 @@ export function apply(ctx) {
           },
         }),
       'dsh-persona-panel: quota providers route',
+    )
+
+    scoped.effect(
+      () =>
+        register.call(connection.fetch, {
+          path: SETTINGS_PATH,
+          methods: ['GET', 'POST', 'PUT'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            if (request.method === 'GET') {
+              const readCheck = validateReadRequest(request)
+              if (!readCheck.ok) {
+                return Response.json(
+                  { ok: false, error: readCheck.error },
+                  { status: readCheck.status, headers: { 'cache-control': 'no-store' } },
+                )
+              }
+              const data = await getEffectiveSettingsState()
+              return Response.json(data, { headers: { 'cache-control': 'no-store' } })
+            }
+
+            const writeCheck = validateWriteRequest(request)
+            if (!writeCheck.ok) {
+              return Response.json(
+                { ok: false, error: writeCheck.error },
+                { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+
+            let body = null
+            try {
+              body = await request.json()
+            } catch (err) {
+              logWarn('route.settings', 'Rejected malformed JSON body on settings route', {
+                route: SETTINGS_PATH,
+                code: extractErrorCode(err),
+              })
+              return Response.json(
+                { ok: false, error: '无效的 JSON 请求体' },
+                { status: 400, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+
+            const result = await handleSettingsMutation(body || {}, {
+              onChange: () => {
+                clearPersonaConfigCache()
+                clearAttentionCache()
+                clearAnalyticsCache()
+                clearQuotasCache()
+              },
+            })
+            return Response.json(result, {
+              status: result.status || (result.ok ? 200 : 400),
+              headers: { 'cache-control': 'no-store' },
+            })
+          },
+        }),
+      'dsh-persona-panel: settings route',
     )
 
     scoped.effect(

@@ -1,47 +1,102 @@
 import { normalizeParentOrigin } from './security.mjs'
 import { PROXY_AUTH_PLACEHOLDER_TOKEN } from './constants.mjs'
+import { GLASS_PRESETS, getEffectiveSettingsSync } from './settings.mjs'
+
+export const GLASS_THEME_PRESETS = Object.freeze({
+  smoky: Object.freeze({
+    surface: 'rgba(18, 20, 26, 0.36)',
+    inset: 'rgba(14, 16, 22, 0.28)',
+    field: 'rgba(18, 20, 26, 0.56)',
+    sidebarGroupBg: 'rgba(16, 18, 24, 0.3)',
+    stripeBg: 'rgba(18, 20, 26, 0.34)',
+    l1Blur: 'blur(16px) saturate(135%)',
+    l2Bg: 'rgba(15, 17, 23, 0.74)',
+    l2Blur: 'blur(20px) saturate(140%)',
+    dockBg: 'rgba(15, 17, 23, 0.78)',
+    l3Surface: 'rgba(20, 22, 29, 0.92)',
+    l3Inset: 'rgba(28, 31, 40, 0.88)',
+    l3Field: 'rgba(28, 31, 40, 0.92)',
+    l3Blur: 'blur(24px) saturate(150%)',
+  }),
+  clear: Object.freeze({
+    surface: 'rgba(18, 20, 26, 0.22)',
+    inset: 'rgba(14, 16, 22, 0.16)',
+    field: 'rgba(18, 20, 26, 0.42)',
+    sidebarGroupBg: 'rgba(16, 18, 24, 0.18)',
+    stripeBg: 'rgba(18, 20, 26, 0.20)',
+    l1Blur: 'blur(10px) saturate(125%)',
+    l2Bg: 'rgba(15, 17, 23, 0.56)',
+    l2Blur: 'blur(14px) saturate(130%)',
+    dockBg: 'rgba(15, 17, 23, 0.62)',
+    l3Surface: 'rgba(20, 22, 29, 0.84)',
+    l3Inset: 'rgba(28, 31, 40, 0.78)',
+    l3Field: 'rgba(28, 31, 40, 0.84)',
+    l3Blur: 'blur(18px) saturate(140%)',
+  }),
+  solid: Object.freeze({
+    surface: 'rgba(18, 20, 26, 0.76)',
+    inset: 'rgba(14, 16, 22, 0.68)',
+    field: 'rgba(18, 20, 26, 0.84)',
+    sidebarGroupBg: 'rgba(16, 18, 24, 0.72)',
+    stripeBg: 'rgba(18, 20, 26, 0.74)',
+    l1Blur: 'blur(24px) saturate(145%)',
+    l2Bg: 'rgba(15, 17, 23, 0.92)',
+    l2Blur: 'blur(26px) saturate(145%)',
+    dockBg: 'rgba(15, 17, 23, 0.94)',
+    l3Surface: 'rgba(20, 22, 29, 0.96)',
+    l3Inset: 'rgba(28, 31, 40, 0.94)',
+    l3Field: 'rgba(28, 31, 40, 0.96)',
+    l3Blur: 'blur(28px) saturate(155%)',
+  }),
+})
+
+export function normalizeGlassPreset(preset) {
+  const clean = typeof preset === 'string' ? preset.trim().toLowerCase() : ''
+  return GLASS_PRESETS.includes(clean) ? clean : 'smoky'
+}
+
+export function getGlassThemeVars(preset = 'smoky') {
+  const p = GLASS_THEME_PRESETS[normalizeGlassPreset(preset)]
+  return Object.freeze([
+    ['color-scheme', 'dark'],
+    ['--page', 'transparent'],
+    ['--canvas', 'transparent'],
+    ['--tone-page', 'transparent'],
+    ['--tone-canvas', 'transparent'],
+    ['--startup-light-canvas', 'transparent'],
+    ['--startup-dark-canvas', 'transparent'],
+    ['--surface', p.surface],
+    ['--inset', p.inset],
+    ['--field', p.field],
+    ['--hover', 'rgba(255, 255, 255, 0.08)'],
+    ['--hover-2', 'rgba(255, 255, 255, 0.13)'],
+    ['--line', 'rgba(255, 255, 255, 0.11)'],
+    ['--line-strong', 'rgba(255, 255, 255, 0.18)'],
+    ['--sidebar-group-bg', p.sidebarGroupBg],
+    ['--stripe-bg', p.stripeBg],
+    ['--ink', 'rgba(241, 243, 247, 0.94)'],
+    ['--ink-2', 'rgba(224, 229, 238, 0.78)'],
+    ['--ink-3', 'rgba(206, 213, 226, 0.6)'],
+    ['--assistant-dock-open-max', 'min(74vh, 680px)'],
+    ['--assistant-dock-verify-preview-max', 'min(78vh, 740px)'],
+  ])
+}
 
 // Single source of truth for L0/L1 glass theme variables shared by both boot script and injected stylesheet
-export const GLASS_THEME_VARS = Object.freeze([
-  ['color-scheme', 'dark'],
-  ['--page', 'transparent'],
-  ['--canvas', 'transparent'],
-  ['--tone-page', 'transparent'],
-  ['--tone-canvas', 'transparent'],
-  ['--startup-light-canvas', 'transparent'],
-  ['--startup-dark-canvas', 'transparent'],
-  ['--surface', 'rgba(18, 20, 26, 0.36)'],
-  ['--inset', 'rgba(14, 16, 22, 0.28)'],
-  ['--field', 'rgba(18, 20, 26, 0.56)'],
-  ['--hover', 'rgba(255, 255, 255, 0.08)'],
-  ['--hover-2', 'rgba(255, 255, 255, 0.13)'],
-  ['--line', 'rgba(255, 255, 255, 0.11)'],
-  ['--line-strong', 'rgba(255, 255, 255, 0.18)'],
-  ['--sidebar-group-bg', 'rgba(16, 18, 24, 0.3)'],
-  ['--stripe-bg', 'rgba(18, 20, 26, 0.34)'],
-  ['--ink', 'rgba(241, 243, 247, 0.94)'],
-  ['--ink-2', 'rgba(224, 229, 238, 0.78)'],
-  ['--ink-3', 'rgba(206, 213, 226, 0.6)'],
-  ['--assistant-dock-open-max', 'min(74vh, 680px)'],
-  ['--assistant-dock-verify-preview-max', 'min(78vh, 740px)'],
-])
+export const GLASS_THEME_VARS = getGlassThemeVars('smoky')
 
-const BOOT_STYLE_VARS = [
-  ['background', 'transparent'],
-  ['background-color', 'transparent'],
-  ...GLASS_THEME_VARS,
-]
-
-const GLASS_ROOT_DECLS = GLASS_THEME_VARS
-  .map(([prop, value]) => `  ${prop}: ${value} !important;`)
-  .join('\n')
-
-export const GLASS_THEME_INJECT = `<style id="dsh-persona-glass-theme">
+export function buildGlassThemeInject(preset = 'smoky') {
+  const normalized = normalizeGlassPreset(preset)
+  const p = GLASS_THEME_PRESETS[normalized]
+  const rootDecls = getGlassThemeVars(normalized)
+    .map(([prop, value]) => `  ${prop}: ${value} !important;`)
+    .join('\n')
+  return `<style id="dsh-persona-glass-theme" data-glass-preset="${normalized}">
 :root,
 :root.dark,
 html.dark,
 :root.dark[data-surface-style="liquid-glass"] {
-${GLASS_ROOT_DECLS}
+${rootDecls}
 }
 /* L0: pure transparent canvas */
 html,
@@ -67,8 +122,8 @@ nav,
 .bg-surface,
 [class*="bg-[var(--surface)]"],
 [class*="bg-[var(--sidebar-group-bg)]"] {
-  backdrop-filter: blur(16px) saturate(135%);
-  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: ${p.l1Blur};
+  -webkit-backdrop-filter: ${p.l1Blur};
 }
 /* Anti-double-blur: nested cards inside a frosted container drop inner blur to prevent double-glass seams */
 :is(aside, .bg-surface, [role="dialog"], [role="menu"], [role="listbox"], .shadow-overlay, .p-frosted-panel) :is(.bg-surface, [data-surface], [class*="bg-[var(--surface)]"]) {
@@ -81,9 +136,9 @@ header,
 .prose-j pre,
 .code-block,
 [data-code-block] {
-  background-color: rgba(15, 17, 23, 0.74) !important;
-  backdrop-filter: blur(20px) saturate(140%) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(140%) !important;
+  background-color: ${p.l2Bg} !important;
+  backdrop-filter: ${p.l2Blur} !important;
+  -webkit-backdrop-filter: ${p.l2Blur} !important;
 }
 /* Keep [data-chat-dock] free of backdrop-filter so position:fixed popovers/menus inside it are never trapped by a containing block */
 [data-chat-dock] {
@@ -98,7 +153,7 @@ header,
 /* Apply L2 smoked glass individually to the composer box and open drawer cards inside the dock */
 [data-chat-dock] > :not([data-chat-dock-above]),
 [data-chat-dock-above] > * {
-  background-color: rgba(15, 17, 23, 0.78) !important;
+  background-color: ${p.dockBg} !important;
   border-radius: 14px;
 }
 [data-chat-dock-above] {
@@ -125,12 +180,12 @@ header,
 [role="listbox"],
 .shadow-overlay,
 .p-frosted-panel {
-  --surface: rgba(20, 22, 29, 0.92) !important;
-  --inset: rgba(28, 31, 40, 0.88) !important;
-  --field: rgba(28, 31, 40, 0.92) !important;
-  background-color: rgba(20, 22, 29, 0.92) !important;
-  backdrop-filter: blur(24px) saturate(150%) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(150%) !important;
+  --surface: ${p.l3Surface} !important;
+  --inset: ${p.l3Inset} !important;
+  --field: ${p.l3Field} !important;
+  background-color: ${p.l3Surface} !important;
+  backdrop-filter: ${p.l3Blur} !important;
+  -webkit-backdrop-filter: ${p.l3Blur} !important;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 48px rgba(0, 0, 0, 0.56) !important;
 }
 html[data-dsh-hide-sidebar="1"] [data-sidebar-column],
@@ -155,14 +210,29 @@ html[data-dsh-hide-sidebar="1"] header button[aria-label*="sidebar" i] {
   display: none !important;
 }
 </style>`
+}
 
-export function buildDarkBootScript(parentOrigin = '') {
+export const GLASS_THEME_INJECT = buildGlassThemeInject('smoky')
+
+export function buildDarkBootScript(parentOrigin = '', options = {}) {
   const safeOrigin = normalizeParentOrigin(parentOrigin)
-  const serializedVars = JSON.stringify(BOOT_STYLE_VARS)
+  const preset = normalizeGlassPreset(
+    options?.glassPreset !== undefined
+      ? options.glassPreset
+      : getEffectiveSettingsSync({ env: options?.env, settingsFile: options?.settingsFile }).glassPreset,
+  )
+  const bootStyleVars = [
+    ['background', 'transparent'],
+    ['background-color', 'transparent'],
+    ...getGlassThemeVars(preset),
+  ]
+  const serializedVars = JSON.stringify(bootStyleVars)
   const serializedPlaceholder = JSON.stringify(PROXY_AUTH_PLACEHOLDER_TOKEN)
+  const serializedPreset = JSON.stringify(preset)
   const scriptBody = `(function(){try{
 var TARGET_ORIGIN=${JSON.stringify(safeOrigin)};
 var PLACEHOLDER_TOKEN=${serializedPlaceholder};
+var GLASS_PRESET=${serializedPreset};
 function postToParent(msg){if(!TARGET_ORIGIN||!window.parent||window.parent===window)return false;try{window.parent.postMessage(msg,TARGET_ORIGIN);return true;}catch{return false;}}
 try{
   var existingToken=String(localStorage.getItem("persona.token")||"").trim();
@@ -188,10 +258,12 @@ d.classList.add("dark");
 delete d.dataset.surfaceStyle;
 delete d.dataset.desktopGlass;
 d.dataset.dshHideSidebar="1";
+d.dataset.dshGlassPreset=GLASS_PRESET;
 function applyGlassVars(){var s=d.style;var vars=${serializedVars};for(var i=0;i<vars.length;i++)s.setProperty(vars[i][0],vars[i][1],"important");}
 applyGlassVars();
 function currentRouteInfo(){var p=location.pathname||"/";var q=location.search||"";return{pathname:p,search:q,path:p+q};}
-function syncSidebar(){d.dataset.dshHideSidebar="1";var info=currentRouteInfo();postToParent({type:"dsh-persona-route",pathname:info.pathname,search:info.search,path:info.path});}
+function syncSidebar(){d.dataset.dshHideSidebar="1";
+d.dataset.dshGlassPreset=GLASS_PRESET;var info=currentRouteInfo();postToParent({type:"dsh-persona-route",pathname:info.pathname,search:info.search,path:info.path});}
 function notifyReady(){var info=currentRouteInfo();postToParent({type:"dsh-persona-ready",pathname:info.pathname,search:info.search,path:info.path});}
 syncSidebar();
 notifyReady();
@@ -306,8 +378,14 @@ document.addEventListener("click",function(ev){
   return `<script>${scriptBody.replace(/\n\s*/g, '')}</script>`
 }
 
-export function injectGlassThemeHtml(rawHtml, parentOrigin = '') {
-  const darkBootScript = buildDarkBootScript(parentOrigin)
+export function injectGlassThemeHtml(rawHtml, parentOrigin = '', options = {}) {
+  const preset = normalizeGlassPreset(
+    options?.glassPreset !== undefined
+      ? options.glassPreset
+      : getEffectiveSettingsSync({ env: options?.env, settingsFile: options?.settingsFile }).glassPreset,
+  )
+  const darkBootScript = buildDarkBootScript(parentOrigin, { ...options, glassPreset: preset })
+  const glassThemeInject = buildGlassThemeInject(preset)
   let html = String(rawHtml ?? '')
   html = html.replace(
     /<meta\s+name="color-scheme"\s+content="[^"]*"\s*\/?>/i,
@@ -321,10 +399,10 @@ export function injectGlassThemeHtml(rawHtml, parentOrigin = '') {
   if (/<\/head>/i.test(html)) {
     html = html.replace(
       /<\/head>/i,
-      (match) => `${injectedBoot ? '' : `${darkBootScript}\n`}${GLASS_THEME_INJECT}\n${match}`,
+      (match) => `${injectedBoot ? '' : `${darkBootScript}\n`}${glassThemeInject}\n${match}`,
     )
   } else {
-    html = `${injectedBoot ? '' : `${darkBootScript}\n`}${GLASS_THEME_INJECT}\n${html}`
+    html = `${injectedBoot ? '' : `${darkBootScript}\n`}${glassThemeInject}\n${html}`
   }
   return html
 }

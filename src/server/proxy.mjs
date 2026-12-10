@@ -19,6 +19,7 @@ import {
   normalizeParentOrigin,
 } from './security.mjs'
 import { readLocalPersonaConfig } from './config.mjs'
+import { getEffectiveSettingsSync } from './settings.mjs'
 import { injectGlassThemeHtml } from './boot-inject.mjs'
 import { extractSendTarget } from './telemetry.mjs'
 import { extractErrorCode, logWarn } from './logger.mjs'
@@ -53,13 +54,16 @@ export function startGlassProxy(tracker = null, options = {}) {
     ? options.wsIdleTimeoutMs
     : DEFAULT_PROXY_WS_IDLE_TIMEOUT_MS
   const env = options.env || process.env
+  const initialSettings = getEffectiveSettingsSync({ env, settingsFile: options.settingsFile })
   const envPort = Number(env?.DSH_PERSONA_PROXY_PORT)
   const preferredPort = typeof options.preferredPort === 'number' && Number.isInteger(options.preferredPort) && options.preferredPort >= 0
     ? options.preferredPort
-    : (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535 ? envPort : DEFAULT_PROXY_PORT)
+    : (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535 ? envPort : (initialSettings.proxyPort || DEFAULT_PROXY_PORT))
   const maxPort = typeof options.maxPort === 'number' && Number.isInteger(options.maxPort) && options.maxPort >= preferredPort
     ? options.maxPort
-    : (preferredPort === DEFAULT_PROXY_PORT ? DEFAULT_PROXY_PORT_MAX : Math.min(65535, preferredPort + 19))
+    : (preferredPort === (initialSettings.proxyPort || DEFAULT_PROXY_PORT)
+      ? Math.max(preferredPort, initialSettings.proxyPortMax || DEFAULT_PROXY_PORT_MAX)
+      : Math.min(65535, preferredPort + 19))
 
   const allowedParentOrigins = new Set()
   const activeUpgradeSockets = new Set()
@@ -239,7 +243,8 @@ export function startGlassProxy(tracker = null, options = {}) {
           }
           const parentOrigin = resolveParentOriginForRequest(req)
           const rawHtml = Buffer.concat(chunks).toString('utf8')
-          const html = injectGlassThemeHtml(rawHtml, parentOrigin)
+          const currentPreset = getEffectiveSettingsSync({ env, settingsFile: options.settingsFile }).glassPreset
+          const html = injectGlassThemeHtml(rawHtml, parentOrigin, { glassPreset: currentPreset })
           const body = Buffer.from(html, 'utf8')
           const outHeaders = { ...proxyRes.headers }
           delete outHeaders['content-encoding']

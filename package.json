@@ -1,6 +1,6 @@
 {
   "name": "@iaggbond/dsh-persona-panel",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "DeepSeek Harness 桌面端 Persona（nwverse/persona）集成插件：原生毛玻璃指挥台首页、可扩展弹性模型额度看板、统一侧栏与归档、右侧文件预览、单轮性能条与跨引擎统计。",
   "author": "IAGGBOND",
   "homepage": "https://github.com/IAGGBOND/dsh-persona-panel#readme",

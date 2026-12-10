@@ -3,6 +3,7 @@ import {
   classifySource,
   folderName,
 } from './constants.mjs'
+import { getEngineMeta, listEngineAdapters } from './engines.mjs'
 import { readLocalPersonaConfig } from './config.mjs'
 import { extractErrorCode, logWarn } from './logger.mjs'
 
@@ -36,16 +37,17 @@ export async function fetchRawPersonaSessions(options = {}) {
   }
 }
 
-export function normalizeExternalItem(item, archived = false) {
+export function normalizeExternalItem(item, archived = false, options = {}) {
   const rawTitle = typeof item?.title === 'string' ? item.title.trim() : ''
   const isAssistant = item?.assistant === true
-  let source = classifySource(item, { includePersona: false })
+  let source = classifySource(item, { includePersona: false, registry: options.registry })
   if (source === null && isAssistant) {
     const sid = String(item?.session_id ?? '').toLowerCase()
     if (sid.startsWith('agy-') || sid.startsWith('desktop-agy-')) source = 'agy'
     else source = 'codex'
   }
   if (source === null) return null
+  const meta = options.registry ? options.registry.getEngineMeta(source) : getEngineMeta(source)
   const machineId = typeof item?.machine_id === 'string' && item.machine_id ? item.machine_id : DEFAULT_MACHINE_ID
   const sessionId = typeof item?.session_id === 'string' ? item.session_id : ''
   if (!sessionId) return null
@@ -60,6 +62,8 @@ export function normalizeExternalItem(item, archived = false) {
     id: sessionId,
     machineId,
     source,
+    sourceLabel: meta.label,
+    sourceColor: meta.color,
     assistant: isAssistant,
     title: rawTitle || sessionId.slice(0, 20),
     cwd,
@@ -182,10 +186,27 @@ export async function readExternalSessions(tracker = null, options = {}) {
     archivedSessions.sort((a, b) => b.updatedAt - a.updatedAt)
   }
   sessions.sort((a, b) => b.updatedAt - a.updatedAt)
+  const enginesMeta = {}
+  for (const eng of listEngineAdapters().activeEngines) {
+    enginesMeta[eng.id] = {
+      id: eng.id,
+      label: eng.label,
+      color: eng.color,
+      builtin: Boolean(eng.builtin),
+      custom: Boolean(eng.custom),
+      discovered: false,
+    }
+  }
+  for (const s of [...sessions, ...archivedSessions]) {
+    if (s.source && !enginesMeta[s.source]) {
+      enginesMeta[s.source] = getEngineMeta(s.source)
+    }
+  }
   return {
     sessions,
     archivedSessions,
     archivedLoaded: includeArchived,
+    enginesMeta,
     mainWorking,
     authenticated: true,
     online: true,

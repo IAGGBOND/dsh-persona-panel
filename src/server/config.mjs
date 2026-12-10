@@ -7,6 +7,7 @@ import {
   PERSONA_HUB_CONFIG,
 } from './constants.mjs'
 import { formatHostHeader, parsePersonaUrl } from './security.mjs'
+import { getEffectiveSettingsSync } from './settings.mjs'
 import { extractErrorCode, logWarn } from './logger.mjs'
 
 function parseListenAddress(listen) {
@@ -87,9 +88,18 @@ export async function readLocalPersonaConfig(options = {}) {
     }
   }
 
+  const effectiveSettings = options.settings || getEffectiveSettingsSync({
+    env,
+    settingsFile: options.settingsFile,
+    pluginConfig: options.pluginConfig,
+  })
   const envUrl = typeof env.PERSONA_URL === 'string' ? env.PERSONA_URL.trim() : ''
-  if (envUrl) {
-    const parsed = parsePersonaUrl(envUrl, { allowRemote: env.DSH_PERSONA_ALLOW_REMOTE === '1' })
+  const targetUrl = envUrl || (typeof effectiveSettings.personaUrl === 'string' ? effectiveSettings.personaUrl.trim() : '')
+  const allowRemote = env.DSH_PERSONA_ALLOW_REMOTE !== undefined
+    ? (env.DSH_PERSONA_ALLOW_REMOTE === '1' || String(env.DSH_PERSONA_ALLOW_REMOTE).trim().toLowerCase() === 'true')
+    : Boolean(effectiveSettings.allowRemote)
+  if (targetUrl) {
+    const parsed = parsePersonaUrl(targetUrl, { allowRemote })
     if (parsed.ok) {
       protocol = parsed.protocol
       host = parsed.host

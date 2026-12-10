@@ -9,6 +9,7 @@ import {
   MAX_IMAGE_BYTES,
   MAX_TEXT_BYTES,
 } from './constants.mjs'
+import { getEffectiveSettingsSync } from './settings.mjs'
 import { extractErrorCode, logWarn } from './logger.mjs'
 
 const DEFAULT_CASE_INSENSITIVE = process.platform === 'darwin' || process.platform === 'win32'
@@ -65,6 +66,27 @@ const SENSITIVE_HOME_FILES = [
 ]
 const SENSITIVE_BASENAME_RE = /^(?:\.env(?:\..+)?|\.envrc|\.zsh_history|\.bash_history|\.git-credentials|id_rsa(?:\.pub)?|id_ecdsa(?:\.pub)?|id_ed25519(?:\.pub)?|id_dsa(?:\.pub)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx)$/i
 
+function matchesExtraBlockedPattern(resolvedPath, baseName, patterns, caseInsensitive = DEFAULT_CASE_INSENSITIVE) {
+  if (!Array.isArray(patterns) || patterns.length === 0) return false
+  const slashPath = resolvedPath.replace(/\\/g, '/')
+  const cmpPath = caseInsensitive ? slashPath.toLowerCase() : slashPath
+  const cmpBase = caseInsensitive ? baseName.toLowerCase() : baseName
+  for (const raw of patterns) {
+    if (typeof raw !== 'string') continue
+    const pat = raw.trim().replace(/\\/g, '/')
+    if (!pat) continue
+    const cmpPat = caseInsensitive ? pat.toLowerCase() : pat
+    if (cmpPat.includes('*')) {
+      const escaped = cmpPat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
+      const re = new RegExp(`^${escaped}$`, caseInsensitive ? 'i' : '')
+      if (re.test(cmpBase) || re.test(cmpPath)) return true
+    } else {
+      if (cmpBase === cmpPat || cmpPath.includes(cmpPat)) return true
+    }
+  }
+  return false
+}
+
 export function isSensitivePath(targetPath, options = {}) {
   if (typeof targetPath !== 'string' || !targetPath) return true
   const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
@@ -83,6 +105,10 @@ export function isSensitivePath(targetPath, options = {}) {
   }
   const base = path.basename(resolved)
   if (SENSITIVE_BASENAME_RE.test(base)) return true
+  const extraPatterns = Array.isArray(options.extraBlockedPatterns)
+    ? options.extraBlockedPatterns
+    : getEffectiveSettingsSync({ env: options.env, settingsFile: options.settingsFile }).extraBlockedPatterns
+  if (matchesExtraBlockedPattern(resolved, base, extraPatterns, caseInsensitive)) return true
   return false
 }
 
@@ -221,7 +247,21 @@ export async function serveLocalFile(request, options = {}) {
 
   const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
   const homeDir = options.homeDir || homedir()
-  const checkOpts = { caseInsensitive, homeDir }
+  const effectiveSettings = options.settings || getEffectiveSettingsSync({
+    env: options.env || process.env,
+    settingsFile: options.settingsFile,
+    homeDir,
+  })
+  const extraBlockedPatterns = Array.isArray(options.extraBlockedPatterns)
+    ? options.extraBlockedPatterns
+    : effectiveSettings.extraBlockedPatterns
+  const maxTextBytes = typeof options.maxTextBytes === 'number' && options.maxTextBytes > 0
+    ? options.maxTextBytes
+    : (effectiveSettings.maxTextBytes || MAX_TEXT_BYTES)
+  const maxImageBytes = typeof options.maxImageBytes === 'number' && options.maxImageBytes > 0
+    ? options.maxImageBytes
+    : (effectiveSettings.maxImageBytes || MAX_IMAGE_BYTES)
+  const checkOpts = { caseInsensitive, homeDir, extraBlockedPatterns }
 
   const rawRoots = []
   if (Array.isArray(options.allowedRoots)) {
@@ -230,6 +270,9 @@ export async function serveLocalFile(request, options = {}) {
     if (typeof options.getAllowedRoots === 'function') {
       const dynamicRoots = await options.getAllowedRoots()
       if (Array.isArray(dynamicRoots)) rawRoots.push(...dynamicRoots)
+    }
+    if (Array.isArray(effectiveSettings.allowedRoots)) {
+      rawRoots.push(...effectiveSettings.allowedRoots)
     }
     rawRoots.push(...parseConfiguredAllowedRoots(options.env || process.env))
   }
@@ -378,8 +421,8 @@ export async function serveLocalFile(request, options = {}) {
   const ext = path.extname(realTarget).toLowerCase()
   const imageMime = IMAGE_MIME.get(ext)
   if (imageMime) {
-    if (info.size > MAX_IMAGE_BYTES) {
-      return Response.json({ ok: false, path: realTarget, error: '图片超过 10 MB 预览上限' }, { status: 413 })
+    if (info.size > maxImageBytes) {
+      return Response.json({ ok: false, path: realTarget, error: `图片超过 ${(maxImageBytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB 预览上限` }, { status: 413 })
     }
     if (wantRaw) {
       const bytes = await readFile(realTarget)
@@ -412,8 +455,8 @@ export async function serveLocalFile(request, options = {}) {
     )
   }
 
-  if (info.size > MAX_TEXT_BYTES) {
-    return Response.json({ ok: false, path: realTarget, error: '文本文件超过 1 MB 预览上限' }, { status: 413 })
+  if (info.size > maxTextBytes) {
+    return Response.json({ ok: false, path: realTarget, error: `文本文件超过 ${(maxTextBytes / (1024 * 1024)).toFixed(2).replace(/\.?0+$/, '')} MB 预览上限` }, { status: 413 })
   }
   const bytes = await readFile(realTarget)
   const probeLen = Math.min(bytes.length, 4096)

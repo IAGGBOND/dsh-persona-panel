@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
     const PROMOTE_PATH = '/api/dsh-persona-panel/promote'
     const QUOTAS_PATH = '/api/dsh-persona-panel/quotas'
     const QUOTA_PROVIDERS_PATH = '/api/dsh-persona-panel/quotas/providers'
+    const SETTINGS_PATH = '/api/dsh-persona-panel/settings'
     const ANALYTICS_ROUTE = '/__analytics__'
     const ROUTE_STORAGE_KEY = 'dsh-persona-panel:route'
     const SOURCE_STORAGE_KEY = 'dsh-persona-panel:source'
@@ -33,12 +34,56 @@ window.__ModuleLoader__.load({
     const STYLE_ID = 'dsh-persona-panel-styles'
 
     const ROUTES = [
-      { id: 'home', path: '/', labelKey: 'tab.home' },
-      { id: 'terminals', path: '/terminal?view=terminals', labelKey: 'tab.terminals' },
-      { id: 'main', path: '/a', labelKey: 'tab.main' },
-      { id: 'inbox', path: '/inbox', labelKey: 'tab.inbox' },
-      { id: 'new', path: '/j/new', labelKey: 'tab.new' },
-      { id: 'analytics', path: ANALYTICS_ROUTE, labelKey: 'tab.analytics' },
+      { id: 'home', path: '/', labelKey: 'tab.home', labelZh: '主会话', labelEn: 'Main', enabled: true, builtin: true },
+      { id: 'terminals', path: '/terminal?view=terminals', labelKey: 'tab.terminals', labelZh: '终端', labelEn: 'Terminals', enabled: true, builtin: true },
+      { id: 'main', path: '/a', labelKey: 'tab.main', labelZh: '助手', labelEn: 'Assistant', enabled: true, builtin: true },
+      { id: 'inbox', path: '/inbox', labelKey: 'tab.inbox', labelZh: '收件箱', labelEn: 'Inbox', enabled: true, builtin: true },
+      { id: 'new', path: '/j/new', labelKey: 'tab.new', labelZh: '新对话', labelEn: 'New chat', enabled: true, builtin: true },
+      { id: 'analytics', path: ANALYTICS_ROUTE, labelKey: 'tab.analytics', labelZh: '统计', labelEn: 'Stats', enabled: true, builtin: true },
+    ]
+
+    const DEFAULT_HOME_SECTIONS = [
+      { id: 'quotas', enabled: true },
+      { id: 'needsYou', enabled: true },
+      { id: 'tasks', enabled: true },
+      { id: 'deliveries', enabled: true },
+      { id: 'analytics', enabled: true },
+    ]
+
+    const DEFAULT_CLIENT_SETTINGS = {
+      personaUrl: '',
+      allowRemote: false,
+      proxyPort: 18661,
+      proxyPortMax: 18680,
+      allowedRoots: [],
+      extraBlockedPatterns: [],
+      maxTextBytes: 1024 * 1024,
+      maxImageBytes: 10 * 1024 * 1024,
+      autoLanding: true,
+      autoHidePersonaSectionsWhenOffline: true,
+      quotasRefreshIntervalMs: QUOTAS_REFRESH_INTERVAL_MS,
+      homeSections: DEFAULT_HOME_SECTIONS,
+      routes: ROUTES.map((r) => ({ id: r.id, path: r.path, labelZh: r.labelZh, labelEn: r.labelEn, enabled: true, builtin: true })),
+      glassPreset: 'smoky',
+      customEngines: [],
+      erasedEngineIds: [],
+    }
+
+    const BUILTIN_ENGINE_META = {
+      dsh: { id: 'dsh', label: 'DSH', color: '#60a5fa', builtin: true },
+      persona: { id: 'persona', label: 'Persona', color: '#fbbf24', builtin: true },
+      agy: { id: 'agy', label: 'AGY', color: '#5eead4', builtin: true },
+      codex: { id: 'codex', label: 'Codex', color: '#a78bfa', builtin: true },
+      claude: { id: 'claude', label: 'Claude', color: '#f97316', builtin: true },
+      pi: { id: 'pi', label: 'Pi', color: '#34d399', builtin: true },
+      omp: { id: 'omp', label: 'OMP', color: '#38bdf8', builtin: true },
+      cursor: { id: 'cursor', label: 'Cursor', color: '#818cf8', builtin: true },
+      trae: { id: 'trae', label: 'TRAE', color: '#f472b6', builtin: true },
+    }
+
+    const SOFT_ENGINE_PALETTE = [
+      '#6ee7b7', '#93c5fd', '#c4b5fd', '#f9a8d4', '#fcd34d', '#67e8f9',
+      '#fdba74', '#a5b4fc', '#86efac', '#fda4af', '#7dd3fc', '#d8b4fe',
     ]
 
     const SOURCES = [
@@ -282,6 +327,54 @@ window.__ModuleLoader__.load({
         'home.windowMinutes': '{n} 分钟',
         'home.widgetCommandTitle': 'Persona 行动指挥台',
         'home.widgetCommandDesc': '第一屏：模型额度卡片、需要你拍板、长任务实时看板、双轨快速发起与系统健康；第二屏：可折叠跨引擎用量与性能统计。',
+        'home.personaOfflineLocalMode': 'Persona 未运行 · 仅本地模式',
+        'settings.open': '设置',
+        'settings.title': '插件设置',
+        'settings.close': '关闭',
+        'settings.save': '保存设置',
+        'settings.saving': '保存中…',
+        'settings.saved': '设置已保存并生效',
+        'settings.saveFailed': '保存失败，请检查配置项',
+        'settings.reset': '恢复默认设置',
+        'settings.resetDone': '已恢复默认设置',
+        'settings.lockedByEnv': '环境变量锁定',
+        'settings.secBasic': '基础行为与视觉',
+        'settings.autoLanding': '启动默认打开指挥台首页',
+        'settings.autoHideOffline': 'Persona 未运行时自动精简首页区块',
+        'settings.glassPreset': '毛玻璃质感预设',
+        'settings.glassSmoky': '烟熏',
+        'settings.glassClear': '通透',
+        'settings.glassSolid': '沉稳',
+        'settings.quotasInterval': '额度刷新间隔（秒）',
+        'settings.secHomeSections': '首页区块开关与排序',
+        'settings.section.quotas': '模型额度看板',
+        'settings.section.needsYou': '需要你拍板',
+        'settings.section.tasks': '长任务实时看板',
+        'settings.section.deliveries': '最新交付',
+        'settings.section.analytics': '跨引擎统计看板',
+        'settings.moveUp': '上移',
+        'settings.moveDown': '下移',
+        'settings.secRoutes': '顶部导航 Tab 与自定义路由',
+        'settings.routeAdd': '添加快捷路由',
+        'settings.routeId': 'ID（如 my-dash）',
+        'settings.routePath': '站内路径（以 / 开头）',
+        'settings.routeLabelZh': '中文名称',
+        'settings.routeLabelEn': '英文名称',
+        'settings.routeDelete': '删除',
+        'settings.secConnection': '连接与文件预览边界',
+        'settings.personaUrl': '自定义 Persona 上游地址（留空读本地 hub.json）',
+        'settings.allowRemote': '允许非本机远程 Persona 上游',
+        'settings.allowedRoots': '额外允许预览的根目录（每行一个绝对路径）',
+        'settings.extraBlocked': '额外屏蔽规则（每行一条，仅追加不削弱内置黑名单）',
+        'settings.secEngines': 'Agent 引擎管理与扩展',
+        'settings.engineAdd': '添加自定义引擎',
+        'settings.engineId': '引擎 ID（如 opencode）',
+        'settings.engineLabel': '显示名称',
+        'settings.engineColor': '徽章颜色',
+        'settings.enginePatterns': '匹配模式（逗号分隔，如 opencode,opencode-*）',
+        'settings.engineErase': '隐藏',
+        'settings.engineRestore': '恢复',
+        'settings.engineErasedLabel': '已隐藏内置引擎',
       },
       en: {
         'panel.title': 'Persona',
@@ -514,6 +607,54 @@ window.__ModuleLoader__.load({
         'home.windowMinutes': '{n}m',
         'home.widgetCommandTitle': 'Persona Action Command',
         'home.widgetCommandDesc': 'First screen: model quota cards, decisions, live long tasks, dual-track launch & health; second screen: collapsible cross-engine telemetry.',
+        'home.personaOfflineLocalMode': 'Persona offline · Local mode',
+        'settings.open': 'Settings',
+        'settings.title': 'Plugin Settings',
+        'settings.close': 'Close',
+        'settings.save': 'Save settings',
+        'settings.saving': 'Saving…',
+        'settings.saved': 'Settings saved',
+        'settings.saveFailed': 'Failed to save settings',
+        'settings.reset': 'Reset defaults',
+        'settings.resetDone': 'Defaults restored',
+        'settings.lockedByEnv': 'Locked by env',
+        'settings.secBasic': 'Behavior & Appearance',
+        'settings.autoLanding': 'Open Command Home on startup',
+        'settings.autoHideOffline': 'Auto-hide Persona sections when offline',
+        'settings.glassPreset': 'Glass surface preset',
+        'settings.glassSmoky': 'Smoky',
+        'settings.glassClear': 'Clear',
+        'settings.glassSolid': 'Solid',
+        'settings.quotasInterval': 'Quota refresh interval (sec)',
+        'settings.secHomeSections': 'Home Sections Order & Visibility',
+        'settings.section.quotas': 'Model Quotas',
+        'settings.section.needsYou': 'Needs Your Decision',
+        'settings.section.tasks': 'Live Long Tasks',
+        'settings.section.deliveries': 'Recent Deliveries',
+        'settings.section.analytics': 'Cross-Engine Analytics',
+        'settings.moveUp': 'Up',
+        'settings.moveDown': 'Down',
+        'settings.secRoutes': 'Top Navigation Tabs & Routes',
+        'settings.routeAdd': 'Add custom route',
+        'settings.routeId': 'ID (e.g. my-dash)',
+        'settings.routePath': 'Path (starts with /)',
+        'settings.routeLabelZh': 'Chinese label',
+        'settings.routeLabelEn': 'English label',
+        'settings.routeDelete': 'Remove',
+        'settings.secConnection': 'Upstream & File Preview Boundaries',
+        'settings.personaUrl': 'Custom Persona URL (empty uses local hub.json)',
+        'settings.allowRemote': 'Allow non-loopback remote Persona upstream',
+        'settings.allowedRoots': 'Extra allowed preview roots (one absolute path per line)',
+        'settings.extraBlocked': 'Extra blocked patterns (one per line, additive only)',
+        'settings.secEngines': 'Agent Engine Registry',
+        'settings.engineAdd': 'Add custom engine',
+        'settings.engineId': 'Engine ID (e.g. opencode)',
+        'settings.engineLabel': 'Display label',
+        'settings.engineColor': 'Badge color',
+        'settings.enginePatterns': 'Match patterns (comma-separated, e.g. opencode,opencode-*)',
+        'settings.engineErase': 'Hide',
+        'settings.engineRestore': 'Restore',
+        'settings.engineErasedLabel': 'Hidden built-in engines',
       },
     }
 
@@ -1194,24 +1335,31 @@ window.__ModuleLoader__.load({
   font-weight: 600;
   line-height: 14px;
   letter-spacing: 0.01em;
+  background: color-mix(in srgb, var(--engine-color, #94a3b8) 18%, transparent);
+  color: var(--engine-color, rgba(226, 232, 240, 0.94));
 }
 .dsh-unified-ws-badge[data-source="persona"] {
-  background: rgba(126, 192, 255, 0.22);
-  color: rgba(172, 218, 255, 0.98);
+  --engine-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.18);
+  color: rgba(253, 224, 130, 0.96);
 }
 .dsh-unified-ws-badge[data-source="dsh"] {
+  --engine-color: #60a5fa;
   background: rgba(103, 216, 148, 0.18);
   color: rgba(142, 232, 178, 0.96);
 }
 .dsh-unified-ws-badge[data-source="agy"] {
+  --engine-color: #5eead4;
   background: rgba(100, 202, 217, 0.18);
   color: rgba(140, 224, 238, 0.96);
 }
 .dsh-unified-ws-badge[data-source="codex"] {
+  --engine-color: #a78bfa;
   background: rgba(163, 154, 255, 0.2);
   color: rgba(196, 190, 255, 0.96);
 }
 .dsh-unified-ws-badge[data-source="claude"] {
+  --engine-color: #f97316;
   background: rgba(242, 168, 114, 0.2);
   color: rgba(252, 200, 158, 0.96);
 }
@@ -2868,6 +3016,195 @@ window.__ModuleLoader__.load({
 .dsh-unified-ws-loadmore:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+.dsh-home-shell[data-glass-preset="clear"] .dsh-home-glass {
+  background: rgba(18, 20, 26, 0.22);
+  backdrop-filter: blur(10px) saturate(125%);
+  -webkit-backdrop-filter: blur(10px) saturate(125%);
+}
+.dsh-home-shell[data-glass-preset="solid"] .dsh-home-glass {
+  background: rgba(18, 20, 26, 0.78);
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
+}
+.dsh-home-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(226, 232, 240, 0.9);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dsh-home-settings-btn:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.dsh-home-local-pill {
+  border-color: rgba(251, 191, 36, 0.26);
+  background: rgba(251, 191, 36, 0.1);
+  color: rgba(253, 230, 138, 0.94);
+}
+.dsh-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(6, 8, 13, 0.56);
+  backdrop-filter: blur(6px);
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px;
+}
+.dsh-settings-drawer {
+  width: min(520px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 21, 29, 0.94);
+  box-shadow: 0 22px 64px rgba(0, 0, 0, 0.56);
+  color: rgba(241, 243, 247, 0.94);
+  overflow: hidden;
+}
+.dsh-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.dsh-settings-title {
+  font-size: 14px;
+  font-weight: 650;
+}
+.dsh-settings-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dsh-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+.dsh-settings-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(224, 229, 238, 0.92);
+}
+.dsh-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.dsh-settings-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.dsh-settings-input,
+.dsh-settings-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(12, 14, 20, 0.65);
+  color: rgba(241, 243, 247, 0.94);
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.dsh-settings-textarea {
+  min-height: 54px;
+  resize: vertical;
+  font-family: ui-monospace, Menlo, monospace;
+}
+.dsh-settings-segmented {
+  display: inline-flex;
+  gap: 4px;
+}
+.dsh-settings-seg-btn {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(224, 229, 238, 0.85);
+  font-size: 11px;
+  cursor: pointer;
+}
+.dsh-settings-seg-btn[aria-pressed="true"] {
+  background: rgba(96, 165, 250, 0.24);
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #fff;
+}
+.dsh-settings-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dsh-settings-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 11px;
+}
+.dsh-settings-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  display: inline-block;
+}
+.dsh-settings-env-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.16);
+  color: rgba(253, 224, 130, 0.95);
+}
+.dsh-settings-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.dsh-settings-inline-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.dsh-settings-mini-btn {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(226, 232, 240, 0.9);
+  font-size: 11px;
+  cursor: pointer;
+}
+.dsh-settings-mini-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 `
 
     // === 4. Pure Utilities ===
@@ -2903,7 +3240,7 @@ window.__ModuleLoader__.load({
     function readSavedSource() {
       try {
         const saved = window.localStorage.getItem(SOURCE_STORAGE_KEY)
-        if (saved && SOURCES.some(s => s.id === saved)) return saved
+        if (saved && /^[a-z0-9][a-z0-9_-]{0,23}$/.test(saved)) return saved
       } catch {}
       return 'all'
     }
@@ -2974,12 +3311,39 @@ window.__ModuleLoader__.load({
       return true
     }
 
+    function pickDeterministicEngineColor(id) {
+      const s = String(id || 'engine').toLowerCase()
+      let hash = 2166136261
+      for (let i = 0; i < s.length; i++) {
+        hash ^= s.charCodeAt(i)
+        hash = Math.imul(hash, 16777619)
+      }
+      return SOFT_ENGINE_PALETTE[(hash >>> 0) % SOFT_ENGINE_PALETTE.length]
+    }
+
+    function resolveEngineColor(src, enginesMeta = null) {
+      const key = String(src || '').trim().toLowerCase()
+      if (!key) return '#94a3b8'
+      if (enginesMeta && enginesMeta[key]?.color) return enginesMeta[key].color
+      if (BUILTIN_ENGINE_META[key]?.color) return BUILTIN_ENGINE_META[key].color
+      return pickDeterministicEngineColor(key)
+    }
+
+    function resolveEngineStyle(src, enginesMeta = null) {
+      return { '--engine-color': resolveEngineColor(src, enginesMeta) }
+    }
+
     function formatSourceLabel(src) {
-      if (src === 'dsh') return 'DSH'
-      if (src === 'agy') return 'AGY'
-      if (src === 'codex') return 'Codex'
-      if (src === 'claude') return 'Claude'
-      return 'Persona'
+      const enginesMeta = arguments.length > 1 ? arguments[1] : null
+      const key = String(src || '').trim().toLowerCase()
+      if (!key) return 'Persona'
+      if (enginesMeta && enginesMeta[key]?.label) return enginesMeta[key].label
+      if (BUILTIN_ENGINE_META[key]?.label) return BUILTIN_ENGINE_META[key].label
+      return key
+        .split(/[-_]+/)
+        .filter(Boolean)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ') || 'Persona'
     }
 
     function parseFileUri(href) {
@@ -3663,6 +4027,696 @@ window.__ModuleLoader__.load({
           return snap
         }
 
+        const settingsListeners = new Set()
+        let latestSettingsState = {
+          settings: { ...DEFAULT_CLIENT_SETTINGS },
+          persisted: {},
+          sources: {},
+          lockedByEnv: [],
+          engines: {
+            activeEngines: Object.values(BUILTIN_ENGINE_META),
+            customEngines: [],
+            erasedBuiltins: [],
+            erasedIds: [],
+          },
+          loaded: false,
+        }
+        let settingsInFlight = null
+
+        const syncAutoLandingStorage = (val) => {
+          try {
+            window.localStorage.setItem(AUTO_LANDING_KEY, val ? '1' : '0')
+          } catch {}
+        }
+
+        const notifySettings = (nextState) => {
+          latestSettingsState = nextState
+          if (typeof nextState?.settings?.autoLanding === 'boolean') {
+            syncAutoLandingStorage(nextState.settings.autoLanding)
+          }
+          for (const fn of settingsListeners) {
+            try { fn(nextState) } catch {}
+          }
+        }
+
+        const refreshPluginSettings = async () => {
+          if (settingsInFlight) return settingsInFlight
+          settingsInFlight = (async () => {
+            try {
+              const res = await fetch(SETTINGS_PATH, {
+                credentials: 'same-origin',
+                cache: 'no-store',
+              })
+              if (!res.ok) return latestSettingsState
+              const data = await res.json()
+              if (data && data.ok === true && data.settings) {
+                const nextState = {
+                  settings: { ...DEFAULT_CLIENT_SETTINGS, ...data.settings },
+                  persisted: data.persisted || {},
+                  sources: data.sources || {},
+                  lockedByEnv: Array.isArray(data.lockedByEnv) ? data.lockedByEnv : [],
+                  engines: data.engines || latestSettingsState.engines,
+                  loaded: true,
+                }
+                notifySettings(nextState)
+                return nextState
+              }
+            } catch {}
+            return latestSettingsState
+          })()
+          try {
+            return await settingsInFlight
+          } finally {
+            settingsInFlight = null
+          }
+        }
+
+        const mutatePluginSettings = async (payload) => {
+          try {
+            const res = await fetch(SETTINGS_PATH, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(payload || {}),
+            })
+            const data = await res.json().catch(() => ({}))
+            if (!res.ok || !data?.ok) {
+              return { ok: false, error: data?.error || `HTTP ${res.status}` }
+            }
+            if (data.settings) {
+              notifySettings({
+                settings: { ...DEFAULT_CLIENT_SETTINGS, ...data.settings },
+                persisted: data.persisted || {},
+                sources: data.sources || {},
+                lockedByEnv: Array.isArray(data.lockedByEnv) ? data.lockedByEnv : [],
+                engines: data.engines || latestSettingsState.engines,
+                loaded: true,
+              })
+            }
+            return { ok: true, data }
+          } catch (err) {
+            return { ok: false, error: err?.message || 'network-error' }
+          }
+        }
+
+        const usePluginSettings = (disabled = false) => {
+          const [state, setState] = React.useState(latestSettingsState)
+          React.useEffect(() => {
+            if (disabled) return () => {}
+            const onUpdate = (next) => setState(next)
+            settingsListeners.add(onUpdate)
+            if (!latestSettingsState.loaded) {
+              void refreshPluginSettings()
+            } else {
+              setState(latestSettingsState)
+            }
+            return () => {
+              settingsListeners.delete(onUpdate)
+            }
+          }, [disabled])
+          return state
+        }
+
+        const resolveRouteLabel = (item, t) => {
+          const builtin = ROUTES.find((r) => r.id === item.id)
+          if (builtin && builtin.labelKey && item.builtin) {
+            return t(builtin.labelKey)
+          }
+          const isEn = t('settings.open') === 'Settings'
+          return isEn ? (item.labelEn || item.labelZh || item.id) : (item.labelZh || item.labelEn || item.id)
+        }
+
+        function PluginSettingsModal({ open, onClose, settingsState, onMutate, t, isPreview = false }) {
+          const current = settingsState?.settings || DEFAULT_CLIENT_SETTINGS
+          const lockedSet = new Set(Array.isArray(settingsState?.lockedByEnv) ? settingsState.lockedByEnv : [])
+          const enginesState = settingsState?.engines || { activeEngines: Object.values(BUILTIN_ENGINE_META), erasedBuiltins: [] }
+          const [draft, setDraft] = React.useState(() => ({
+            personaUrl: current.personaUrl || '',
+            allowRemote: Boolean(current.allowRemote),
+            allowedRootsText: Array.isArray(current.allowedRoots) ? current.allowedRoots.join('\n') : '',
+            extraBlockedText: Array.isArray(current.extraBlockedPatterns) ? current.extraBlockedPatterns.join('\n') : '',
+            autoLanding: current.autoLanding !== false,
+            autoHidePersonaSectionsWhenOffline: current.autoHidePersonaSectionsWhenOffline !== false,
+            quotasRefreshSec: Math.round((current.quotasRefreshIntervalMs || QUOTAS_REFRESH_INTERVAL_MS) / 1000),
+            glassPreset: current.glassPreset || 'smoky',
+            homeSections: Array.isArray(current.homeSections) && current.homeSections.length > 0
+              ? current.homeSections.map((s) => ({ ...s }))
+              : DEFAULT_HOME_SECTIONS.map((s) => ({ ...s })),
+            routes: Array.isArray(current.routes) && current.routes.length > 0
+              ? current.routes.map((r) => ({ ...r }))
+              : DEFAULT_CLIENT_SETTINGS.routes.map((r) => ({ ...r })),
+          }))
+          const [newRoute, setNewRoute] = React.useState({ id: '', path: '', labelZh: '', labelEn: '' })
+          const [newEngine, setNewEngine] = React.useState({ id: '', label: '', color: '#34d399', matchPatterns: '' })
+          const [saving, setSaving] = React.useState(false)
+          const [statusMsg, setStatusMsg] = React.useState('')
+
+          React.useEffect(() => {
+            if (!open) return
+            setDraft({
+              personaUrl: current.personaUrl || '',
+              allowRemote: Boolean(current.allowRemote),
+              allowedRootsText: Array.isArray(current.allowedRoots) ? current.allowedRoots.join('\n') : '',
+              extraBlockedText: Array.isArray(current.extraBlockedPatterns) ? current.extraBlockedPatterns.join('\n') : '',
+              autoLanding: current.autoLanding !== false,
+              autoHidePersonaSectionsWhenOffline: current.autoHidePersonaSectionsWhenOffline !== false,
+              quotasRefreshSec: Math.round((current.quotasRefreshIntervalMs || QUOTAS_REFRESH_INTERVAL_MS) / 1000),
+              glassPreset: current.glassPreset || 'smoky',
+              homeSections: Array.isArray(current.homeSections) && current.homeSections.length > 0
+                ? current.homeSections.map((s) => ({ ...s }))
+                : DEFAULT_HOME_SECTIONS.map((s) => ({ ...s })),
+              routes: Array.isArray(current.routes) && current.routes.length > 0
+                ? current.routes.map((r) => ({ ...r }))
+                : DEFAULT_CLIENT_SETTINGS.routes.map((r) => ({ ...r })),
+            })
+            setStatusMsg('')
+          }, [open, settingsState])
+
+          if (!open) return null
+
+          const moveSection = (index, delta) => {
+            const target = index + delta
+            if (target < 0 || target >= draft.homeSections.length) return
+            const next = [...draft.homeSections]
+            const tmp = next[index]
+            next[index] = next[target]
+            next[target] = tmp
+            setDraft((prev) => ({ ...prev, homeSections: next }))
+          }
+
+          const toggleSection = (id) => {
+            setDraft((prev) => ({
+              ...prev,
+              homeSections: prev.homeSections.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)),
+            }))
+          }
+
+          const toggleRoute = (id) => {
+            setDraft((prev) => ({
+              ...prev,
+              routes: prev.routes.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)),
+            }))
+          }
+
+          const removeRoute = (id) => {
+            setDraft((prev) => ({
+              ...prev,
+              routes: prev.routes.filter((r) => r.id !== id),
+            }))
+          }
+
+          const addRouteToDraft = () => {
+            const id = newRoute.id.trim().toLowerCase()
+            const p = newRoute.path.trim()
+            if (!id || !p.startsWith('/') || p.startsWith('//')) {
+              setStatusMsg(t('settings.saveFailed'))
+              return
+            }
+            if (draft.routes.some((r) => r.id === id)) return
+            setDraft((prev) => ({
+              ...prev,
+              routes: [
+                ...prev.routes,
+                {
+                  id,
+                  path: p,
+                  labelZh: newRoute.labelZh.trim() || newRoute.labelEn.trim() || id,
+                  labelEn: newRoute.labelEn.trim() || newRoute.labelZh.trim() || id,
+                  enabled: true,
+                  builtin: false,
+                },
+              ],
+            }))
+            setNewRoute({ id: '', path: '', labelZh: '', labelEn: '' })
+          }
+
+          const handleSave = async () => {
+            if (isPreview || saving) return
+            setSaving(true)
+            setStatusMsg('')
+            const allowedRoots = draft.allowedRootsText.split('\n').map((s) => s.trim()).filter(Boolean)
+            const extraBlockedPatterns = draft.extraBlockedText.split('\n').map((s) => s.trim()).filter(Boolean)
+            const intervalMs = Math.max(15_000, Math.min(3_600_000, Math.round(Number(draft.quotasRefreshSec) || 120) * 1000))
+            const res = await onMutate({
+              personaUrl: draft.personaUrl.trim(),
+              allowRemote: Boolean(draft.allowRemote),
+              allowedRoots,
+              extraBlockedPatterns,
+              autoLanding: Boolean(draft.autoLanding),
+              autoHidePersonaSectionsWhenOffline: Boolean(draft.autoHidePersonaSectionsWhenOffline),
+              quotasRefreshIntervalMs: intervalMs,
+              glassPreset: draft.glassPreset,
+              homeSections: draft.homeSections,
+              routes: draft.routes,
+            })
+            setSaving(false)
+            setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
+          }
+
+          const handleReset = async () => {
+            if (isPreview || saving) return
+            setSaving(true)
+            const res = await onMutate({ action: 'reset' })
+            setSaving(false)
+            setStatusMsg(res?.ok ? t('settings.resetDone') : (res?.error || t('settings.saveFailed')))
+          }
+
+          const handleAddEngine = async () => {
+            if (isPreview || saving) return
+            const id = newEngine.id.trim().toLowerCase()
+            if (!id) return
+            setSaving(true)
+            const res = await onMutate({
+              action: 'addEngine',
+              engine: {
+                id,
+                label: newEngine.label.trim() || id,
+                color: newEngine.color.trim() || '#34d399',
+                matchPatterns: newEngine.matchPatterns.split(',').map((s) => s.trim()).filter(Boolean),
+              },
+            })
+            setSaving(false)
+            if (res?.ok) {
+              setNewEngine({ id: '', label: '', color: '#34d399', matchPatterns: '' })
+              setStatusMsg(t('settings.saved'))
+            } else {
+              setStatusMsg(res?.error || t('settings.saveFailed'))
+            }
+          }
+
+          const handleEraseEngine = async (id) => {
+            if (isPreview || saving) return
+            setSaving(true)
+            const res = await onMutate({ action: 'eraseEngine', id })
+            setSaving(false)
+            setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
+          }
+
+          const handleRestoreEngine = async (id) => {
+            if (isPreview || saving) return
+            setSaving(true)
+            const res = await onMutate({ action: 'restoreEngine', id })
+            setSaving(false)
+            setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
+          }
+
+          const envBadge = (key) => lockedSet.has(key)
+            ? h('span', { className: 'dsh-settings-env-badge' }, t('settings.lockedByEnv'))
+            : null
+
+          return h(
+            'div',
+            { className: 'dsh-settings-backdrop', 'data-panel': 'plugin-settings', role: 'dialog', 'aria-label': t('settings.title') },
+            h(
+              'div',
+              { className: 'dsh-settings-drawer' },
+              h(
+                'div',
+                { className: 'dsh-settings-head' },
+                h('span', { className: 'dsh-settings-title' }, `⚙ ${t('settings.title')}`),
+                h(
+                  'button',
+                  { type: 'button', className: 'dsh-settings-mini-btn', onClick: onClose },
+                  t('settings.close'),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'dsh-settings-body' },
+                // 1. Basic & Glass
+                h(
+                  'section',
+                  { className: 'dsh-settings-section', 'data-settings-section': 'basic' },
+                  h('div', { className: 'dsh-settings-section-title' }, t('settings.secBasic')),
+                  h(
+                    'label',
+                    { className: 'dsh-settings-row' },
+                    h('span', null, t('settings.autoLanding'), ' ', envBadge('autoLanding')),
+                    h('input', {
+                      type: 'checkbox',
+                      checked: draft.autoLanding,
+                      disabled: lockedSet.has('autoLanding'),
+                      onChange: (e) => setDraft((p) => ({ ...p, autoLanding: e.target.checked })),
+                    }),
+                  ),
+                  h(
+                    'label',
+                    { className: 'dsh-settings-row' },
+                    h('span', null, t('settings.autoHideOffline'), ' ', envBadge('autoHidePersonaSectionsWhenOffline')),
+                    h('input', {
+                      type: 'checkbox',
+                      checked: draft.autoHidePersonaSectionsWhenOffline,
+                      disabled: lockedSet.has('autoHidePersonaSectionsWhenOffline'),
+                      onChange: (e) => setDraft((p) => ({ ...p, autoHidePersonaSectionsWhenOffline: e.target.checked })),
+                    }),
+                  ),
+                  h(
+                    'div',
+                    { className: 'dsh-settings-row' },
+                    h('span', null, t('settings.glassPreset'), ' ', envBadge('glassPreset')),
+                    h(
+                      'div',
+                      { className: 'dsh-settings-segmented', role: 'group' },
+                      [
+                        { id: 'smoky', key: 'settings.glassSmoky' },
+                        { id: 'clear', key: 'settings.glassClear' },
+                        { id: 'solid', key: 'settings.glassSolid' },
+                      ].map((opt) =>
+                        h(
+                          'button',
+                          {
+                            key: opt.id,
+                            type: 'button',
+                            className: 'dsh-settings-seg-btn',
+                            'data-glass-option': opt.id,
+                            'aria-pressed': draft.glassPreset === opt.id,
+                            disabled: lockedSet.has('glassPreset'),
+                            onClick: () => setDraft((p) => ({ ...p, glassPreset: opt.id })),
+                          },
+                          t(opt.key),
+                        ),
+                      ),
+                    ),
+                  ),
+                  h(
+                    'label',
+                    { className: 'dsh-settings-row' },
+                    h('span', null, t('settings.quotasInterval'), ' ', envBadge('quotasRefreshIntervalMs')),
+                    h('input', {
+                      type: 'number',
+                      min: 15,
+                      max: 3600,
+                      className: 'dsh-settings-input',
+                      style: { width: '90px' },
+                      value: draft.quotasRefreshSec,
+                      disabled: lockedSet.has('quotasRefreshIntervalMs'),
+                      onChange: (e) => setDraft((p) => ({ ...p, quotasRefreshSec: Number(e.target.value) })),
+                    }),
+                  ),
+                ),
+                // 2. Home Sections
+                h(
+                  'section',
+                  { className: 'dsh-settings-section', 'data-settings-section': 'homeSections' },
+                  h('div', { className: 'dsh-settings-section-title' }, t('settings.secHomeSections')),
+                  draft.homeSections.map((sec, idx) =>
+                    h(
+                      'div',
+                      { key: sec.id, className: 'dsh-settings-row', 'data-home-section-row': sec.id },
+                      h(
+                        'label',
+                        { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                        h('input', {
+                          type: 'checkbox',
+                          'data-action': 'toggle-home-section',
+                          checked: sec.enabled !== false,
+                          onChange: () => toggleSection(sec.id),
+                        }),
+                        t(`settings.section.${sec.id}`),
+                      ),
+                      h(
+                        'div',
+                        { style: { display: 'inline-flex', gap: '4px' } },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-settings-mini-btn',
+                            'data-action': 'move-section-up',
+                            disabled: idx === 0,
+                            onClick: () => moveSection(idx, -1),
+                          },
+                          `↑ ${t('settings.moveUp')}`,
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-settings-mini-btn',
+                            'data-action': 'move-section-down',
+                            disabled: idx === draft.homeSections.length - 1,
+                            onClick: () => moveSection(idx, 1),
+                          },
+                          `↓ ${t('settings.moveDown')}`,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                // 3. Top Navigation Routes
+                h(
+                  'section',
+                  { className: 'dsh-settings-section', 'data-settings-section': 'routes' },
+                  h('div', { className: 'dsh-settings-section-title' }, t('settings.secRoutes')),
+                  draft.routes.map((rt) =>
+                    h(
+                      'div',
+                      { key: rt.id, className: 'dsh-settings-row', 'data-route-row': rt.id },
+                      h(
+                        'label',
+                        { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                        h('input', {
+                          type: 'checkbox',
+                          checked: rt.enabled !== false,
+                          onChange: () => toggleRoute(rt.id),
+                        }),
+                        h('span', null, `${resolveRouteLabel(rt, t)} (${rt.path})`),
+                      ),
+                      !rt.builtin &&
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-settings-mini-btn',
+                            'data-action': 'remove-custom-route',
+                            onClick: () => removeRoute(rt.id),
+                          },
+                          t('settings.routeDelete'),
+                        ),
+                    ),
+                  ),
+                  h(
+                    'div',
+                    { className: 'dsh-settings-inline-grid' },
+                    h('input', {
+                      type: 'text',
+                      className: 'dsh-settings-input',
+                      placeholder: t('settings.routeId'),
+                      value: newRoute.id,
+                      onChange: (e) => setNewRoute((p) => ({ ...p, id: e.target.value })),
+                    }),
+                    h('input', {
+                      type: 'text',
+                      className: 'dsh-settings-input',
+                      placeholder: t('settings.routePath'),
+                      value: newRoute.path,
+                      onChange: (e) => setNewRoute((p) => ({ ...p, path: e.target.value })),
+                    }),
+                    h('input', {
+                      type: 'text',
+                      className: 'dsh-settings-input',
+                      placeholder: t('settings.routeLabelZh'),
+                      value: newRoute.labelZh,
+                      onChange: (e) => setNewRoute((p) => ({ ...p, labelZh: e.target.value })),
+                    }),
+                    h('input', {
+                      type: 'text',
+                      className: 'dsh-settings-input',
+                      placeholder: t('settings.routeLabelEn'),
+                      value: newRoute.labelEn,
+                      onChange: (e) => setNewRoute((p) => ({ ...p, labelEn: e.target.value })),
+                    }),
+                  ),
+                  h(
+                    'button',
+                    { type: 'button', className: 'dsh-settings-mini-btn', 'data-action': 'add-custom-route', onClick: addRouteToDraft },
+                    `+ ${t('settings.routeAdd')}`,
+                  ),
+                ),
+                // 4. Connection & Preview
+                h(
+                  'section',
+                  { className: 'dsh-settings-section', 'data-settings-section': 'connection' },
+                  h('div', { className: 'dsh-settings-section-title' }, t('settings.secConnection')),
+                  h(
+                    'label',
+                    { className: 'dsh-settings-col' },
+                    h('span', null, t('settings.personaUrl'), ' ', envBadge('personaUrl')),
+                    h('input', {
+                      type: 'text',
+                      className: 'dsh-settings-input',
+                      value: draft.personaUrl,
+                      disabled: lockedSet.has('personaUrl'),
+                      onChange: (e) => setDraft((p) => ({ ...p, personaUrl: e.target.value })),
+                    }),
+                  ),
+                  h(
+                    'label',
+                    { className: 'dsh-settings-row' },
+                    h('span', null, t('settings.allowRemote'), ' ', envBadge('allowRemote')),
+                    h('input', {
+                      type: 'checkbox',
+                      checked: draft.allowRemote,
+                      disabled: lockedSet.has('allowRemote'),
+                      onChange: (e) => setDraft((p) => ({ ...p, allowRemote: e.target.checked })),
+                    }),
+                  ),
+                  h(
+                    'label',
+                    { className: 'dsh-settings-col' },
+                    h('span', null, t('settings.allowedRoots'), ' ', envBadge('allowedRoots')),
+                    h('textarea', {
+                      className: 'dsh-settings-textarea',
+                      value: draft.allowedRootsText,
+                      disabled: lockedSet.has('allowedRoots'),
+                      onChange: (e) => setDraft((p) => ({ ...p, allowedRootsText: e.target.value })),
+                    }),
+                  ),
+                  h(
+                    'label',
+                    { className: 'dsh-settings-col' },
+                    h('span', null, t('settings.extraBlocked'), ' ', envBadge('extraBlockedPatterns')),
+                    h('textarea', {
+                      className: 'dsh-settings-textarea',
+                      value: draft.extraBlockedText,
+                      disabled: lockedSet.has('extraBlockedPatterns'),
+                      onChange: (e) => setDraft((p) => ({ ...p, extraBlockedText: e.target.value })),
+                    }),
+                  ),
+                ),
+                // 5. Engines Registry
+                h(
+                  'section',
+                  { className: 'dsh-settings-section', 'data-settings-section': 'engines' },
+                  h('div', { className: 'dsh-settings-section-title' }, t('settings.secEngines')),
+                  h(
+                    'div',
+                    { className: 'dsh-settings-chip-list' },
+                    (enginesState.activeEngines || []).map((eng) =>
+                      h(
+                        'span',
+                        { key: eng.id, className: 'dsh-settings-chip', 'data-engine-chip': eng.id },
+                        h('span', { className: 'dsh-settings-dot', style: { background: eng.color || '#94a3b8' } }),
+                        h('span', null, eng.label || eng.id),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-settings-mini-btn',
+                            'data-action': 'erase-engine',
+                            'data-engine-id': eng.id,
+                            onClick: () => void handleEraseEngine(eng.id),
+                          },
+                          '×',
+                        ),
+                      ),
+                    ),
+                  ),
+                  Array.isArray(enginesState.erasedBuiltins) &&
+                    enginesState.erasedBuiltins.length > 0 &&
+                    h(
+                      'div',
+                      { className: 'dsh-settings-col' },
+                      h('span', { style: { fontSize: '11px', opacity: 0.75 } }, t('settings.engineErasedLabel')),
+                      h(
+                        'div',
+                        { className: 'dsh-settings-chip-list' },
+                        enginesState.erasedBuiltins.map((eng) =>
+                          h(
+                            'button',
+                            {
+                              key: eng.id,
+                              type: 'button',
+                              className: 'dsh-settings-mini-btn',
+                              'data-action': 'restore-engine',
+                              'data-engine-id': eng.id,
+                              onClick: () => void handleRestoreEngine(eng.id),
+                            },
+                            `+ ${eng.label || eng.id}`,
+                          ),
+                        ),
+                      ),
+                    ),
+                  h(
+                    'div',
+                    { className: 'dsh-settings-inline-grid' },
+                    h('input', {
+                      type: 'text',
+                      className: 'dsh-settings-input',
+                      placeholder: t('settings.engineId'),
+                      value: newEngine.id,
+                      onChange: (e) => setNewEngine((p) => ({ ...p, id: e.target.value })),
+                    }),
+                    h('input', {
+                      type: 'text',
+                      className: 'dsh-settings-input',
+                      placeholder: t('settings.engineLabel'),
+                      value: newEngine.label,
+                      onChange: (e) => setNewEngine((p) => ({ ...p, label: e.target.value })),
+                    }),
+                    h('input', {
+                      type: 'text',
+                      className: 'dsh-settings-input',
+                      placeholder: t('settings.engineColor'),
+                      value: newEngine.color,
+                      onChange: (e) => setNewEngine((p) => ({ ...p, color: e.target.value })),
+                    }),
+                    h('input', {
+                      type: 'text',
+                      className: 'dsh-settings-input',
+                      placeholder: t('settings.enginePatterns'),
+                      value: newEngine.matchPatterns,
+                      onChange: (e) => setNewEngine((p) => ({ ...p, matchPatterns: e.target.value })),
+                    }),
+                  ),
+                  h(
+                    'button',
+                    { type: 'button', className: 'dsh-settings-mini-btn', 'data-action': 'add-engine', onClick: () => void handleAddEngine() },
+                    `+ ${t('settings.engineAdd')}`,
+                  ),
+                ),
+                statusMsg && h('div', { className: 'dsh-home-feedback', role: 'status' }, statusMsg),
+              ),
+              h(
+                'div',
+                { className: 'dsh-settings-foot' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-settings-mini-btn',
+                    'data-action': 'reset-settings',
+                    disabled: saving,
+                    onClick: () => void handleReset(),
+                  },
+                  t('settings.reset'),
+                ),
+                h(
+                  'div',
+                  { style: { display: 'inline-flex', gap: '6px' } },
+                  h(
+                    'button',
+                    { type: 'button', className: 'dsh-settings-mini-btn', onClick: onClose },
+                    t('settings.close'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-home-launch-btn',
+                      'data-primary': 'true',
+                      'data-action': 'save-settings',
+                      disabled: saving,
+                      onClick: () => void handleSave(),
+                    },
+                    saving ? t('settings.saving') : t('settings.save'),
+                  ),
+                ),
+              ),
+            ),
+          )
+        }
+
         const extractDshSessionSummary = (sessionId) => {
           const raw = sessionId ? latestRawDshById?.[sessionId] : null
           if (!raw || typeof raw !== 'object') return { summary: '', messages: [] }
@@ -3828,40 +4882,56 @@ window.__ModuleLoader__.load({
           }, [range, load])
 
           const summary = data?.summary || null
+          const enginesMeta = data?.enginesMeta || null
           const models = Array.isArray(data?.models) ? data.models : []
           const daily = Array.isArray(data?.daily) ? data.daily : []
           const visibleDaily = compact ? daily.slice(-7) : daily
           const recent = Array.isArray(data?.recentTurns) ? data.recentTurns : []
           const maxDayTokens = Math.max(1, ...visibleDaily.map(d => d.totalTokens || 0))
           const maxTps = Math.max(1, ...models.map(m => m.avgTokPerSec || 0))
-          const srcLabel = formatSourceLabel
+          const srcLabel = (s) => formatSourceLabel(s, enginesMeta)
 
           const activeTurnParts = []
           const activeOutParts = []
+          const speedEngines = []
           if (summary) {
             const bs = summary.bySource || {}
-            if ((bs.dsh?.turns || 0) > 0) activeTurnParts.push(`DSH ${bs.dsh.turns}`)
-            if ((bs.agy?.turns || 0) > 0) activeTurnParts.push(`AGY ${bs.agy.turns}`)
-            if ((bs.codex?.turns || 0) > 0) activeTurnParts.push(`Codex ${bs.codex.turns}`)
-            if ((bs.claude?.turns || 0) > 0) activeTurnParts.push(`Claude ${bs.claude.turns}`)
-            if ((bs.persona?.turns || 0) > 0) activeTurnParts.push(`Persona ${bs.persona.turns}`)
-            if ((bs.dsh?.outputTokens || 0) > 0) activeOutParts.push(`DSH ${formatTokens(bs.dsh.outputTokens)}`)
-            if ((bs.agy?.outputTokens || 0) > 0) activeOutParts.push(`AGY ${formatTokens(bs.agy.outputTokens)}`)
-            if ((bs.codex?.outputTokens || 0) > 0) activeOutParts.push(`Codex ${formatTokens(bs.codex.outputTokens)}`)
-            if ((bs.claude?.outputTokens || 0) > 0) activeOutParts.push(`Claude ${formatTokens(bs.claude.outputTokens)}`)
-            if ((bs.persona?.outputTokens || 0) > 0) activeOutParts.push(`Persona ${formatTokens(bs.persona.outputTokens)}`)
+            for (const [srcId, bucket] of Object.entries(bs)) {
+              const lbl = srcLabel(srcId)
+              if ((bucket?.turns || 0) > 0) {
+                activeTurnParts.push(`${lbl} ${bucket.turns}`)
+                if (srcId !== 'dsh') speedEngines.push(lbl)
+              }
+              if ((bucket?.outputTokens || 0) > 0) {
+                activeOutParts.push(`${lbl} ${formatTokens(bucket.outputTokens)}`)
+              }
+            }
           }
-          const hasDshDaily = visibleDaily.some(d => (d.dshTokens || 0) > 0)
-          const hasAgyDaily = visibleDaily.some(d => (d.agyTokens || 0) > 0)
-          const hasCodexDaily = visibleDaily.some(d => (d.codexTokens || 0) > 0)
-          const hasClaudeDaily = visibleDaily.some(d => (d.claudeTokens || 0) > 0)
-          const hasPersonaDaily = visibleDaily.some(d => (d.personaTokens || 0) > 0)
-          const speedEngines = [
-            summary?.bySource?.agy?.turns > 0 ? 'AGY' : null,
-            summary?.bySource?.codex?.turns > 0 ? 'Codex' : null,
-            summary?.bySource?.claude?.turns > 0 ? 'Claude' : null,
-            summary?.bySource?.persona?.turns > 0 ? 'Persona' : null,
-          ].filter(Boolean)
+          const getDaySourceTokens = (d, srcId) => {
+            if (d?.tokensBySource && typeof d.tokensBySource[srcId] === 'number') {
+              return d.tokensBySource[srcId]
+            }
+            if (!d) return 0
+            if (srcId === 'dsh') return d.dshTokens || 0
+            if (srcId === 'agy') return d.agyTokens || 0
+            if (srcId === 'codex') return d.codexTokens || 0
+            if (srcId === 'claude') return d.claudeTokens || 0
+            if (srcId === 'persona') return d.personaTokens || 0
+            return 0
+          }
+          const dailySourceIds = []
+          const dailySourceSeen = new Set()
+          for (const d of visibleDaily) {
+            const keys = d?.tokensBySource
+              ? Object.keys(d.tokensBySource)
+              : ['dsh', 'agy', 'codex', 'claude', 'persona']
+            for (const k of keys) {
+              if (!dailySourceSeen.has(k) && getDaySourceTokens(d, k) > 0) {
+                dailySourceSeen.add(k)
+                dailySourceIds.push(k)
+              }
+            }
+          }
           const speedLabel = speedEngines.length > 0 ? speedEngines.join(' / ') : 'Persona'
 
           return h(
@@ -3939,42 +5009,39 @@ window.__ModuleLoader__.load({
                           h(
                             'span',
                             { className: 'dsh-an-legend' },
-                            hasDshDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(103, 216, 148, 0.85)' } }), 'DSH'),
-                            hasAgyDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(100, 202, 217, 0.9)' } }), 'AGY'),
-                            hasCodexDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(163, 154, 255, 0.9)' } }), 'Codex'),
-                            hasClaudeDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(245, 169, 108, 0.9)' } }), 'Claude'),
-                            hasPersonaDaily && h('span', null, h('span', { className: 'dsh-an-legend-dot', style: { background: 'rgba(126, 186, 255, 0.9)' } }), 'Persona'),
+                            dailySourceIds.map((srcId) =>
+                              h(
+                                'span',
+                                { key: srcId },
+                                h('span', { className: 'dsh-an-legend-dot', style: { background: resolveEngineColor(srcId, enginesMeta) } }),
+                                srcLabel(srcId),
+                              ),
+                            ),
                           ),
                         ),
                         h(
                           'div',
                           { className: 'dsh-an-bars' },
                           visibleDaily.map((d) => {
-                            const dshH = Math.round(((d.dshTokens || 0) / maxDayTokens) * 100)
-                            const agyH = Math.round(((d.agyTokens || 0) / maxDayTokens) * 100)
-                            const cdxH = Math.round(((d.codexTokens || 0) / maxDayTokens) * 100)
-                            const cldH = Math.round(((d.claudeTokens || 0) / maxDayTokens) * 100)
-                            const perH = Math.round(((d.personaTokens || 0) / maxDayTokens) * 100)
-                            const tip = [
-                              d.date,
-                              `DSH: ${formatTokens(d.dshTokens || 0)}`,
-                              `AGY: ${formatTokens(d.agyTokens || 0)}`,
-                              `Codex: ${formatTokens(d.codexTokens || 0)}`,
-                              `Claude: ${formatTokens(d.claudeTokens || 0)}`,
-                              `Persona: ${formatTokens(d.personaTokens || 0)}`,
-                            ].join('\n')
+                            const tipLines = [d.date]
+                            const segments = []
+                            for (const srcId of dailySourceIds) {
+                              const tok = getDaySourceTokens(d, srcId)
+                              tipLines.push(`${srcLabel(srcId)}: ${formatTokens(tok)}`)
+                              const pct = Math.round((tok / maxDayTokens) * 100)
+                              if (pct > 0) {
+                                segments.push(
+                                  h('div', {
+                                    key: srcId,
+                                    style: { height: `${Math.max(3, pct)}%`, background: resolveEngineColor(srcId, enginesMeta) },
+                                  }),
+                                )
+                              }
+                            }
                             return h(
                               'div',
-                              { key: d.date, className: 'dsh-an-bar-col', title: tip },
-                              h(
-                                'div',
-                                { className: 'dsh-an-bar-stack' },
-                                perH > 0 && h('div', { style: { height: `${Math.max(3, perH)}%`, background: 'rgba(126, 186, 255, 0.88)' } }),
-                                cldH > 0 && h('div', { style: { height: `${Math.max(3, cldH)}%`, background: 'rgba(245, 169, 108, 0.88)' } }),
-                                cdxH > 0 && h('div', { style: { height: `${Math.max(3, cdxH)}%`, background: 'rgba(163, 154, 255, 0.88)' } }),
-                                agyH > 0 && h('div', { style: { height: `${Math.max(3, agyH)}%`, background: 'rgba(100, 202, 217, 0.88)' } }),
-                                dshH > 0 && h('div', { style: { height: `${Math.max(3, dshH)}%`, background: 'rgba(103, 216, 148, 0.82)' } }),
-                              ),
+                              { key: d.date, className: 'dsh-an-bar-col', title: tipLines.join('\n') },
+                              h('div', { className: 'dsh-an-bar-stack' }, segments),
                               h('span', { className: 'dsh-an-bar-lbl' }, d.date.slice(5)),
                             )
                           }),
@@ -4011,7 +5078,7 @@ window.__ModuleLoader__.load({
                                 'tr',
                                 { key: `${m.source}:${m.model}` },
                                 h('td', { style: { fontFamily: 'ui-monospace, Menlo, monospace' } }, m.model),
-                                h('td', null, h('span', { className: 'dsh-unified-ws-badge', 'data-source': m.source }, srcLabel(m.source))),
+                                h('td', null, h('span', { className: 'dsh-unified-ws-badge', 'data-source': m.source, style: resolveEngineStyle(m.source, enginesMeta) }, srcLabel(m.source))),
                                 h('td', null, String(m.turns)),
                                 h(
                                   'td',
@@ -4076,7 +5143,7 @@ window.__ModuleLoader__.load({
                               h(
                                 'tr',
                                 { key: `${r.ts}-${idx}`, title: r.title || '' },
-                                h('td', null, h('span', { className: 'dsh-unified-ws-badge', 'data-source': r.source }, srcLabel(r.source))),
+                                h('td', null, h('span', { className: 'dsh-unified-ws-badge', 'data-source': r.source, style: resolveEngineStyle(r.source, enginesMeta) }, srcLabel(r.source))),
                                 h('td', { style: { fontFamily: 'ui-monospace, Menlo, monospace' } }, r.model),
                                 h('td', null, r.ttftMs !== null ? formatMs(r.ttftMs) : '--'),
                                 h('td', null, r.tokPerSec !== null ? `${r.tokPerSec.toFixed(1)}` : '--'),
@@ -4318,7 +5385,17 @@ window.__ModuleLoader__.load({
           )
         })
 
-        function PersonaPage({ t }) {
+        function PersonaPage({ t, preview = null }) {
+          const isPreview = Boolean(preview)
+          const pluginSettingsState = usePluginSettings(isPreview)
+          const effectiveSettingsState = preview?.settings
+            ? {
+                ...pluginSettingsState,
+                settings: { ...DEFAULT_CLIENT_SETTINGS, ...preview.settings },
+              }
+            : pluginSettingsState
+          const effectiveSettings = effectiveSettingsState.settings || DEFAULT_CLIENT_SETTINGS
+          const [settingsOpen, setSettingsOpen] = React.useState(Boolean(preview?.settingsOpen))
           const [route, setRoute] = React.useState(() => activeRoute)
           const [iframeRoute, setIframeRoute] = React.useState(() => (activeRoute === ANALYTICS_ROUTE ? '/' : activeRoute))
           const [observedRoute, setObservedRoute] = React.useState(() => activeRoute)
@@ -4983,32 +6060,50 @@ window.__ModuleLoader__.load({
             })
           }
 
+          const visibleRoutes = React.useMemo(() => {
+            const raw = Array.isArray(effectiveSettings.routes) && effectiveSettings.routes.length > 0
+              ? effectiveSettings.routes
+              : ROUTES
+            return raw.filter((r) => r && r.enabled !== false && typeof r.path === 'string' && r.path.startsWith('/') && !r.path.startsWith('//'))
+          }, [effectiveSettings.routes])
+
           return h(
             'div',
-            { className: 'dsh-persona-panel' },
+            { className: 'dsh-persona-panel', 'data-glass-preset': effectiveSettings.glassPreset || 'smoky' },
             h(
               'div',
               { className: 'dsh-persona-panel-bar' },
               h(
                 'div',
                 { className: 'dsh-persona-panel-tabs', role: 'group', 'aria-label': t('panel.title') },
-                ROUTES.map(item =>
+                visibleRoutes.map(item =>
                   h(
                     'button',
                     {
                       key: item.id,
                       type: 'button',
                       className: 'dsh-persona-panel-tab',
+                      'data-route-id': item.id,
                       'aria-pressed': route === item.path,
                       onClick: () => setSharedRoute(item.path, item.path === '/' ? 'persona:main' : ''),
                     },
-                    t(item.labelKey),
+                    resolveRouteLabel(item, t),
                   ),
                 ),
               ),
               h(
                 'div',
                 { className: 'dsh-persona-panel-actions' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-persona-panel-btn',
+                    'data-action': 'open-plugin-settings',
+                    onClick: () => setSettingsOpen(true),
+                  },
+                  `⚙ ${t('settings.open')}`,
+                ),
                 h(
                   'button',
                   {
@@ -5190,6 +6285,14 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'dsh-persona-preview-body' }, renderPreviewBody()),
                 ),
             ),
+            h(PluginSettingsModal, {
+              open: settingsOpen,
+              onClose: () => setSettingsOpen(false),
+              settingsState: effectiveSettingsState,
+              onMutate: mutatePluginSettings,
+              t,
+              isPreview,
+            }),
           )
         }
 
@@ -5204,6 +6307,7 @@ window.__ModuleLoader__.load({
           const [dshList, setDshList] = React.useState(() => dshSessions)
           const [extList, setExtList] = React.useState([])
           const [extArchived, setExtArchived] = React.useState([])
+          const [enginesMeta, setEnginesMeta] = React.useState(null)
           const [mainWorking, setMainWorking] = React.useState(false)
           const [offline, setOffline] = React.useState(false)
           const [selectedKey, setSelectedKey] = React.useState(() => activeKey)
@@ -5347,6 +6451,9 @@ window.__ModuleLoader__.load({
               if (serverMachineId) setDefaultMachineId(serverMachineId)
               const items = Array.isArray(data?.sessions) ? data.sessions.map(s => mapExt(s, false, serverMachineId)) : []
               setExtList(items)
+              if (data?.enginesMeta && typeof data.enginesMeta === 'object') {
+                setEnginesMeta(data.enginesMeta)
+              }
               if (includeArchived || data?.archivedLoaded === true) {
                 const archItems = Array.isArray(data?.archivedSessions) ? data.archivedSessions.map(s => mapExt(s, true, serverMachineId)) : []
                 setExtArchived(archItems)
@@ -5406,25 +6513,32 @@ window.__ModuleLoader__.load({
             }
           }, [loadExternal, hasWorkingExternal, showArchived])
 
-          const hasAgy = React.useMemo(
-            () => extList.some(item => item.source === 'agy') || extArchived.some(item => item.source === 'agy'),
-            [extList, extArchived],
-          )
-          const hasCodex = React.useMemo(
-            () => extList.some(item => item.source === 'codex') || extArchived.some(item => item.source === 'codex'),
-            [extList, extArchived],
-          )
-          const hasClaude = React.useMemo(
-            () => extList.some(item => item.source === 'claude') || extArchived.some(item => item.source === 'claude'),
-            [extList, extArchived],
-          )
           const visibleSources = React.useMemo(() => {
             const list = [SOURCES[0], SOURCES[1]]
-            if (hasAgy) list.push(SOURCES[2])
-            if (hasCodex) list.push(SOURCES[3])
-            if (hasClaude) list.push(SOURCES[4])
+            const seen = new Set(['all', 'dsh'])
+            const presentIds = new Set()
+            for (const item of extList) {
+              if (item?.source) presentIds.add(item.source)
+            }
+            for (const item of extArchived) {
+              if (item?.source) presentIds.add(item.source)
+            }
+            const preferredOrder = ['agy', 'codex', 'claude', 'pi', 'omp', 'cursor', 'trae']
+            for (const id of preferredOrder) {
+              if (presentIds.has(id) && !seen.has(id)) {
+                seen.add(id)
+                const staticEntry = SOURCES.find((s) => s.id === id)
+                list.push(staticEntry || { id, label: formatSourceLabel(id, enginesMeta) })
+              }
+            }
+            for (const id of presentIds) {
+              if (!seen.has(id)) {
+                seen.add(id)
+                list.push({ id, label: formatSourceLabel(id, enginesMeta) })
+              }
+            }
             return list
-          }, [hasAgy, hasCodex, hasClaude])
+          }, [extList, extArchived, enginesMeta])
           const effectiveSource = visibleSources.some(s => s.id === source) ? source : 'all'
 
           const archivedCount = React.useMemo(() => {
@@ -5441,7 +6555,7 @@ window.__ModuleLoader__.load({
                 combined.push(item)
               }
             }
-            if (effectiveSource === 'all' || effectiveSource === 'agy' || effectiveSource === 'codex' || effectiveSource === 'claude') {
+            if (effectiveSource === 'all' || effectiveSource !== 'dsh') {
               const pool = showArchived ? extArchived : extList
               for (const item of pool) {
                 if (effectiveSource !== 'all' && item.source !== effectiveSource) continue
@@ -5673,7 +6787,7 @@ window.__ModuleLoader__.load({
                   onClick: () => handleOpen(item),
                 },
                 item.status === 'working' && h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
-                h('span', { className: 'dsh-unified-ws-badge', 'data-source': item.source }, formatSourceLabel(item.source)),
+                h('span', { className: 'dsh-unified-ws-badge', 'data-source': item.source, style: resolveEngineStyle(item.source, enginesMeta) }, formatSourceLabel(item.source, enginesMeta)),
                 h(
                   'div',
                   { className: 'dsh-unified-ws-row-main' },
@@ -5837,7 +6951,7 @@ window.__ModuleLoader__.load({
                             'aria-pressed': effectiveSource === item.id,
                             onClick: () => changeSource(item.id),
                           },
-                          t(item.labelKey),
+                          item.label || t(item.labelKey),
                         ),
                       ),
                     ),
@@ -5886,7 +7000,7 @@ window.__ModuleLoader__.load({
                               'aria-pressed': effectiveSource === item.id,
                               onClick: () => changeSource(item.id),
                             },
-                            t(item.labelKey),
+                            item.label || t(item.labelKey),
                           ),
                         ),
                       ),
@@ -6174,6 +7288,16 @@ window.__ModuleLoader__.load({
         function HomeCommandCenter({ t, preview = null, standalone = true }) {
           const isPreview = Boolean(preview)
           const liveAttention = useAttention(isPreview)
+          const pluginSettingsState = usePluginSettings(isPreview)
+          const effectiveSettingsState = preview?.settings || preview?.engines
+            ? {
+                ...pluginSettingsState,
+                settings: { ...DEFAULT_CLIENT_SETTINGS, ...(preview?.settings || {}) },
+                engines: preview?.engines || pluginSettingsState.engines,
+              }
+            : pluginSettingsState
+          const effectiveSettings = effectiveSettingsState.settings || DEFAULT_CLIENT_SETTINGS
+          const [settingsOpen, setSettingsOpen] = React.useState(Boolean(preview?.settingsOpen))
           const [telemetryOpen, setTelemetryOpen] = React.useState(false)
           const [tasksExpanded, setTasksExpanded] = React.useState(false)
           const [deliveriesExpanded, setDeliveriesExpanded] = React.useState(false)
@@ -6235,14 +7359,15 @@ window.__ModuleLoader__.load({
             }
           }, [isPreview])
 
-          // Mount-immediate fetch + 120s silent refresh + 30s countdown tick
+          // Mount-immediate fetch + configurable silent refresh + 30s countdown tick
+          const quotasIntervalMs = Math.max(15_000, Math.min(3_600_000, Number(effectiveSettings.quotasRefreshIntervalMs) || QUOTAS_REFRESH_INTERVAL_MS))
           React.useEffect(() => {
             if (isPreview) return () => {}
             void loadQuotas(false)
             const pollTimer = window.setInterval(() => {
               if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
               void loadQuotas(false)
-            }, QUOTAS_REFRESH_INTERVAL_MS)
+            }, quotasIntervalMs)
             const tickTimer = window.setInterval(() => {
               if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
               setNowTick(Date.now())
@@ -6262,7 +7387,7 @@ window.__ModuleLoader__.load({
                 document.removeEventListener('visibilitychange', onVisibility)
               }
             }
-          }, [isPreview, loadQuotas])
+          }, [isPreview, loadQuotas, quotasIntervalMs])
 
           const showFeedback = (msg) => {
             setFeedback(msg)
@@ -6772,7 +7897,7 @@ window.__ModuleLoader__.load({
 
             return h(
               'section',
-              { className: 'dsh-home-glass dsh-home-quotas-section', 'data-module': 'provider-quotas' },
+              { key: 'quotas', className: 'dsh-home-glass dsh-home-quotas-section', 'data-module': 'provider-quotas', 'data-section-id': 'quotas' },
               h(
                 'div',
                 { className: 'dsh-home-quotas-head' },
@@ -7055,17 +8180,34 @@ window.__ModuleLoader__.load({
             )
           }
 
+          const personaOffline = Boolean(
+            preview?.attention
+              ? preview.attention.online === false
+              : (data && (data.online === false || data.health?.online === false)),
+          )
+          const hidePersonaSections = personaOffline && effectiveSettings.autoHidePersonaSectionsWhenOffline !== false
+          const homeSectionsConfig = Array.isArray(effectiveSettings.homeSections) && effectiveSettings.homeSections.length > 0
+            ? effectiveSettings.homeSections
+            : DEFAULT_HOME_SECTIONS
+
+          const personaOnlyIds = new Set(['needsYou', 'tasks', 'deliveries'])
+          const activeHomeSectionIds = homeSectionsConfig
+            .filter((s) => s && s.enabled !== false && (!hidePersonaSections || !personaOnlyIds.has(s.id)))
+            .map((s) => s.id)
+
           return h(
             'div',
             {
               className: 'dsh-home-shell',
               'data-screen': 'command-center',
               'data-standalone': standalone ? 'true' : 'false',
+              'data-glass-preset': effectiveSettings.glassPreset || 'smoky',
+              'data-persona-offline-compact': hidePersonaSections ? 'true' : 'false',
             },
             h(
               'div',
               { className: 'dsh-home-inner' },
-              // Top Command Bar: Greeting + Live Health Pills + Single-Row Dual-Track Launch
+              // Top Command Bar: Greeting + Live Health Pills + Single-Row Dual-Track Launch + Settings
               h(
                 'header',
                 { className: 'dsh-home-glass dsh-home-topbar' },
@@ -7076,24 +8218,34 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { className: 'dsh-home-health-pills' },
-                    h(
-                      'span',
-                      { className: 'dsh-home-health-pill' },
-                      h('span', { className: 'dsh-att-dot', 'data-state': hubState }),
-                      `${t('home.healthHub')} ${hubStatusLabel}`,
-                      typeof health?.latencyMs === 'number' && ` ${t('home.healthLatency').replace('{ms}', String(health.latencyMs))}`,
-                    ),
-                    h(
-                      'span',
-                      { className: 'dsh-home-health-pill' },
-                      h('span', { className: 'dsh-att-dot', 'data-state': health?.proxyOnline !== false ? 'online' : 'offline' }),
-                      `${t('home.healthProxy')} ${health?.proxyOnline !== false ? t('home.healthOk') : t('home.healthDown')}`,
-                    ),
-                    h(
-                      'span',
-                      { className: 'dsh-home-health-pill' },
-                      `${t('home.healthMachines')} ${health?.onlineMachines ?? 0}/${health?.totalMachines ?? 0}`,
-                    ),
+                    hidePersonaSections &&
+                      h(
+                        'span',
+                        { className: 'dsh-home-health-pill dsh-home-local-pill', 'data-pill': 'persona-local-mode' },
+                        h('span', { className: 'dsh-att-dot', 'data-state': 'offline' }),
+                        t('home.personaOfflineLocalMode'),
+                      ),
+                    !hidePersonaSections &&
+                      h(
+                        'span',
+                        { className: 'dsh-home-health-pill' },
+                        h('span', { className: 'dsh-att-dot', 'data-state': hubState }),
+                        `${t('home.healthHub')} ${hubStatusLabel}`,
+                        typeof health?.latencyMs === 'number' && ` ${t('home.healthLatency').replace('{ms}', String(health.latencyMs))}`,
+                      ),
+                    !hidePersonaSections &&
+                      h(
+                        'span',
+                        { className: 'dsh-home-health-pill' },
+                        h('span', { className: 'dsh-att-dot', 'data-state': health?.proxyOnline !== false ? 'online' : 'offline' }),
+                        `${t('home.healthProxy')} ${health?.proxyOnline !== false ? t('home.healthOk') : t('home.healthDown')}`,
+                      ),
+                    !hidePersonaSections &&
+                      h(
+                        'span',
+                        { className: 'dsh-home-health-pill' },
+                        `${t('home.healthMachines')} ${health?.onlineMachines ?? 0}/${health?.totalMachines ?? 0}`,
+                      ),
                     h(
                       'span',
                       { className: 'dsh-home-health-pill' },
@@ -7126,265 +8278,319 @@ window.__ModuleLoader__.load({
                       },
                       t('home.launchSubmit'),
                     ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-home-settings-btn',
+                        'data-action': 'open-plugin-settings',
+                        onClick: () => setSettingsOpen(true),
+                      },
+                      `⚙ ${t('settings.open')}`,
+                    ),
                   ),
                 ),
               ),
               feedback && h('div', { className: 'dsh-home-feedback', role: 'status' }, feedback),
-              // First Screen Hero Strip: Independent 3-Column Model Quota Cards (Antigravity + Codex + DeepSeek)
-              renderQuotaCards(),
-              // First Screen Adaptive Columns (Compact single-column by default; 5:7 split at >= 860px container)
-              h(
-                'div',
-                { className: 'dsh-home-columns' },
-                // Left Column: Needs Your Decision (Full list, zero nested scroll)
-                h(
-                  'section',
-                  {
-                    className: 'dsh-home-glass dsh-home-panel',
-                    'data-module': 'needs-decision',
-                    'data-alert': needsYou.length > 0 ? 'true' : 'false',
-                  },
-                  h(
-                    'div',
-                    { className: 'dsh-home-panel-head' },
-                    h(
-                      'span',
-                      { className: 'dsh-home-panel-title' },
-                      h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'alert' }),
-                      t('home.needsTitle'),
-                    ),
-                    h(
-                      'span',
-                      { className: 'dsh-att-sec-badge', 'data-alert': needsYou.length > 0 ? 'true' : 'false' },
-                      String(needsYou.length),
-                    ),
-                  ),
-                  h(
-                    'div',
-                    { className: 'dsh-home-stack' },
-                    needsYou.length === 0
-                      ? h(
-                          'div',
-                          { className: 'dsh-home-empty-clean' },
-                          h('span', { className: 'dsh-home-empty-check', 'aria-hidden': 'true' }, '✓'),
-                          h('span', null, t('home.emptyNeedsClean')),
-                        )
-                      : needsYou.map((item) =>
-                          h(
-                            'div',
-                            { key: item.id, className: 'dsh-home-needs-card' },
-                            h(
+              (() => {
+                const renderSectionById = (id) => {
+                  if (id === 'quotas') return renderQuotaCards()
+                  if (id === 'needsYou') {
+                    return h(
+                      'section',
+                      {
+                        key: 'needsYou',
+                        className: 'dsh-home-glass dsh-home-panel',
+                        'data-module': 'needs-decision',
+                        'data-section-id': 'needsYou',
+                        'data-alert': needsYou.length > 0 ? 'true' : 'false',
+                      },
+                      h(
+                        'div',
+                        { className: 'dsh-home-panel-head' },
+                        h(
+                          'span',
+                          { className: 'dsh-home-panel-title' },
+                          h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'alert' }),
+                          t('home.needsTitle'),
+                        ),
+                        h(
+                          'span',
+                          { className: 'dsh-att-sec-badge', 'data-alert': needsYou.length > 0 ? 'true' : 'false' },
+                          String(needsYou.length),
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-stack' },
+                        needsYou.length === 0
+                          ? h(
                               'div',
-                              { className: 'dsh-home-item-main' },
+                              { className: 'dsh-home-empty-clean' },
+                              h('span', { className: 'dsh-home-empty-check', 'aria-hidden': 'true' }, '✓'),
+                              h('span', null, t('home.emptyNeedsClean')),
+                            )
+                          : needsYou.map((item) =>
                               h(
                                 'div',
-                                { className: 'dsh-home-item-top' },
-                                h('span', { className: 'dsh-unified-ws-badge', 'data-source': 'persona' }, kindBadgeLabel(item.kind)),
-                                h('span', { className: 'dsh-home-item-title' }, item.title),
-                              ),
-                              (item.summary || item.project) &&
-                                h('span', { className: 'dsh-home-item-sub' }, item.summary || item.project),
-                            ),
-                            item.updatedAt > 0 &&
-                              h('span', { className: 'dsh-home-item-time' }, formatRelative(item.updatedAt, t)),
-                            h(
-                              'button',
-                              {
-                                type: 'button',
-                                className: 'dsh-home-action-btn',
-                                onClick: () => !isPreview && openExternalSession(item.route, item.id),
-                              },
-                              t('home.handleNow'),
-                            ),
-                          ),
-                        ),
-                  ),
-                ),
-                // Right Column: Live Long-Task Board + Compact Recent Deliveries
-                h(
-                  'div',
-                  { className: 'dsh-home-right-col' },
-                  h(
-                    'section',
-                    { className: 'dsh-home-glass dsh-home-panel', 'data-module': 'live-tasks' },
-                    h(
-                      'div',
-                      { className: 'dsh-home-panel-head' },
-                      h(
-                        'span',
-                        { className: 'dsh-home-panel-title' },
-                        h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'active' }),
-                        t('home.tasksTitle'),
-                      ),
-                      h('span', { className: 'dsh-att-sec-badge' }, String(activeTasks.length)),
-                    ),
-                    h(
-                      'div',
-                      { className: 'dsh-home-stack' },
-                      activeTasks.length === 0
-                        ? h('div', { className: 'dsh-home-empty-clean' }, t('att.emptyTasks'))
-                        : h(
-                            React.Fragment,
-                            null,
-                            visibleTasks.map((task) =>
-                              h(
-                                'button',
-                                {
-                                  key: task.id,
-                                  type: 'button',
-                                  className: 'dsh-home-task-row',
-                                  onClick: () => !isPreview && openExternalSession(task.route, task.id, task.cwd || ''),
-                                },
-                                task.status === 'working' &&
-                                  h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                                { key: item.id, className: 'dsh-home-needs-card' },
                                 h(
                                   'div',
                                   { className: 'dsh-home-item-main' },
-                                  h('span', { className: 'dsh-home-item-title' }, task.title),
                                   h(
-                                    'span',
-                                    { className: 'dsh-home-item-sub' },
-                                    [
-                                      task.project,
-                                      task.stage || (task.status === 'working' ? t('att.statusWorking') : t('att.statusWaiting')),
-                                      typeof task.progress === 'number' ? `${task.progress}%` : '',
-                                    ]
-                                      .filter(Boolean)
-                                      .join(' · '),
+                                    'div',
+                                    { className: 'dsh-home-item-top' },
+                                    h('span', { className: 'dsh-unified-ws-badge', 'data-source': 'persona', style: resolveEngineStyle('persona') }, kindBadgeLabel(item.kind)),
+                                    h('span', { className: 'dsh-home-item-title' }, item.title),
                                   ),
-                                  typeof task.progress === 'number' &&
-                                    h(
-                                      'div',
-                                      { className: 'dsh-att-progress' },
-                                      h('div', { className: 'dsh-att-progress-fill', style: { width: `${task.progress}%` } }),
-                                    ),
+                                  (item.summary || item.project) &&
+                                    h('span', { className: 'dsh-home-item-sub' }, item.summary || item.project),
                                 ),
+                                item.updatedAt > 0 &&
+                                  h('span', { className: 'dsh-home-item-time' }, formatRelative(item.updatedAt, t)),
+                                h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    className: 'dsh-home-action-btn',
+                                    onClick: () => !isPreview && openExternalSession(item.route, item.id),
+                                  },
+                                  t('home.handleNow'),
+                                ),
+                              ),
+                            ),
+                      ),
+                    )
+                  }
+                  if (id === 'tasks') {
+                    return h(
+                      'section',
+                      { key: 'tasks', className: 'dsh-home-glass dsh-home-panel', 'data-module': 'live-tasks', 'data-section-id': 'tasks' },
+                      h(
+                        'div',
+                        { className: 'dsh-home-panel-head' },
+                        h(
+                          'span',
+                          { className: 'dsh-home-panel-title' },
+                          h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'active' }),
+                          t('home.tasksTitle'),
+                        ),
+                        h('span', { className: 'dsh-att-sec-badge' }, String(activeTasks.length)),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-stack' },
+                        activeTasks.length === 0
+                          ? h('div', { className: 'dsh-home-empty-clean' }, t('att.emptyTasks'))
+                          : h(
+                              React.Fragment,
+                              null,
+                              visibleTasks.map((task) =>
+                                h(
+                                  'button',
+                                  {
+                                    key: task.id,
+                                    type: 'button',
+                                    className: 'dsh-home-task-row',
+                                    onClick: () => !isPreview && openExternalSession(task.route, task.id, task.cwd || ''),
+                                  },
+                                  task.status === 'working' &&
+                                    h('span', { className: 'dsh-unified-ws-spinner', 'aria-hidden': 'true' }),
+                                  h(
+                                    'div',
+                                    { className: 'dsh-home-item-main' },
+                                    h('span', { className: 'dsh-home-item-title' }, task.title),
+                                    h(
+                                      'span',
+                                      { className: 'dsh-home-item-sub' },
+                                      [
+                                        task.project,
+                                        task.stage || (task.status === 'working' ? t('att.statusWorking') : t('att.statusWaiting')),
+                                        typeof task.progress === 'number' ? `${task.progress}%` : '',
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · '),
+                                    ),
+                                    typeof task.progress === 'number' &&
+                                      h(
+                                        'div',
+                                        { className: 'dsh-att-progress' },
+                                        h('div', { className: 'dsh-att-progress-fill', style: { width: `${task.progress}%` } }),
+                                      ),
+                                  ),
+                                  h(
+                                    'div',
+                                    { className: 'dsh-home-task-meta' },
+                                    task.updatedAt > 0 &&
+                                      h('span', { className: 'dsh-home-item-time' }, formatRelative(task.updatedAt, t)),
+                                    h('span', { className: 'dsh-unified-ws-badge', 'data-source': task.source || 'persona', style: resolveEngineStyle(task.source || 'persona') }, formatSourceLabel(task.source || 'persona')),
+                                  ),
+                                ),
+                              ),
+                              hiddenTasksCount > 0 &&
+                                h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    className: 'dsh-home-more-btn',
+                                    'data-action': 'toggle-home-tasks',
+                                    'aria-expanded': tasksExpanded,
+                                    onClick: () => setTasksExpanded(v => !v),
+                                  },
+                                  tasksExpanded
+                                    ? t('home.collapseTasks')
+                                    : t('home.expandAllTasks').replace('{n}', String(hiddenTasksCount)),
+                                ),
+                            ),
+                      ),
+                    )
+                  }
+                  if (id === 'deliveries') {
+                    return h(
+                      'section',
+                      { key: 'deliveries', className: 'dsh-home-glass dsh-home-panel', 'data-module': 'recent-deliveries', 'data-section-id': 'deliveries' },
+                      h(
+                        'div',
+                        { className: 'dsh-home-panel-head' },
+                        h(
+                          'span',
+                          { className: 'dsh-home-panel-title' },
+                          h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'done' }),
+                          t('home.deliveriesTitle'),
+                        ),
+                        h('span', { className: 'dsh-att-sec-badge' }, String(recentDeliveries.length)),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-stack' },
+                        recentDeliveries.length === 0
+                          ? h('div', { className: 'dsh-home-empty-clean' }, t('att.emptyDeliveries'))
+                          : h(
+                              React.Fragment,
+                              null,
+                              visibleDeliveries.map((deliv) =>
                                 h(
                                   'div',
-                                  { className: 'dsh-home-task-meta' },
-                                  task.updatedAt > 0 &&
-                                    h('span', { className: 'dsh-home-item-time' }, formatRelative(task.updatedAt, t)),
-                                  h('span', { className: 'dsh-unified-ws-badge', 'data-source': task.source || 'persona' }, formatSourceLabel(task.source || 'persona')),
-                                ),
-                              ),
-                            ),
-                            hiddenTasksCount > 0 &&
-                              h(
-                                'button',
-                                {
-                                  type: 'button',
-                                  className: 'dsh-home-more-btn',
-                                  'data-action': 'toggle-home-tasks',
-                                  'aria-expanded': tasksExpanded,
-                                  onClick: () => setTasksExpanded(v => !v),
-                                },
-                                tasksExpanded
-                                  ? t('home.collapseTasks')
-                                  : t('home.expandAllTasks').replace('{n}', String(hiddenTasksCount)),
-                              ),
-                          ),
-                    ),
-                  ),
-                  h(
-                    'section',
-                    { className: 'dsh-home-glass dsh-home-panel', 'data-module': 'recent-deliveries' },
-                    h(
-                      'div',
-                      { className: 'dsh-home-panel-head' },
-                      h(
-                        'span',
-                        { className: 'dsh-home-panel-title' },
-                        h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'done' }),
-                        t('home.deliveriesTitle'),
-                      ),
-                      h('span', { className: 'dsh-att-sec-badge' }, String(recentDeliveries.length)),
-                    ),
-                    h(
-                      'div',
-                      { className: 'dsh-home-stack' },
-                      recentDeliveries.length === 0
-                        ? h('div', { className: 'dsh-home-empty-clean' }, t('att.emptyDeliveries'))
-                        : h(
-                            React.Fragment,
-                            null,
-                            visibleDeliveries.map((deliv) =>
-                              h(
-                                'div',
-                                { key: deliv.id, className: 'dsh-home-delivery-row' },
-                                h(
-                                  'button',
-                                  {
-                                    type: 'button',
-                                    className: 'dsh-home-delivery-click',
-                                    onClick: () => !isPreview && openExternalSession(deliv.route, deliv.id),
-                                  },
-                                  h('span', { className: 'dsh-home-item-title' }, deliv.title),
-                                  (deliv.summary || deliv.project) &&
-                                    h('span', { className: 'dsh-home-item-sub' }, deliv.summary || deliv.project),
-                                ),
-                                deliv.doneAt > 0 &&
-                                  h('span', { className: 'dsh-home-item-time' }, formatRelative(deliv.doneAt, t)),
-                                h(
-                                  'button',
-                                  {
-                                    type: 'button',
-                                    className: 'dsh-home-quote-btn',
-                                    title: t('att.insertToDsh'),
-                                    onClick: async () => {
-                                      if (isPreview) return
-                                      const res = await quoteDeliveryToDsh(deliv, t)
-                                      showFeedback(res.message)
+                                  { key: deliv.id, className: 'dsh-home-delivery-row' },
+                                  h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      className: 'dsh-home-delivery-click',
+                                      onClick: () => !isPreview && openExternalSession(deliv.route, deliv.id),
                                     },
-                                  },
-                                  `↩ ${t('home.quoteAction')}`,
+                                    h('span', { className: 'dsh-home-item-title' }, deliv.title),
+                                    (deliv.summary || deliv.project) &&
+                                      h('span', { className: 'dsh-home-item-sub' }, deliv.summary || deliv.project),
+                                  ),
+                                  deliv.doneAt > 0 &&
+                                    h('span', { className: 'dsh-home-item-time' }, formatRelative(deliv.doneAt, t)),
+                                  h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      className: 'dsh-home-quote-btn',
+                                      title: t('att.insertToDsh'),
+                                      onClick: async () => {
+                                        if (isPreview) return
+                                        const res = await quoteDeliveryToDsh(deliv, t)
+                                        showFeedback(res.message)
+                                      },
+                                    },
+                                    `↩ ${t('home.quoteAction')}`,
+                                  ),
                                 ),
                               ),
+                              hiddenDeliveriesCount > 0 &&
+                                h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    className: 'dsh-home-more-btn',
+                                    'aria-expanded': deliveriesExpanded,
+                                    onClick: () => setDeliveriesExpanded(v => !v),
+                                  },
+                                  deliveriesExpanded
+                                    ? t('home.collapseTasks')
+                                    : t('home.expandAllTasks').replace('{n}', String(hiddenDeliveriesCount)),
+                                ),
                             ),
-                            hiddenDeliveriesCount > 0 &&
-                              h(
-                                'button',
-                                {
-                                  type: 'button',
-                                  className: 'dsh-home-more-btn',
-                                  'aria-expanded': deliveriesExpanded,
-                                  onClick: () => setDeliveriesExpanded(v => !v),
-                                },
-                                deliveriesExpanded
-                                  ? t('home.collapseTasks')
-                                  : t('home.expandAllTasks').replace('{n}', String(hiddenDeliveriesCount)),
-                              ),
+                      ),
+                    )
+                  }
+                  return null
+                }
+
+                const out = []
+                for (let i = 0; i < activeHomeSectionIds.length; i++) {
+                  const id = activeHomeSectionIds[i]
+                  if (
+                    id === 'needsYou' &&
+                    activeHomeSectionIds[i + 1] === 'tasks' &&
+                    activeHomeSectionIds[i + 2] === 'deliveries'
+                  ) {
+                    out.push(
+                      h(
+                        'div',
+                        { key: 'persona-columns', className: 'dsh-home-columns' },
+                        renderSectionById('needsYou'),
+                        h(
+                          'div',
+                          { className: 'dsh-home-right-col' },
+                          renderSectionById('tasks'),
+                          renderSectionById('deliveries'),
+                        ),
+                      ),
+                    )
+                    i += 2
+                    continue
+                  }
+                  if (id === 'analytics') {
+                    out.push(
+                      h(
+                        'section',
+                        {
+                          key: 'analytics',
+                          className: 'dsh-home-glass dsh-home-telemetry-section',
+                          'data-screen': 'second-screen-telemetry',
+                          'data-section-id': 'analytics',
+                        },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-home-telemetry-toggle',
+                            'aria-expanded': telemetryOpen,
+                            onClick: () => setTelemetryOpen(v => !v),
+                          },
+                          h('span', null, t('home.telemetryToggle')),
+                          h(
+                            'span',
+                            { className: 'dsh-home-telemetry-toggle-hint' },
+                            telemetryOpen ? `▴ ${t('home.telemetryCollapse')}` : `▾ ${t('home.telemetryExpand')}`,
                           ),
-                    ),
-                  ),
-                ),
-              ),
-              // Second Screen: Collapsible Cross-Engine Telemetry (Transparent glass, no dark box)
-              h(
-                'section',
-                {
-                  className: 'dsh-home-glass dsh-home-telemetry-section',
-                  'data-screen': 'second-screen-telemetry',
-                },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dsh-home-telemetry-toggle',
-                    'aria-expanded': telemetryOpen,
-                    onClick: () => setTelemetryOpen(v => !v),
-                  },
-                  h('span', null, t('home.telemetryToggle')),
-                  h(
-                    'span',
-                    { className: 'dsh-home-telemetry-toggle-hint' },
-                    telemetryOpen ? `▴ ${t('home.telemetryCollapse')}` : `▾ ${t('home.telemetryExpand')}`,
-                  ),
-                ),
-                telemetryOpen &&
-                  !isPreview &&
-                  h(AnalyticsDashboard, { t, compact: true }),
-              ),
+                        ),
+                        telemetryOpen &&
+                          !isPreview &&
+                          h(AnalyticsDashboard, { t, compact: true }),
+                      ),
+                    )
+                    continue
+                  }
+                  const node = renderSectionById(id)
+                  if (node) out.push(node)
+                }
+                return out
+              })(),
             ),
+            h(PluginSettingsModal, {
+              open: settingsOpen,
+              onClose: () => setSettingsOpen(false),
+              settingsState: effectiveSettingsState,
+              onMutate: mutatePluginSettings,
+              t,
+              isPreview,
+            }),
           )
         }
 
