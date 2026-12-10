@@ -10,6 +10,8 @@ import {
   PROMOTE_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
   QUOTAS_PATH,
+  QUOTA_PROVIDERS_FILE,
+  QUOTA_PROVIDERS_PATH,
   SESSIONS_PATH,
   TELEMETRY_PATH,
   classifySource,
@@ -57,8 +59,16 @@ import {
   promoteDshSession,
 } from './src/server/attention.mjs'
 import {
+  addQuotaProvider,
   clearQuotasCache,
+  createQuotaRegistry,
+  eraseQuotaProvider,
+  extractSafeJsonPath,
+  getQuotaProvidersState,
   getQuotasSnapshot,
+  handleQuotaProvidersMutation,
+  listQuotaProviders,
+  loadQuotaProvidersConfig,
   parseAccountBalance,
   parseAntigravityUsage,
   parseAntigravityUsageJson,
@@ -66,6 +76,9 @@ import {
   parsePlatformBalance,
   readAntigravityQuota,
   resolveDeepSeekKeys,
+  restoreQuotaProvider,
+  saveQuotaProvidersConfig,
+  validateCustomHttpProvider,
 } from './src/server/quotas.mjs'
 import { startGlassProxy } from './src/server/proxy.mjs'
 import {
@@ -88,6 +101,8 @@ export {
   ATTENTION_PATH,
   PROMOTE_PATH,
   QUOTAS_PATH,
+  QUOTA_PROVIDERS_FILE,
+  QUOTA_PROVIDERS_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
   classifySource,
   folderName,
@@ -115,8 +130,16 @@ export {
   getAttentionSnapshot,
   buildPromoteDraft,
   promoteDshSession,
+  addQuotaProvider,
   clearQuotasCache,
+  createQuotaRegistry,
+  eraseQuotaProvider,
+  extractSafeJsonPath,
+  getQuotaProvidersState,
   getQuotasSnapshot,
+  handleQuotaProvidersMutation,
+  listQuotaProviders,
+  loadQuotaProvidersConfig,
   parseAccountBalance,
   parsePlatformBalance,
   parseCodexRateLimits,
@@ -124,6 +147,9 @@ export {
   parseAntigravityUsageJson,
   readAntigravityQuota,
   resolveDeepSeekKeys,
+  restoreQuotaProvider,
+  saveQuotaProvidersConfig,
+  validateCustomHttpProvider,
   startGlassProxy,
   isSensitivePath,
   resolveAllowedRoots,
@@ -407,6 +433,72 @@ export function apply(ctx) {
           },
         }),
       'dsh-persona-panel: quotas route',
+    )
+
+    scoped.effect(
+      () =>
+        register.call(connection.fetch, {
+          path: QUOTA_PROVIDERS_PATH,
+          methods: ['GET', 'POST', 'DELETE'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            if (request.method === 'GET') {
+              const readCheck = validateReadRequest(request)
+              if (!readCheck.ok) {
+                return Response.json(
+                  { ok: false, error: readCheck.error },
+                  { status: readCheck.status, headers: { 'cache-control': 'no-store' } },
+                )
+              }
+              const data = await getQuotaProvidersState()
+              return Response.json(data, { headers: { 'cache-control': 'no-store' } })
+            }
+
+            const writeCheck = validateWriteRequest(request)
+            if (!writeCheck.ok) {
+              return Response.json(
+                { ok: false, error: writeCheck.error },
+                { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+
+            if (request.method === 'DELETE') {
+              const url = new URL(request.url)
+              let id = url.searchParams.get('id') || ''
+              if (!id) {
+                try {
+                  const body = await request.json()
+                  id = typeof body?.id === 'string' ? body.id : ''
+                } catch {}
+              }
+              const result = await handleQuotaProvidersMutation({ action: 'erase', id })
+              return Response.json(result, {
+                status: result.status || (result.ok ? 200 : 400),
+                headers: { 'cache-control': 'no-store' },
+              })
+            }
+
+            let body = null
+            try {
+              body = await request.json()
+            } catch (err) {
+              logWarn('route.quotaProviders', 'Rejected malformed JSON body on quota providers route', {
+                route: QUOTA_PROVIDERS_PATH,
+                code: extractErrorCode(err),
+              })
+              return Response.json(
+                { ok: false, error: '无效的 JSON 请求体' },
+                { status: 400, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+            const result = await handleQuotaProvidersMutation(body || {})
+            return Response.json(result, {
+              status: result.status || (result.ok ? 200 : 400),
+              headers: { 'cache-control': 'no-store' },
+            })
+          },
+        }),
+      'dsh-persona-panel: quota providers route',
     )
 
     scoped.effect(

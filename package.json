@@ -1,17 +1,28 @@
 {
-  "name": "dsh-persona-panel",
-  "version": "0.12.0",
-  "description": "DeepSeek Harness 桌面端 Persona 集成插件：支持统一侧栏与归档、可选接入 Antigravity / Codex / Claude、透明毛玻璃主题、右侧文件预览、单轮性能条与跨引擎统计看板。",
+  "name": "@iaggbond/dsh-persona-panel",
+  "version": "0.13.0",
+  "description": "DeepSeek Harness 桌面端 Persona（nwverse/persona）集成插件：原生毛玻璃指挥台首页、可扩展弹性模型额度看板、统一侧栏与归档、右侧文件预览、单轮性能条与跨引擎统计。",
+  "author": "IAGGBOND",
+  "homepage": "https://github.com/IAGGBOND/dsh-persona-panel#readme",
+  "bugs": {
+    "url": "https://github.com/IAGGBOND/dsh-persona-panel/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/IAGGBOND/dsh-persona-panel.git"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "keywords": [
     "dsh",
     "deepseek-harness",
+    "dsh-plugin",
     "persona",
+    "nwverse",
     "antigravity",
     "codex",
+    "quotas",
     "telemetry"
   ],
   "license": "MIT",
@@ -25,15 +36,21 @@
     "node": ">=18.14.0",
     "dsh": ">=0.2.1-rc.5"
   },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.0"
+  },
   "exports": {
     ".": "./index.mjs",
     "./client": "./client.js",
     "./package.json": "./package.json",
-    "./cordis.patch.yml": "./cordis.patch.yml"
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "index.mjs",
     "src/",
+    "locale/",
     "client.js",
     "cordis.patch.yml",
     "icon.svg",
@@ -41,6 +58,7 @@
     "LICENSE"
   ],
   "dsh": {
+    "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
     },

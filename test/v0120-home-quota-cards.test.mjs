@@ -17,10 +17,10 @@ import {
 
 const ROOT_DIR = path.resolve(process.cwd())
 
-test('v0.12.0: package.json 与服务端 PLUGIN_VERSION 统一升至 0.12.0', async () => {
+test('v0.12.0: package.json 与服务端 PLUGIN_VERSION 保持一致', async () => {
   const pkg = JSON.parse(await readFile(path.join(ROOT_DIR, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '0.12.0')
-  assert.equal(PLUGIN_VERSION, '0.12.0')
+  assert.equal(pkg.version, PLUGIN_VERSION)
+  assert.match(PLUGIN_VERSION, /^0\.(?:1[2-9]|[2-9]\d)\.\d+$/u)
 })
 
 test('v0.12.0: Antigravity 优先解析 agy usage --json（含 0% 与极小非零百分比边界）并兼容 TSV 回退', async () => {

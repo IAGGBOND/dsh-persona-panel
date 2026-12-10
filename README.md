@@ -1,17 +1,23 @@
-# dsh-persona-panel
+# @iaggbond/dsh-persona-panel
 
-适用于 **DeepSeek Harness（DSH）桌面端** 的插件，将本地 **Persona** 服务集成至 DSH 界面，并提供统一的会话侧栏、归档管理、文件预览与跨引擎性能统计。
+适用于 **DeepSeek Harness（DSH）桌面端** 的社区开源集成插件（`v0.13.0`），用于对接 **[nwverse/persona](https://github.com/nwverse/persona) 多端个人 AI 助手与 Agent 编排中枢**（而非单个工作区内的角色人设记忆卡）。
 
-所有功能以标准 DSH 插件方式实现，无需修改 DSH 或 Persona 源码。
+所有功能均以标准 DSH 插件（`manifestVersion: 1`）与零构建原生 ESM 方式实现，无需修改 DSH 或 Persona 源码。
+
+> **命名说明（v0.13.0）**：因 npm 官方源上未加作用域的 `dsh-persona-panel` 已被其他项目注册，本插件自 `v0.13.0` 起统一采用作用域包名 **`@iaggbond/dsh-persona-panel`**，同时保留 `/api/dsh-persona-panel/...` 内部路由与 `~/.dsh/data/dsh-persona-panel/` 本地数据目录，确保升级过程 `telemetry.jsonl` 等历史数据零丢失。
 
 ## 功能特性
 
-- **统一会话侧栏与归档**：整合 DSH 原生会话与本地 Persona 会话，支持搜索、一键归档/取消归档及归档箱视图。当本地接入 Antigravity（AGY）或 Codex 时，自动按来源展示对应筛选标签；未接入时自动隐藏冗余入口。
-- **毛玻璃主题适配**：内置仅监听 `127.0.0.1` 的本地 HTTP / WebSocket 代理，为嵌入的 Persona 界面注入四层深色烟熏毛玻璃样式（L0 ～ L3），与 DSH 桌面端壁纸和视觉层次保持一致。
-- **右侧文件预览分栏**：支持在对话中直接点击 Markdown、代码、图片及目录路径于右侧可拖拽分栏中预览，支持多标签、Markdown 渲染/源码切换与行号高亮。
-- **单轮性能状态条**：实时展示当前会话的模型名称、思考耗时、TTFT（首字延迟）、生成速率（tok/s）、本轮产出与上下文占用（悬停显示 `context_breakdown` 明细），单轮记录持久化至 `~/.dsh/data/dsh-persona-panel/telemetry.jsonl`。
-- **统计看板与首页小组件**：提供独立的「统计」视图并向 `dsh-home` 注册「跨引擎性能统计」小组件，汇总 DSH 本地台账（`~/.dsh/data/dsh-home/ledger.json`）与 Persona 采集记录，展示轮次、产出趋势及模型性能对比。
-- **自适应降级**：本地 Persona 未启动时，启动流程保持在 DSH 原生界面，侧栏自动退化为纯 DSH 模式，新建按钮回退为创建 DSH 会话，Persona 面板内提供清晰的状态说明与重试入口。
+- **原生毛玻璃指挥台首页**：接管 DSH 首页并提供深色烟熏毛玻璃（L0 ～ L3）视觉层次，整合「需要你拍板」、长任务实时看板、最近交付、双轨快速发起（Enter 直达 DSH 对话 / 主按钮派发 Persona 长任务）与系统健康指示器。
+- **可扩展弹性模型额度看板（v0.13.0 新增）**：
+  - 首屏内置 **Google Antigravity**、**OpenAI Codex**、**DeepSeek API** 三大额度源，支持多时间窗进度条、重置/恢复倒计时与余额明细；
+  - 彻底移除固定三列硬编码，按实际可见卡片数（`0 / 1 / 2 / 3 / 4+`）自适应弹性排布；
+  - 支持前端可视化「管理」面板一键 `erase` 移除、恢复内置源、切换「自动隐藏未安装/未配置项」，以及安全添加自定义 HTTP JSON 额度源；
+  - 后端导出 `QuotaProviderRegistry` 编程接口（`addQuotaProvider` / `eraseQuotaProvider` / `restoreQuotaProvider` / `listQuotaProviders`），单源超时或未安装完全容差隔离。
+- **注意力调度台与 `/promote` 会话转待办**：聚合 Persona 交互请求、收件箱、活跃任务与交付动态，支持将当前 DSH 对话一键打包上下文升级为 Persona 长任务（离线时自动降级为可复制草稿）。
+- **跨引擎统一会话侧栏与归档**：整合 DSH 原生会话与 Persona / Antigravity（AGY） / Codex / Claude 会话，支持来源筛选、搜索、一键归档/取消归档与归档箱视图；未接入外部引擎时自动隐藏冗余入口。
+- **白名单防软链右侧文件预览**：支持在对话中点击 Markdown、代码、图片及目录路径于右侧可拖拽分栏中预览，支持多标签、渲染/源码切换与行号高亮。
+- **单轮性能条与 30 天跨引擎统计看板**：实时展示当前会话的模型名称、思考耗时、TTFT（首字延迟）、生成速率（tok/s）、本轮产出与上下文占用；第二屏折叠区与独立「统计」视图汇总 DSH 本地台账（`~/.dsh/data/dsh-home/ledger.json`）与 Persona 采集记录，支持 7 天 / 30 天跨引擎趋势与模型对比。
 
 ## 环境要求
 
@@ -19,101 +25,39 @@
   - DeepSeek Harness 桌面端（`dsh >= 0.2.1-rc.5`）
   - Node.js `>= 18.14.0`（服务端与测试均基于原生 ESM 与 `node:test`，零构建依赖）
 - **可选（按需启用）**：
-  - 本地 **Persona** 服务（提供 Persona 主会话及外部引擎桥接）
-  - **Antigravity Desktop（AGY）** 与 / 或 **Codex**（由本地 `persona-node` 自动发现，非必选项）
-  - **`dsh-home`** 插件（用于将「跨引擎性能统计」添加为首页小组件）
-
-## 配置本地 Persona（可选）
-
-若需启用 Persona 面板及 AGY / Codex 会话集成，请先在本地运行 Persona 服务。
-
-### 1. 启动本地服务
-
-按 Persona 官方文档完成初始化后，确保以下本地进程正常运行：
-
-- `personad`（Persona Hub，默认监听 `:18660`）
-- `persona-node`（本地节点，用于桥接已安装的 Antigravity Desktop / Codex / 终端会话）
-- `persona-manager`（助手主会话管理服务，可选）
-
-通过健康检查确认 Hub 已就绪：
-
-```bash
-curl -s http://127.0.0.1:18660/api/v1/health
-```
-
-响应中包含 `"ok": true` 即表示服务正常。
-
-### 2. 认证、端口与环境变量配置
-
-Persona 初始化后会自动生成 `~/.persona/hub.json`：
-
-```json
-{
-  "listen": ":18660",
-  "token": "<local-access-token>"
-}
-```
-
-插件会自动读取该文件中的 `listen` 端口与 `token` 完成本地鉴权，无需手动登录。常用环境变量如下：
-
-| 环境变量 | 说明 | 默认值 |
-|---|---|---|
-| `PERSONA_URL` | 自定义本地或上游 Persona 地址（完整保留 `http://` / `https://` 协议） | 读取 `~/.persona/hub.json`（默认 `http://127.0.0.1:18660`） |
-| `DSH_PERSONA_PROXY_PORT` | 指定本地毛玻璃代理优先监听端口（端口冲突时自动递增探测） | `18661`（范围 `18661-18680`） |
-| `DSH_PERSONA_ALLOWED_ROOTS` | 额外允许右侧文件预览访问的白名单根目录（多路径按系统分隔符 `:` / `;` 分隔） | 仅允许当前已知会话 `cwd` |
-| `DSH_PERSONA_ALLOW_REMOTE` | 设为 `1` 时允许 `PERSONA_URL` 指向非本机 loopback 上游 | 未开启（仅允许 loopback） |
-
-```bash
-export PERSONA_URL="http://127.0.0.1:19000"
-export DSH_PERSONA_PROXY_PORT="18661"
-export DSH_PERSONA_ALLOWED_ROOTS="/path/to/workspace1:/path/to/workspace2"
-```
-
-> 提示：若不希望启动时自动跳转到 Persona 主会话，可在前端 `localStorage` 中设置 `dsh-persona-panel:auto-landing` 为 `"0"`；且若用户在启动检测完成前已手动切换会话或路由，插件不会抢占焦点。
-
-### 3. 接入 Antigravity 与 Codex（可选）
-
-- **Antigravity Desktop**：启动后由本地 `persona-node` 自动发现并同步会话。建议在 DSH profile 中停用 `dsh-bundle-antigravity-acp`，避免侧栏出现重复入口。
-- **Codex**：本地运行 Codex CLI 或通过 Persona 启动 Codex 会话后，将自动出现在侧栏中。
+  - 本地 **[nwverse/persona](https://github.com/nwverse/persona)** 服务（提供 Persona 主会话、注意力调度台及外部引擎桥接）
+  - **Antigravity Desktop（AGY）** 与 / 或 **Codex** CLI（未安装时自动容差降级或隐藏）
+  - **`dsh-home`** 插件（用于向首页注册指挥台小组件）
 
 ## 安装与启用
 
-### 从 GitHub 安装
+### 方式一：通过 DSH CLI 安装（推荐）
 
 ```bash
+dsh plugin --profile desktop add github:IAGGBOND/dsh-persona-panel
+```
+
+### 方式二：通过 `pnpm` 安装
+
+```bash
+# 从 GitHub 安装
 pnpm --dir ~/.dsh/profiles/desktop add github:IAGGBOND/dsh-persona-panel
+
+# 或从本地发布包安装
+pnpm --dir ~/.dsh/profiles/desktop add /path/to/iaggbond-dsh-persona-panel-<version>.tgz
 ```
 
-### 从发布包安装
-
-```bash
-pnpm --dir ~/.dsh/profiles/desktop add /path/to/dsh-persona-panel-<version>.tgz
-```
-
-### 从源码构建并安装
+### 方式三：从源码打包并安装
 
 ```bash
 cd /path/to/dsh-persona-panel
 npm pack
-pnpm --dir ~/.dsh/profiles/desktop add "$(pwd)/dsh-persona-panel-<version>.tgz"
-```
-
-## 开发与测试
-
-本仓库采用零构建原生 ESM 架构（服务端入口为 `index.mjs`，子模块位于 `src/server/`，前端单文件 `client.js` 直接兼容 DSH `window.__ModuleLoader__`）。
-
-```bash
-# 语法检查
-node --check index.mjs && node --check client.js
-for f in src/server/*.mjs; do node --check "$f"; done
-
-# 运行全部单元测试（安全、稳定性、架构与前端体验回归）
-npm test
+pnpm --dir ~/.dsh/profiles/desktop add "$(pwd)/iaggbond-dsh-persona-panel-<version>.tgz"
 ```
 
 ### 启用插件 Bundle
 
-在 `~/.dsh/profiles/desktop/package.json` 的 `dsh.profile.bundles` 列表中确认已加入 `"dsh-persona-panel"`：
+在 `~/.dsh/profiles/desktop/package.json` 的 `dsh.profile.bundles` 列表中确认已加入 `"@iaggbond/dsh-persona-panel"`（若此前安装了旧包名 `"dsh-persona-panel"`，请先移除旧条目）：
 
 ```json
 {
@@ -122,7 +66,7 @@ npm test
       "bundles": [
         "@deepseek-ai/dsh-base",
         "@deepseek-ai/dsh-web-app",
-        "dsh-persona-panel"
+        "@iaggbond/dsh-persona-panel"
       ]
     }
   }
@@ -131,22 +75,131 @@ npm test
 
 完成后完全退出 DeepSeek Harness 桌面端（macOS 按 `Cmd + Q`）并重新启动即可生效。
 
-## 常见问题
+## 自定义模型额度源（UI / 配置文件 / 编程接口）
 
-- **侧栏提示 Persona 未连接**：请检查 `curl -s http://127.0.0.1:18660/api/v1/health` 输出，并确认 `~/.persona/hub.json` 存在且包含有效 `token`。
-- **更新插件后界面未生效**：更新插件后需完全退出并重启 DSH 桌面端以重载服务端模块。
-- **未安装 `dsh-home` 时如何查看统计**：可直接点击 Persona 面板顶部栏的「统计」标签页查看完整数据。
-- **遥测数据位置**：单轮性能记录以 JSONL 格式保存在 `~/.dsh/data/dsh-persona-panel/telemetry.jsonl`，可按需备份或清理。
+### 1. 前端可视化管理面板
+
+点击首页「模型额度与账户余额」右上角的 **「管理（Manage）」** 按钮，即可：
+- 点击任意卡片右上角 **「移除（Erase）」** 隐藏不需要的额度源；
+- 开启 **「自动隐藏未安装/未配置项」**，针对未安装 `agy` / `codex` 或未配置 API Key 的机器自动收起空白卡片；
+- 一键点击 **「恢复内置源」** 胶囊重新启用 Antigravity / Codex / DeepSeek；
+- 展开 **「+ 添加自定义 HTTP 额度源」** 表单，填入展示名称、展示模式（`money` / `percent` / `metric`）、接口 URL、凭据环境变量名（如 `OPENROUTER_API_KEY`）、数值 JSON 路径（如 `data.total_credits`）与主题色，保存后立即刷新。
+
+### 2. 配置文件持久化
+
+管理面板的变更会自动持久化到 `~/.dsh/data/dsh-persona-panel/quota-providers.json`，也可手动编辑（仅允许声明式 HTTP JSON 接口与环境变量引用，**严禁配置命令执行或明文 API Key**）：
+
+```json
+{
+  "version": 1,
+  "erasedIds": [],
+  "hideUnavailable": false,
+  "customProviders": [
+    {
+      "id": "openrouter",
+      "label": "OpenRouter",
+      "accentColor": "#f472b6",
+      "displayMode": "money",
+      "url": "https://openrouter.ai/api/v1/credits",
+      "method": "GET",
+      "apiKeyEnv": "OPENROUTER_API_KEY",
+      "authHeader": "Authorization",
+      "valuePath": "data.total_credits",
+      "secondaryValuePath": "data.total_usage",
+      "currency": "USD"
+    }
+  ]
+}
+```
+
+### 3. JavaScript 编程扩展接口
+
+其他插件或集成脚本可直接从 `@iaggbond/dsh-persona-panel` 导入注册表 API：
+
+```js
+import {
+  addQuotaProvider,
+  eraseQuotaProvider,
+  restoreQuotaProvider,
+  listQuotaProviders,
+} from '@iaggbond/dsh-persona-panel'
+
+addQuotaProvider({
+  id: 'my-gateway',
+  label: 'Internal Gateway',
+  accentColor: '#34d399',
+  kind: 'percent',
+  order: 40,
+  async read(ctx, helpers) {
+    return { available: true, remainingPercent: 82, unit: 'Quota' }
+  },
+})
+
+eraseQuotaProvider('codex')
+restoreQuotaProvider('codex')
+console.log(listQuotaProviders())
+```
+
+## 配置本地 Persona（可选）
+
+若需启用 Persona 面板、注意力调度台及 AGY / Codex 会话集成，请按 [nwverse/persona](https://github.com/nwverse/persona) 文档在本地运行 `personad`（默认监听 `:18660`）与 `persona-node`，并通过健康检查确认：
+
+```bash
+curl -s http://127.0.0.1:18660/api/v1/health
+```
+
+常用环境变量：
+
+| 环境变量 | 说明 | 默认值 |
+|---|---|---|
+| `PERSONA_URL` | 自定义本地或上游 Persona 地址（完整保留 `http://` / `https://` 协议） | 读取 `~/.persona/hub.json`（默认 `http://127.0.0.1:18660`） |
+| `DSH_PERSONA_PROXY_PORT` | 指定本地毛玻璃代理优先监听端口（端口冲突时自动递增探测） | `18661`（范围 `18661-18680`） |
+| `DSH_PERSONA_ALLOWED_ROOTS` | 额外允许右侧文件预览访问的白名单根目录（按系统路径分隔符 `:` / `;` 分隔） | 仅允许当前已知会话 `cwd` |
+| `DSH_PERSONA_ALLOW_REMOTE` | 设为 `1` 时允许 `PERSONA_URL` 指向非本机 loopback 上游 | 未开启（仅允许 loopback） |
+| `DSH_PERSONA_QUOTA_PROVIDERS_FILE` | 覆盖 `quota-providers.json` 的存储路径（主要用于测试或定制部署） | `~/.dsh/data/dsh-persona-panel/quota-providers.json` |
+
+> 提示：若不希望启动时自动跳转到 Persona 主会话，可在前端 `localStorage` 中设置 `dsh-persona-panel:auto-landing` 为 `"0"`。
+
+## 隐私与数据流向声明（Privacy & Data Flow）
+
+本插件坚持**本地优先、最小权限与零第三方遥测上传**原则。下表逐项列出插件可能读取的本机文件、本地命令与网络请求边界：
+
+| 数据源 / 本机路径或命令 | 触发条件 | 用途说明 | 网络外联边界 |
+|---|---|---|---|
+| `~/.persona/hub.json` | 启用本地 Persona 集成（启动代理、会话/注意力轮询或 `/promote`） | 读取本机 Persona Hub 监听端口与访问 Token | **仅限本机 loopback**（默认 `127.0.0.1:18660`）；仅在用户显式设置 `DSH_PERSONA_ALLOW_REMOTE=1` 时允许访问指定远程 Persona 地址 |
+| `~/.dsh/data/dsh-home/ledger.json` | 打开跨引擎统计看板或解析文件预览允许根目录 | 汇总 DSH 本地会话用量统计与已知工作目录 | 无网络外联（纯本机只读） |
+| `~/.dsh/data/dsh-persona-panel/telemetry.jsonl` & `quota-providers.json` | 记录单轮性能指标或管理自定义额度源 | 本机持久化性能记录与额度卡片配置 | 无网络外联（纯本机存储，不保存任何密钥明文） |
+| `agy usage --json`（回退 `agy usage`） | 首屏额度卡片启用 `antigravity` 源时 | 查询本机 Antigravity CLI 剩余额度窗口 | 由本机 `agy` CLI 自行处理；未安装时直接返回 `not-installed`，不发起额外请求 |
+| `codex app-server --stdio` | 首屏额度卡片启用 `codex` 源时 | 通过标准输入输出查询本机 Codex 速率限制 | 由本机 `codex` CLI 自行处理；未安装时直接返回 `not-installed`，不发起额外请求 |
+| DSH `credentials.resolve('DEEPSEEK_API_KEY')` / `process.env.DEEPSEEK_API_KEY` | 首屏额度卡片启用 `dsh` 源且宿主账户接口不可用时 | 解析 DeepSeek API Key 查询账户余额 | 仅请求官方 **`https://api.deepseek.com/user/balance`** |
+| 用户显式添加的自定义 `apiKeyEnv`（经 `credentials.resolve(apiKeyEnv)` 与 `process.env[apiKeyEnv]` 解析） | 用户主动在管理面板或 `quota-providers.json` 中添加自定义 HTTP 额度源时 | 为用户配置的自定义额度接口附加鉴权请求头 | 仅请求用户自行填写的 `http:` / `https:` 目标 URL |
+
+- **零第三方遥测上传**：本插件不包含任何埋点、分析 SDK 或第三方上报端点，所有统计数据均仅存储于本机 `~/.dsh/data/dsh-persona-panel/`。
+- **零密钥泄露承诺**：所有 API Key 与 Persona Token 均**仅在服务端内存中解析与使用**，绝不写入前端 HTML、DOM、接口 JSON 响应、告警日志或 `quota-providers.json` 配置文件。自定义额度源严禁配置任意 Shell 命令执行，仅支持声明式 HTTP JSON 读取与安全点号路径提取（拦截 `__proto__` / `constructor` / `prototype`）。
 
 ## 安全说明
 
-- **本机代理与鉴权隔离**：本插件仅面向本机 DeepSeek Harness 桌面端使用，内置代理固定监听 `127.0.0.1`，由服务端自动向上游 Persona HTTP/WebSocket 请求注入 `Authorization: Bearer <token>`，不再向 iframe URL 或外部链接暴露长效 Token。代理严格校验请求 `Host` 与 WebSocket `Origin`（防 DNS rebinding 与跨站劫持），并在注入 HTML 时附带 `Content-Security-Policy: frame-ancestors 'self' <dsh-origin>`。
-- **上游地址保护**：默认仅允许连接本机 loopback（`127.0.0.1`、`localhost`、`[::1]`）Persona 上游并完整保留 `http:` / `https:` 协议；如需显式连接非本机上游，必须主动设置 `DSH_PERSONA_ALLOW_REMOTE=1`。请勿将 DSH 服务暴露至公网。
-- **白名单根目录与防符号链接文件预览**：右侧文件预览接口采用「**白名单根目录 + 敏感路径二次兜底**」模型：
-  - 仅允许访问服务端当前活跃/已知 DSH 与 Persona 会话的 `cwd`，以及环境变量 `DSH_PERSONA_ALLOWED_ROOTS`（按系统路径分隔符 `:` / `;` 分隔）显式配置的根目录；禁止列举 `/` 与 `$HOME` 根目录，禁止相对路径使用 `..` 越级访问。
-  - 所有目标路径、相对路径候选与目录项均先经 `fs.realpath()` 解析真实路径，再进行白名单前缀校验与敏感路径二次过滤（在 macOS/Windows 下统一大小写归一），防止软链接与大小写绕过。
-  - 默认拦截的高敏路径与文件名包括：`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.claude`、`~/.gemini`、`~/.config/gcloud`、`~/Library/Keychains`、`~/.persona/hub.json`、`~/.dsh/.credentials.yaml`、`~/.dsh/.env`、`~/.config/gh/hosts.yml`、`~/.docker/config.json`、`~/.git-credentials`、`~/.codex/auth.json`、`~/.npmrc`、`~/.netrc`、`.zsh_history`、`.bash_history`、`.env*`、`.envrc`、`id_rsa` / `id_ecdsa` / `id_ed25519`、`*.pem`、`*.key`、`*.p12`、`*.pfx` 等。
-- **SVG 与跨窗口通信防护**：`?raw=1` 返回 `.svg` 时强制附带 `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'`、`X-Content-Type-Options: nosniff` 与 `Content-Disposition: inline`；iframe 与宿主之间的 `postMessage` 双向校验 `origin`、`source` 与消息结构；写入接口校验 `Content-Type: application/json`、同源 `Origin` / `Sec-Fetch-Site` 及服务端会话存在性。
+- **本机代理与鉴权隔离**：内置毛玻璃代理固定监听 `127.0.0.1`，由服务端自动向上游 Persona HTTP/WebSocket 请求注入 `Authorization: Bearer <token>`，严格校验 `Host` 与 WebSocket `Origin`（防 DNS rebinding 与跨站劫持），并附带 `Content-Security-Policy: frame-ancestors 'self' <dsh-origin>`。
+- **白名单根目录与防符号链接文件预览**：所有目标路径与目录项均经 `fs.realpath()` 解析后校验白名单前缀，并对高敏路径（如 `~/.ssh`、`~/.aws`、`~/.persona/hub.json`、`~/.dsh/.credentials.yaml`、`.env*`、`*.key` 等）执行二次兜底拦截。
+- **SVG 沙箱与写接口同源保护**：`?raw=1` 返回 `.svg` 时强制附加 `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'` 与 `X-Content-Type-Options: nosniff`；所有写入接口强制校验 `Content-Type: application/json`、同源 `Origin` 与 `Sec-Fetch-Site`。
+
+## 开发与测试
+
+```bash
+# 语法检查
+node --check index.mjs && node --check client.js
+for f in src/server/*.mjs; do node --check "$f"; done
+
+# 运行全部单元测试
+npm test
+
+# 核验打包内容
+npm pack --dry-run
+```
+
+## 非官方关联与商标声明（Disclaimer & Trademarks）
+
+本项目（`@iaggbond/dsh-persona-panel`）为**独立社区开源项目**，与 **DeepSeek**、**Persona（`nwverse`）**、**Google（Antigravity）**、**OpenAI（Codex）** 或 **Anthropic（Claude）** 均无任何官方隶属、合作、赞助或背书关系。文中提及的各产品名称、服务标识与商标均归各自权利人所有，仅用于说明兼容性与集成对象。
 
 ## License
 

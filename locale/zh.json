@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Persona 指挥台与弹性额度看板",
+    "description": "面向 DeepSeek Harness 桌面端的 nwverse/persona 集成插件：提供原生毛玻璃行动指挥台、可扩展弹性模型额度看板（Antigravity / Codex / DeepSeek 及自定义 HTTP 源）、统一跨引擎侧栏与归档、白名单文件预览与性能统计。"
+  }
+}

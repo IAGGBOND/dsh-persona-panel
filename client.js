@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-persona-panel',
+  id: '@iaggbond/dsh-persona-panel',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -18,6 +18,7 @@ window.__ModuleLoader__.load({
     const ATTENTION_PATH = '/api/dsh-persona-panel/attention'
     const PROMOTE_PATH = '/api/dsh-persona-panel/promote'
     const QUOTAS_PATH = '/api/dsh-persona-panel/quotas'
+    const QUOTA_PROVIDERS_PATH = '/api/dsh-persona-panel/quotas/providers'
     const ANALYTICS_ROUTE = '/__analytics__'
     const ROUTE_STORAGE_KEY = 'dsh-persona-panel:route'
     const SOURCE_STORAGE_KEY = 'dsh-persona-panel:source'
@@ -209,6 +210,39 @@ window.__ModuleLoader__.load({
         'home.quotasRefresh': '刷新额度',
         'home.quotasRefreshing': '刷新中…',
         'home.quotasUpdatedAt': '{time} 更新',
+        'home.quotasManage': '管理',
+        'home.quotasManageDone': '完成',
+        'home.quotasHiddenCount': '已隐藏 {count} 项未配置',
+        'home.quotasEmptyTitle': '暂无启用的额度卡片',
+        'home.quotasEmptyHidden': '已自动隐藏 {count} 项未配置额度源',
+        'home.quotasAddSource': '+ 添加额度源',
+        'home.quotasErase': '移除',
+        'home.quotasEraseTitle': '移除此额度卡片',
+        'home.quotasAutoHide': '自动隐藏未安装/未配置项',
+        'home.quotasRestoreBuiltins': '恢复内置源',
+        'home.quotasAddCustomToggle': '+ 添加自定义 HTTP 额度源',
+        'home.quotasFormLabel': '展示名称',
+        'home.quotasFormLabelPh': '如 OpenRouter / SiliconFlow',
+        'home.quotasFormMode': '展示模式',
+        'home.quotasModeMoney': '余额 (Money)',
+        'home.quotasModePercent': '百分比 (Percent)',
+        'home.quotasModeMetric': '数值 (Metric)',
+        'home.quotasFormUrl': '接口 URL',
+        'home.quotasFormUrlPh': 'https://api.example.com/v1/credits',
+        'home.quotasFormEnv': '凭据变量名 (可选)',
+        'home.quotasFormEnvPh': '如 OPENROUTER_API_KEY',
+        'home.quotasFormValuePath': '数值 JSON 路径',
+        'home.quotasFormValuePathPh': '如 data.total_credits',
+        'home.quotasFormCurrency': '币种 / 单位 (可选)',
+        'home.quotasFormCurrencyPh': 'USD / CNY / credits',
+        'home.quotasFormColor': '主题色',
+        'home.quotasFormSubmit': '保存并刷新',
+        'home.quotasFormSubmitting': '保存中…',
+        'home.quotasFormCancel': '取消',
+        'home.quotasFormRequired': '请填写名称、合法 URL 和数值 JSON 路径',
+        'home.quotasSaveFailed': '操作失败，请检查输入配置',
+        'home.quotasMetricSecondary': '参考值',
+        'home.quotasCustomBadge': 'HTTP',
         'home.quotaCardLoading': '正在同步额度…',
         'home.quotaDsh': 'DeepSeek',
         'home.quotaCodex': 'Codex',
@@ -408,6 +442,39 @@ window.__ModuleLoader__.load({
         'home.quotasRefresh': 'Refresh',
         'home.quotasRefreshing': 'Refreshing…',
         'home.quotasUpdatedAt': 'Updated {time}',
+        'home.quotasManage': 'Manage',
+        'home.quotasManageDone': 'Done',
+        'home.quotasHiddenCount': '{count} unconfigured hidden',
+        'home.quotasEmptyTitle': 'No active quota cards',
+        'home.quotasEmptyHidden': '{count} unconfigured quota sources auto-hidden',
+        'home.quotasAddSource': '+ Add Source',
+        'home.quotasErase': 'Erase',
+        'home.quotasEraseTitle': 'Remove this quota card',
+        'home.quotasAutoHide': 'Auto-hide unconfigured',
+        'home.quotasRestoreBuiltins': 'Restore built-ins',
+        'home.quotasAddCustomToggle': '+ Add Custom HTTP Quota Source',
+        'home.quotasFormLabel': 'Display Name',
+        'home.quotasFormLabelPh': 'e.g. OpenRouter / SiliconFlow',
+        'home.quotasFormMode': 'Display Mode',
+        'home.quotasModeMoney': 'Balance (Money)',
+        'home.quotasModePercent': 'Percent',
+        'home.quotasModeMetric': 'Metric',
+        'home.quotasFormUrl': 'Endpoint URL',
+        'home.quotasFormUrlPh': 'https://api.example.com/v1/credits',
+        'home.quotasFormEnv': 'API Key Env Var (Optional)',
+        'home.quotasFormEnvPh': 'e.g. OPENROUTER_API_KEY',
+        'home.quotasFormValuePath': 'Value JSON Path',
+        'home.quotasFormValuePathPh': 'e.g. data.total_credits',
+        'home.quotasFormCurrency': 'Currency / Unit (Optional)',
+        'home.quotasFormCurrencyPh': 'USD / CNY / credits',
+        'home.quotasFormColor': 'Accent',
+        'home.quotasFormSubmit': 'Save & Refresh',
+        'home.quotasFormSubmitting': 'Saving…',
+        'home.quotasFormCancel': 'Cancel',
+        'home.quotasFormRequired': 'Please provide name, valid URL, and JSON path',
+        'home.quotasSaveFailed': 'Operation failed, please check inputs',
+        'home.quotasMetricSecondary': 'Secondary',
+        'home.quotasCustomBadge': 'HTTP',
         'home.quotaCardLoading': 'Syncing quota…',
         'home.quotaDsh': 'DeepSeek',
         'home.quotaCodex': 'Codex',
@@ -2260,6 +2327,182 @@ window.__ModuleLoader__.load({
   color: rgba(212, 222, 238, 0.82);
   word-break: break-word;
 }
+.dsh-home-quotas-hidden-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: rgba(206, 218, 238, 0.78);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  white-space: nowrap;
+}
+.dsh-home-quotas-manage-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.055);
+  color: rgba(232, 238, 250, 0.88);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.dsh-home-quotas-manage-btn:hover:not(:disabled),
+.dsh-home-quotas-manage-btn[data-active="true"] {
+  background: rgba(126, 192, 255, 0.22);
+  border-color: rgba(154, 206, 255, 0.42);
+  color: #fff;
+}
+.dsh-home-quotas-manage-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dsh-home-quotas-manage-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.042);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+.dsh-home-quotas-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dsh-home-quotas-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: rgba(232, 240, 252, 0.9);
+  cursor: pointer;
+  user-select: none;
+}
+.dsh-home-quotas-switch input {
+  accent-color: #60a5fa;
+  cursor: pointer;
+}
+.dsh-home-quotas-restore-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: rgba(202, 214, 234, 0.78);
+}
+.dsh-home-quotas-restore-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(94, 234, 212, 0.34);
+  background: rgba(94, 234, 212, 0.12);
+  color: rgba(226, 252, 246, 0.96);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.dsh-home-quotas-restore-chip:hover:not(:disabled) {
+  background: rgba(94, 234, 212, 0.24);
+}
+.dsh-home-quota-erase-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 113, 113, 0.42);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dsh-home-quota-erase-btn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.3);
+}
+.dsh-home-quotas-empty-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.032);
+  border: 1px dashed rgba(255, 255, 255, 0.13);
+  color: rgba(208, 218, 236, 0.8);
+  font-size: 12px;
+}
+.dsh-home-quotas-empty-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dsh-home-quotas-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.dsh-home-quotas-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.dsh-home-quotas-field[data-wide="true"] {
+  grid-column: 1 / -1;
+}
+.dsh-home-quotas-field label {
+  font-size: 10.5px;
+  color: rgba(200, 212, 232, 0.78);
+}
+.dsh-home-quotas-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(12, 16, 24, 0.56);
+  color: rgba(244, 248, 255, 0.96);
+  font-size: 11.5px;
+  box-sizing: border-box;
+  outline: none;
+}
+.dsh-home-quotas-input:focus {
+  border-color: rgba(126, 192, 255, 0.55);
+}
+.dsh-home-quotas-form-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+.dsh-home-quotas-form-error {
+  margin-right: auto;
+  font-size: 11px;
+  color: #fca5a5;
+}
 .dsh-home-quota-empty {
   display: flex;
   align-items: center;
@@ -2326,10 +2569,17 @@ window.__ModuleLoader__.load({
   }
 }
 @container dsh-home (min-width: 560px) and (max-width: 859px) {
-  .dsh-home-quotas-grid {
+  .dsh-home-quotas-grid[data-count="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dsh-home-quotas-grid[data-count="2"],
+  .dsh-home-quotas-grid[data-count="3"],
+  .dsh-home-quotas-grid[data-count="4"],
+  .dsh-home-quotas-grid[data-count="many"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .dsh-home-quota-card[data-provider="dsh"] {
+  .dsh-home-quotas-grid[data-count="3"] .dsh-home-quota-card:last-child:nth-child(odd),
+  .dsh-home-quotas-grid[data-count="many"] .dsh-home-quota-card:last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
 }
@@ -2373,8 +2623,20 @@ window.__ModuleLoader__.load({
     gap: 12px;
   }
   .dsh-home-quotas-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
+  }
+  .dsh-home-quotas-grid[data-count="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dsh-home-quotas-grid[data-count="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dsh-home-quotas-grid[data-count="3"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .dsh-home-quotas-grid[data-count="4"],
+  .dsh-home-quotas-grid[data-count="many"] {
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   }
 }
 
@@ -5920,6 +6182,19 @@ window.__ModuleLoader__.load({
           const [feedback, setFeedback] = React.useState('')
           const [quotas, setQuotas] = React.useState(null)
           const [quotasLoading, setQuotasLoading] = React.useState(false)
+          const [quotaManageOpen, setQuotaManageOpen] = React.useState(Boolean(preview?.manageOpen))
+          const [quotaAddFormOpen, setQuotaAddFormOpen] = React.useState(Boolean(preview?.addFormOpen))
+          const [quotaMutating, setQuotaMutating] = React.useState(false)
+          const [quotaFormError, setQuotaFormError] = React.useState('')
+          const [customForm, setCustomForm] = React.useState({
+            label: '',
+            displayMode: 'money',
+            url: '',
+            apiKeyEnv: '',
+            valuePath: '',
+            currency: '',
+            accentColor: '#f472b6',
+          })
           const [nowTick, setNowTick] = React.useState(() => Date.now())
           const feedbackTimerRef = React.useRef(null)
           const mountedRef = React.useRef(true)
@@ -6162,191 +6437,333 @@ window.__ModuleLoader__.load({
             return worst
           }
 
+          const mutateQuotaProviders = React.useCallback(async (payload) => {
+            if (isPreview || quotaMutating) return { ok: false }
+            setQuotaMutating(true)
+            setQuotaFormError('')
+            try {
+              const res = await fetch(QUOTA_PROVIDERS_PATH, {
+                method: 'POST',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(payload),
+              })
+              const body = await res.json().catch(() => null)
+              if (!res.ok || !body?.ok) {
+                const errMsg = body?.error || t('home.quotasSaveFailed')
+                if (mountedRef.current) setQuotaFormError(errMsg)
+                showFeedback(errMsg)
+                return { ok: false, error: errMsg }
+              }
+              await loadQuotas(true)
+              return { ok: true, data: body }
+            } catch {
+              const errMsg = t('home.quotasSaveFailed')
+              if (mountedRef.current) setQuotaFormError(errMsg)
+              showFeedback(errMsg)
+              return { ok: false, error: errMsg }
+            } finally {
+              if (mountedRef.current) setQuotaMutating(false)
+            }
+          }, [isPreview, loadQuotas, quotaMutating, t])
+
+          const handleSubmitCustomQuota = async (ev) => {
+            ev.preventDefault()
+            const label = customForm.label.trim()
+            const url = customForm.url.trim()
+            const valuePath = customForm.valuePath.trim()
+            if (!label || !url || !valuePath) {
+              setQuotaFormError(t('home.quotasFormRequired'))
+              return
+            }
+            const isMoney = customForm.displayMode === 'money'
+            const currencyOrUnit = customForm.currency.trim()
+            const res = await mutateQuotaProviders({
+              action: 'add',
+              provider: {
+                label,
+                displayMode: customForm.displayMode,
+                url,
+                apiKeyEnv: customForm.apiKeyEnv.trim() || undefined,
+                valuePath,
+                currency: isMoney ? (currencyOrUnit || 'USD') : undefined,
+                unit: !isMoney && currencyOrUnit ? currencyOrUnit : undefined,
+                accentColor: customForm.accentColor.trim() || '#38bdf8',
+              },
+            })
+            if (res.ok && mountedRef.current) {
+              setQuotaAddFormOpen(false)
+              setQuotaFormError('')
+              setCustomForm({
+                label: '',
+                displayMode: 'money',
+                url: '',
+                apiKeyEnv: '',
+                valuePath: '',
+                currency: '',
+                accentColor: '#f472b6',
+              })
+            }
+          }
+
           const renderQuotaCards = () => {
             const initialLoading = !effectiveQuotas && quotasLoading
-            const agy = effectiveQuotas?.antigravity
-            const codex = effectiveQuotas?.codex
-            const dsh = effectiveQuotas?.dsh
+            const builtinMeta = {
+              antigravity: { id: 'antigravity', label: t('home.quotaAntigravity'), accentColor: '#5eead4', builtin: true, kind: 'windows' },
+              codex: { id: 'codex', label: t('home.quotaCodex'), accentColor: '#a78bfa', builtin: true, kind: 'windows' },
+              dsh: { id: 'dsh', label: t('home.quotaDsh'), accentColor: '#60a5fa', builtin: true, kind: 'money' },
+            }
 
-            const agyAvailable = Boolean(agy?.available && Array.isArray(agy.windows) && agy.windows.length > 0)
-            const codexAvailable = Boolean(codex?.available && Array.isArray(codex.windows) && codex.windows.length > 0)
-            const dshAvailable = Boolean(dsh?.available && typeof dsh.total === 'number')
+            const rawProviders = Array.isArray(effectiveQuotas?.providers)
+              ? effectiveQuotas.providers
+              : [
+                  { ...builtinMeta.antigravity, ...(effectiveQuotas?.antigravity || { available: false, provider: 'antigravity' }) },
+                  { ...builtinMeta.codex, ...(effectiveQuotas?.codex || { available: false, provider: 'codex' }) },
+                  { ...builtinMeta.dsh, ...(effectiveQuotas?.dsh || { available: false, provider: 'dsh' }) },
+                ]
 
-            const agyTone = agyAvailable ? worstWindowsTone(agy.windows) : 'normal'
-            const codexTone = codexAvailable ? worstWindowsTone(codex.windows) : 'normal'
-            const dshTone = dshAvailable ? (dsh.total <= 0 ? 'exhausted' : (dsh.total < 5 ? 'low' : 'normal')) : 'normal'
+            const hideUnavailable = effectiveQuotas?.hideUnavailable === true
+            const erasedIds = Array.isArray(effectiveQuotas?.erasedIds) ? effectiveQuotas.erasedIds : []
+            const erasedBuiltins = ['antigravity', 'codex', 'dsh']
+              .filter((id) => erasedIds.includes(id))
+              .map((id) => builtinMeta[id])
 
-            const sectionDotTone = [agyTone, codexTone, dshTone].includes('exhausted')
+            let hiddenUnconfiguredCount = 0
+            const visibleProviders = initialLoading
+              ? rawProviders
+              : rawProviders.filter((item) => {
+                  const isUnconfigured = !item?.available && (item?.reason === 'not-installed' || item?.reason === 'not-configured')
+                  if (hideUnavailable && isUnconfigured) {
+                    hiddenUnconfiguredCount += 1
+                    return false
+                  }
+                  return true
+                })
+
+            const computeItemTone = (item) => {
+              if (!item?.available) return 'normal'
+              if (Array.isArray(item.windows) && item.windows.length > 0) {
+                return worstWindowsTone(item.windows)
+              }
+              if (item.kind === 'money' && typeof item.total === 'number') {
+                return item.total <= 0 ? 'exhausted' : (item.total < 5 ? 'low' : 'normal')
+              }
+              if (item.kind === 'percent' && typeof item.remainingPercent === 'number') {
+                return getQuotaTone(item.remainingPercent)
+              }
+              return 'normal'
+            }
+
+            const itemTones = visibleProviders.map(computeItemTone)
+            const sectionDotTone = itemTones.includes('exhausted')
               ? 'alert'
-              : ([agyTone, codexTone, dshTone].includes('low') ? 'warn' : 'quota')
+              : (itemTones.includes('low') ? 'warn' : 'quota')
 
-            const agyGroups = agyAvailable ? groupAntigravityWindows(agy.windows) : []
+            const renderDotStyle = (accentColor) => {
+              if (typeof accentColor === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u.test(accentColor)) {
+                return { background: accentColor, boxShadow: `0 0 8px ${accentColor}8c` }
+              }
+              return undefined
+            }
 
-            // 1) Antigravity Card
-            const agyCard = h(
-              'article',
-              {
-                key: 'antigravity',
-                className: 'dsh-home-quota-card',
-                'data-provider': 'antigravity',
-                'data-tone': agyTone,
-              },
-              h(
-                'div',
-                { className: 'dsh-home-quota-top' },
-                h(
-                  'span',
-                  { className: 'dsh-home-quota-brand' },
-                  h('span', { className: 'dsh-home-quota-dot', 'data-provider': 'antigravity' }),
-                  h('span', { className: 'dsh-home-quota-name' }, t('home.quotaAntigravity')),
-                ),
-                h(
-                  'span',
-                  { className: 'dsh-home-quota-badges' },
-                  agyTone === 'exhausted'
-                    ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted'))
-                    : agyTone === 'low'
-                      ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'low' }, t('home.quotaLow'))
-                      : h('span', { className: 'dsh-home-quota-pill' }, 'AGY'),
-                ),
-              ),
-              h(
-                'div',
-                { className: 'dsh-home-quota-body' },
-                initialLoading
-                  ? h('div', { className: 'dsh-home-quota-empty' }, t('home.quotaCardLoading'))
-                  : !agyAvailable
-                    ? h('div', { className: 'dsh-home-quota-empty' }, formatQuotaUnavailableReason(agy?.reason, t))
-                    : agyGroups.map((grp) =>
-                        h(
-                          'div',
-                          { key: grp.group, className: 'dsh-home-quota-group' },
-                          h('div', { className: 'dsh-home-quota-group-title' }, grp.group),
-                          grp.windows.map((win, idx) =>
-                            renderQuotaWindowRow(
-                              `${grp.group}-${win.id}-${idx}`,
-                              win.id === 'weekly' ? t('home.windowWeekly') : t('home.windowFiveHour'),
-                              win.remainingPercent,
-                              win.resetsAt,
-                            ),
-                          ),
-                        ),
-                      ),
-              ),
-            )
+            const renderProviderCard = (item, idx) => {
+              const id = String(item?.id || item?.provider || `provider-${idx}`)
+              const tone = computeItemTone(item)
+              const displayLabel = builtinMeta[id]?.label || item?.label || id
+              const kind = item?.kind || builtinMeta[id]?.kind || 'metric'
+              const isAntigravity = id === 'antigravity'
+              const isCodex = id === 'codex'
+              const hasWindows = Boolean(item?.available && Array.isArray(item.windows) && item.windows.length > 0)
+              const isMoney = Boolean(item?.available && kind === 'money' && typeof item.total === 'number')
+              const isPercent = Boolean(item?.available && kind === 'percent' && typeof item.remainingPercent === 'number')
+              const isMetric = Boolean(item?.available && !hasWindows && !isMoney && !isPercent && typeof item.value === 'number')
 
-            // 2) Codex Card
-            const codexPlanBadge = codex?.plan ? String(codex.plan).trim().toUpperCase() : ''
-            const codexCard = h(
-              'article',
-              {
-                key: 'codex',
-                className: 'dsh-home-quota-card',
-                'data-provider': 'codex',
-                'data-tone': codexTone,
-              },
-              h(
-                'div',
-                { className: 'dsh-home-quota-top' },
-                h(
-                  'span',
-                  { className: 'dsh-home-quota-brand' },
-                  h('span', { className: 'dsh-home-quota-dot', 'data-provider': 'codex' }),
-                  h('span', { className: 'dsh-home-quota-name' }, t('home.quotaCodex')),
-                ),
-                h(
-                  'span',
-                  { className: 'dsh-home-quota-badges' },
-                  codexTone === 'exhausted' &&
+              let badgeNode = null
+              if (isAntigravity) {
+                badgeNode = tone === 'exhausted'
+                  ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted'))
+                  : tone === 'low'
+                    ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'low' }, t('home.quotaLow'))
+                    : h('span', { className: 'dsh-home-quota-pill' }, 'AGY')
+              } else if (isCodex) {
+                const codexPlanBadge = item?.plan ? String(item.plan).trim().toUpperCase() : ''
+                badgeNode = h(
+                  React.Fragment,
+                  null,
+                  tone === 'exhausted' &&
                     h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
                   codexPlanBadge
                     ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'plan' }, codexPlanBadge)
                     : h('span', { className: 'dsh-home-quota-pill' }, 'CLI'),
-                ),
-              ),
-              h(
-                'div',
-                { className: 'dsh-home-quota-body' },
-                initialLoading
-                  ? h('div', { className: 'dsh-home-quota-empty' }, t('home.quotaCardLoading'))
-                  : !codexAvailable
-                    ? h('div', { className: 'dsh-home-quota-empty' }, formatQuotaUnavailableReason(codex?.reason, t))
-                    : codex.windows.map((win, idx) =>
-                        renderQuotaWindowRow(
-                          `${win.id}-${idx}`,
-                          formatCodexWindowLabel(win, t),
-                          win.remainingPercent,
-                          win.resetsAt,
-                        ),
-                      ),
-              ),
-            )
-
-            // 3) DeepSeek Card
-            const dshToppedUp = typeof dsh?.toppedUp === 'number' && Number.isFinite(dsh.toppedUp) ? dsh.toppedUp : null
-            const dshGranted = typeof dsh?.granted === 'number' && Number.isFinite(dsh.granted) ? dsh.granted : null
-            const hasWalletBreakdown = dshAvailable && (dshToppedUp !== null || dshGranted !== null)
-            const walletSum = Math.max(0, (dshToppedUp ?? 0) + (dshGranted ?? 0))
-            const topupRatio = walletSum > 0 ? Math.round(((dshToppedUp ?? 0) / walletSum) * 100) : 0
-            const grantRatio = walletSum > 0 ? Math.max(0, 100 - topupRatio) : 0
-
-            const dshCard = h(
-              'article',
-              {
-                key: 'dsh',
-                className: 'dsh-home-quota-card',
-                'data-provider': 'dsh',
-                'data-tone': dshTone,
-              },
-              h(
-                'div',
-                { className: 'dsh-home-quota-top' },
-                h(
-                  'span',
-                  { className: 'dsh-home-quota-brand' },
-                  h('span', { className: 'dsh-home-quota-dot', 'data-provider': 'dsh' }),
-                  h('span', { className: 'dsh-home-quota-name' }, t('home.quotaDsh')),
-                ),
-                h(
-                  'span',
-                  { className: 'dsh-home-quota-badges' },
-                  dshTone === 'exhausted' &&
+                )
+              } else if (kind === 'money') {
+                badgeNode = h(
+                  React.Fragment,
+                  null,
+                  tone === 'exhausted' &&
                     h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
-                  h('span', { className: 'dsh-home-quota-pill' }, dshAvailable && dsh.currency ? dsh.currency : 'API'),
-                ),
-              ),
-              h(
-                'div',
-                { className: 'dsh-home-quota-body' },
-                initialLoading
-                  ? h('div', { className: 'dsh-home-quota-empty' }, t('home.quotaCardLoading'))
-                  : !dshAvailable
-                    ? h('div', { className: 'dsh-home-quota-empty' }, formatQuotaUnavailableReason(dsh?.reason, t))
-                    : h(
-                        React.Fragment,
-                        null,
-                        h(
-                          'div',
-                          { className: 'dsh-home-quota-balance-hero' },
-                          h('span', { className: 'dsh-home-quota-balance-caption' }, t('home.quotaAvailableTotal')),
-                          h('span', { className: 'dsh-home-quota-amount' }, formatCurrencyAmount(dsh.currency, dsh.total)),
-                        ),
-                        hasWalletBreakdown && walletSum > 0 &&
-                          h(
-                            'div',
-                            { className: 'dsh-home-quota-wallet-bar', 'aria-hidden': 'true' },
-                            topupRatio > 0 && h('span', { className: 'dsh-home-quota-wallet-seg-topup', style: { width: `${topupRatio}%` } }),
-                            grantRatio > 0 && h('span', { className: 'dsh-home-quota-wallet-seg-grant', style: { width: `${grantRatio}%` } }),
-                          ),
-                        hasWalletBreakdown &&
-                          h(
-                            'div',
-                            { className: 'dsh-home-quota-sub' },
-                            `${t('home.quotaToppedUp')} ${formatCurrencyAmount(dsh.currency, dshToppedUp ?? 0)} · ${t('home.quotaGranted')} ${formatCurrencyAmount(dsh.currency, dshGranted ?? 0)}`,
-                          ),
+                  h('span', { className: 'dsh-home-quota-pill' }, isMoney && item.currency ? item.currency : (id === 'dsh' ? 'API' : t('home.quotasCustomBadge'))),
+                )
+              } else {
+                badgeNode = h(
+                  React.Fragment,
+                  null,
+                  tone === 'exhausted' &&
+                    h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
+                  h('span', { className: 'dsh-home-quota-pill' }, item.unit || t('home.quotasCustomBadge')),
+                )
+              }
+
+              let bodyContent = null
+              if (initialLoading) {
+                bodyContent = h('div', { className: 'dsh-home-quota-empty' }, t('home.quotaCardLoading'))
+              } else if (!item?.available) {
+                bodyContent = h('div', { className: 'dsh-home-quota-empty' }, formatQuotaUnavailableReason(item?.reason, t))
+              } else if (isAntigravity && hasWindows) {
+                const agyGroups = groupAntigravityWindows(item.windows)
+                bodyContent = agyGroups.map((grp) =>
+                  h(
+                    'div',
+                    { key: grp.group, className: 'dsh-home-quota-group' },
+                    h('div', { className: 'dsh-home-quota-group-title' }, grp.group),
+                    grp.windows.map((win, wIdx) =>
+                      renderQuotaWindowRow(
+                        `${grp.group}-${win.id}-${wIdx}`,
+                        win.id === 'weekly' ? t('home.windowWeekly') : t('home.windowFiveHour'),
+                        win.remainingPercent,
+                        win.resetsAt,
                       ),
-              ),
-            )
+                    ),
+                  ),
+                )
+              } else if (hasWindows) {
+                bodyContent = item.windows.map((win, wIdx) =>
+                  renderQuotaWindowRow(
+                    `${win.id || wIdx}-${wIdx}`,
+                    isCodex ? formatCodexWindowLabel(win, t) : (win.label || win.id || String(wIdx + 1)),
+                    win.remainingPercent,
+                    win.resetsAt,
+                  ),
+                )
+              } else if (isMoney) {
+                const toppedUp = typeof item.toppedUp === 'number' && Number.isFinite(item.toppedUp) ? item.toppedUp : null
+                const granted = typeof item.granted === 'number' && Number.isFinite(item.granted) ? item.granted : null
+                const hasWalletBreakdown = toppedUp !== null || granted !== null
+                const walletSum = Math.max(0, (toppedUp ?? 0) + (granted ?? 0))
+                const topupRatio = walletSum > 0 ? Math.round(((toppedUp ?? 0) / walletSum) * 100) : 0
+                const grantRatio = walletSum > 0 ? Math.max(0, 100 - topupRatio) : 0
+                bodyContent = h(
+                  React.Fragment,
+                  null,
+                  h(
+                    'div',
+                    { className: 'dsh-home-quota-balance-hero' },
+                    h('span', { className: 'dsh-home-quota-balance-caption' }, t('home.quotaAvailableTotal')),
+                    h('span', { className: 'dsh-home-quota-amount' }, formatCurrencyAmount(item.currency, item.total)),
+                  ),
+                  hasWalletBreakdown && walletSum > 0 &&
+                    h(
+                      'div',
+                      { className: 'dsh-home-quota-wallet-bar', 'aria-hidden': 'true' },
+                      topupRatio > 0 && h('span', { className: 'dsh-home-quota-wallet-seg-topup', style: { width: `${topupRatio}%` } }),
+                      grantRatio > 0 && h('span', { className: 'dsh-home-quota-wallet-seg-grant', style: { width: `${grantRatio}%` } }),
+                    ),
+                  hasWalletBreakdown &&
+                    h(
+                      'div',
+                      { className: 'dsh-home-quota-sub' },
+                      `${t('home.quotaToppedUp')} ${formatCurrencyAmount(item.currency, toppedUp ?? 0)} · ${t('home.quotaGranted')} ${formatCurrencyAmount(item.currency, granted ?? 0)}`,
+                    ),
+                  !hasWalletBreakdown && typeof item.secondaryValue === 'number' &&
+                    h(
+                      'div',
+                      { className: 'dsh-home-quota-sub' },
+                      `${t('home.quotasMetricSecondary')} ${formatCurrencyAmount(item.currency, item.secondaryValue)}`,
+                    ),
+                )
+              } else if (isPercent) {
+                const pct = Math.max(0, Math.min(100, Math.round(item.remainingPercent)))
+                bodyContent = h(
+                  React.Fragment,
+                  null,
+                  renderQuotaWindowRow(`${id}-pct`, item.unit || displayLabel, pct, item.resetsAt),
+                  typeof item.secondaryValue === 'number' &&
+                    h(
+                      'div',
+                      { className: 'dsh-home-quota-sub' },
+                      `${t('home.quotasMetricSecondary')}: ${item.secondaryValue}${item.unit ? ` ${item.unit}` : ''}`,
+                    ),
+                )
+              } else if (isMetric) {
+                bodyContent = h(
+                  React.Fragment,
+                  null,
+                  h(
+                    'div',
+                    { className: 'dsh-home-quota-balance-hero' },
+                    item.unit && h('span', { className: 'dsh-home-quota-balance-caption' }, item.unit),
+                    h('span', { className: 'dsh-home-quota-amount' }, `${item.value}${item.unit ? ` ${item.unit}` : ''}`),
+                  ),
+                  typeof item.secondaryValue === 'number' &&
+                    h(
+                      'div',
+                      { className: 'dsh-home-quota-sub' },
+                      `${t('home.quotasMetricSecondary')}: ${item.secondaryValue}${item.unit ? ` ${item.unit}` : ''}`,
+                    ),
+                )
+              } else {
+                bodyContent = h('div', { className: 'dsh-home-quota-empty' }, formatQuotaUnavailableReason(item?.reason, t))
+              }
+
+              return h(
+                'article',
+                {
+                  key: id,
+                  className: 'dsh-home-quota-card',
+                  'data-provider': id,
+                  'data-kind': kind,
+                  'data-tone': tone,
+                },
+                h(
+                  'div',
+                  { className: 'dsh-home-quota-top' },
+                  h(
+                    'span',
+                    { className: 'dsh-home-quota-brand' },
+                    h('span', {
+                      className: 'dsh-home-quota-dot',
+                      'data-provider': id,
+                      style: !builtinMeta[id] ? renderDotStyle(item?.accentColor) : undefined,
+                    }),
+                    h('span', { className: 'dsh-home-quota-name' }, displayLabel),
+                  ),
+                  h(
+                    'span',
+                    { className: 'dsh-home-quota-badges' },
+                    badgeNode,
+                    quotaManageOpen &&
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-home-quota-erase-btn',
+                          'data-action': 'erase-quota-provider',
+                          'data-provider-id': id,
+                          title: t('home.quotasEraseTitle'),
+                          disabled: isPreview || quotaMutating,
+                          onClick: () => void mutateQuotaProviders({ action: 'erase', id }),
+                        },
+                        t('home.quotasErase'),
+                      ),
+                  ),
+                ),
+                h('div', { className: 'dsh-home-quota-body' }, bodyContent),
+              )
+            }
+
+            const renderedCards = visibleProviders.map(renderProviderCard)
+            const countAttr = renderedCards.length <= 4 ? String(renderedCards.length) : 'many'
 
             const updatedClock = effectiveQuotas?.generatedAt ? formatClockTime(effectiveQuotas.generatedAt) : ''
             const updatedLabel = quotasLoading
@@ -6364,11 +6781,31 @@ window.__ModuleLoader__.load({
                   { className: 'dsh-home-quotas-title' },
                   h('span', { className: 'dsh-home-panel-dot', 'data-tone': sectionDotTone }),
                   h('span', null, t('home.quotasTitle')),
+                  hiddenUnconfiguredCount > 0 &&
+                    h(
+                      'span',
+                      { className: 'dsh-home-quotas-hidden-pill', 'data-hidden-count': String(hiddenUnconfiguredCount) },
+                      t('home.quotasHiddenCount').replace('{count}', String(hiddenUnconfiguredCount)),
+                    ),
                 ),
                 h(
                   'div',
                   { className: 'dsh-home-quotas-tools' },
                   updatedLabel && h('span', { className: 'dsh-home-quotas-updated' }, updatedLabel),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-home-quotas-manage-btn',
+                      'data-action': 'toggle-manage-quotas',
+                      'data-active': quotaManageOpen ? 'true' : 'false',
+                      onClick: () => {
+                        setQuotaManageOpen((prev) => !prev)
+                        setQuotaFormError('')
+                      },
+                    },
+                    quotaManageOpen ? t('home.quotasManageDone') : t('home.quotasManage'),
+                  ),
                   h(
                     'button',
                     {
@@ -6383,7 +6820,238 @@ window.__ModuleLoader__.load({
                   ),
                 ),
               ),
-              h('div', { className: 'dsh-home-quotas-grid' }, [agyCard, codexCard, dshCard]),
+              quotaManageOpen &&
+                h(
+                  'div',
+                  { className: 'dsh-home-quotas-manage-bar', 'data-panel': 'quota-manage' },
+                  h(
+                    'div',
+                    { className: 'dsh-home-quotas-manage-row' },
+                    h(
+                      'label',
+                      { className: 'dsh-home-quotas-switch' },
+                      h('input', {
+                        type: 'checkbox',
+                        'data-action': 'toggle-hide-unavailable',
+                        checked: hideUnavailable,
+                        disabled: isPreview || quotaMutating,
+                        onChange: (ev) =>
+                          void mutateQuotaProviders({
+                            action: 'set-preferences',
+                            hideUnavailable: Boolean(ev.target.checked),
+                          }),
+                      }),
+                      h('span', null, t('home.quotasAutoHide')),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-home-quotas-manage-btn',
+                        'data-action': 'toggle-add-quota-form',
+                        'data-active': quotaAddFormOpen ? 'true' : 'false',
+                        onClick: () => {
+                          setQuotaAddFormOpen((prev) => !prev)
+                          setQuotaFormError('')
+                        },
+                      },
+                      t('home.quotasAddCustomToggle'),
+                    ),
+                  ),
+                  erasedBuiltins.length > 0 &&
+                    h(
+                      'div',
+                      { className: 'dsh-home-quotas-restore-row', 'data-panel': 'quota-restore' },
+                      h('span', null, `${t('home.quotasRestoreBuiltins')}:`),
+                      erasedBuiltins.map((meta) =>
+                        h(
+                          'button',
+                          {
+                            key: meta.id,
+                            type: 'button',
+                            className: 'dsh-home-quotas-restore-chip',
+                            'data-action': 'restore-quota-provider',
+                            'data-provider-id': meta.id,
+                            disabled: isPreview || quotaMutating,
+                            onClick: () => void mutateQuotaProviders({ action: 'add', id: meta.id }),
+                          },
+                          `+ ${meta.label}`,
+                        ),
+                      ),
+                    ),
+                  quotaAddFormOpen &&
+                    h(
+                      'form',
+                      {
+                        className: 'dsh-home-quotas-form',
+                        'data-panel': 'quota-add-form',
+                        onSubmit: handleSubmitCustomQuota,
+                      },
+                      h(
+                        'div',
+                        { className: 'dsh-home-quotas-field' },
+                        h('label', null, t('home.quotasFormLabel')),
+                        h('input', {
+                          type: 'text',
+                          className: 'dsh-home-quotas-input',
+                          value: customForm.label,
+                          placeholder: t('home.quotasFormLabelPh'),
+                          onChange: (ev) => setCustomForm((prev) => ({ ...prev, label: ev.target.value })),
+                        }),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-quotas-field' },
+                        h('label', null, t('home.quotasFormMode')),
+                        h(
+                          'select',
+                          {
+                            className: 'dsh-home-quotas-input',
+                            value: customForm.displayMode,
+                            onChange: (ev) => setCustomForm((prev) => ({ ...prev, displayMode: ev.target.value })),
+                          },
+                          h('option', { value: 'money' }, t('home.quotasModeMoney')),
+                          h('option', { value: 'percent' }, t('home.quotasModePercent')),
+                          h('option', { value: 'metric' }, t('home.quotasModeMetric')),
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-quotas-field', 'data-wide': 'true' },
+                        h('label', null, t('home.quotasFormUrl')),
+                        h('input', {
+                          type: 'url',
+                          className: 'dsh-home-quotas-input',
+                          value: customForm.url,
+                          placeholder: t('home.quotasFormUrlPh'),
+                          onChange: (ev) => setCustomForm((prev) => ({ ...prev, url: ev.target.value })),
+                        }),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-quotas-field' },
+                        h('label', null, t('home.quotasFormEnv')),
+                        h('input', {
+                          type: 'text',
+                          className: 'dsh-home-quotas-input',
+                          value: customForm.apiKeyEnv,
+                          placeholder: t('home.quotasFormEnvPh'),
+                          onChange: (ev) => setCustomForm((prev) => ({ ...prev, apiKeyEnv: ev.target.value })),
+                        }),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-quotas-field' },
+                        h('label', null, t('home.quotasFormValuePath')),
+                        h('input', {
+                          type: 'text',
+                          className: 'dsh-home-quotas-input',
+                          value: customForm.valuePath,
+                          placeholder: t('home.quotasFormValuePathPh'),
+                          onChange: (ev) => setCustomForm((prev) => ({ ...prev, valuePath: ev.target.value })),
+                        }),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-quotas-field' },
+                        h('label', null, t('home.quotasFormCurrency')),
+                        h('input', {
+                          type: 'text',
+                          className: 'dsh-home-quotas-input',
+                          value: customForm.currency,
+                          placeholder: t('home.quotasFormCurrencyPh'),
+                          onChange: (ev) => setCustomForm((prev) => ({ ...prev, currency: ev.target.value })),
+                        }),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-quotas-field' },
+                        h('label', null, t('home.quotasFormColor')),
+                        h('input', {
+                          type: 'text',
+                          className: 'dsh-home-quotas-input',
+                          value: customForm.accentColor,
+                          placeholder: '#f472b6',
+                          onChange: (ev) => setCustomForm((prev) => ({ ...prev, accentColor: ev.target.value })),
+                        }),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-home-quotas-form-actions' },
+                        quotaFormError && h('span', { className: 'dsh-home-quotas-form-error' }, quotaFormError),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'dsh-home-quotas-manage-btn',
+                            onClick: () => {
+                              setQuotaAddFormOpen(false)
+                              setQuotaFormError('')
+                            },
+                          },
+                          t('home.quotasFormCancel'),
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'submit',
+                            className: 'dsh-home-quotas-refresh-btn',
+                            'data-action': 'submit-custom-quota',
+                            disabled: isPreview || quotaMutating,
+                          },
+                          quotaMutating ? t('home.quotasFormSubmitting') : t('home.quotasFormSubmit'),
+                        ),
+                      ),
+                    ),
+                ),
+              renderedCards.length === 0
+                ? h(
+                    'div',
+                    { className: 'dsh-home-quotas-empty-bar', 'data-count': '0' },
+                    h(
+                      'span',
+                      null,
+                      hiddenUnconfiguredCount > 0
+                        ? t('home.quotasEmptyHidden').replace('{count}', String(hiddenUnconfiguredCount))
+                        : t('home.quotasEmptyTitle'),
+                    ),
+                    h(
+                      'div',
+                      { className: 'dsh-home-quotas-empty-actions' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-home-quotas-manage-btn',
+                          'data-action': 'empty-manage-quotas',
+                          onClick: () => setQuotaManageOpen(true),
+                        },
+                        t('home.quotasManage'),
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-home-quotas-refresh-btn',
+                          'data-action': 'empty-add-quota',
+                          onClick: () => {
+                            setQuotaManageOpen(true)
+                            setQuotaAddFormOpen(true)
+                          },
+                        },
+                        t('home.quotasAddSource'),
+                      ),
+                    ),
+                  )
+                : h(
+                    'div',
+                    {
+                      className: 'dsh-home-quotas-grid',
+                      'data-count': countAttr,
+                      'data-visible-count': String(renderedCards.length),
+                    },
+                    renderedCards,
+                  ),
             )
           }
 
