@@ -164,8 +164,8 @@ header,
   -webkit-backdrop-filter: ${p.l2Blur} !important;
 }
 /* v0.17 conversation header. DSH owns the surrounding navigation, so the
-   embedded shell keeps its title and actions while dropping the duplicate
-   shell switchers and task quote breadcrumb. */
+   embedded shell keeps its title ([data-chat-title-row]) and actions while
+   dropping duplicate sidebar/split switchers and the eyebrow task breadcrumb. */
 html[data-dsh-hide-sidebar="1"] header[data-chat-header] {
   background-color: ${p.l2Bg} !important;
   backdrop-filter: ${p.l2Blur} !important;
@@ -173,13 +173,15 @@ html[data-dsh-hide-sidebar="1"] header[data-chat-header] {
   padding-left: 12px !important;
 }
 html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-sidebar-collapse],
-html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-sidebar-toggle],
-html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-chat-panel-toggle],
-html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-panel-toggle],
-html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-header-action*="sidebar" i],
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-split-sidebar-toggle],
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-header-divider],
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-chat-eyebrow-stack] > :not([data-chat-title-row]),
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] span:has(> button[aria-label*="侧边栏"]),
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] span:has(> button[aria-label*="sidebar" i]),
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] span:has(> button[aria-label*="サイドバー"]),
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] button[aria-label*="侧边栏"],
 html[data-dsh-hide-sidebar="1"] header[data-chat-header] button[aria-label*="sidebar" i],
-html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-quote-task],
-html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-header-divider] {
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] button[aria-label*="サイドバー"] {
   display: none !important;
 }
 /* Keep [data-chat-dock] free of backdrop-filter so position:fixed popovers/menus inside it are never trapped by a containing block */
@@ -234,12 +236,19 @@ html[data-dsh-hide-sidebar="1"] [data-sidebar-column],
 html[data-dsh-hide-sidebar="1"] [data-sidebar-column] + div[aria-hidden],
 html[data-dsh-hide-sidebar="1"] [data-sidebar-root],
 html[data-dsh-hide-sidebar="1"] aside[data-sidebar],
+html[data-dsh-hide-sidebar="1"] aside[data-sidebar-rail],
+html[data-dsh-hide-sidebar="1"] [data-mac-bay-tools],
 html[data-dsh-hide-sidebar="1"] [class*="--sidebar-w"] {
   display: none !important;
   width: 0 !important;
   opacity: 0 !important;
   pointer-events: none !important;
 }
+html[data-dsh-hide-sidebar="1"] [data-sidebar-collapse],
+html[data-dsh-hide-sidebar="1"] [data-split-sidebar-toggle],
+html[data-dsh-hide-sidebar="1"] header span:has(> button[aria-label*="侧边栏"]),
+html[data-dsh-hide-sidebar="1"] header span:has(> button[aria-label*="sidebar" i]),
+html[data-dsh-hide-sidebar="1"] header span:has(> button[aria-label*="サイドバー"]),
 html[data-dsh-hide-sidebar="1"] button[aria-label="侧边栏"],
 html[data-dsh-hide-sidebar="1"] button[aria-label="切换侧边栏"],
 html[data-dsh-hide-sidebar="1"] button[aria-label="展开侧边栏"],
@@ -248,7 +257,9 @@ html[data-dsh-hide-sidebar="1"] button[aria-label="Sidebar" i],
 html[data-dsh-hide-sidebar="1"] button[aria-label="Toggle sidebar" i],
 html[data-dsh-hide-sidebar="1"] button[aria-label="Expand sidebar" i],
 html[data-dsh-hide-sidebar="1"] button[aria-label="Collapse sidebar" i],
-html[data-dsh-hide-sidebar="1"] header button[aria-label*="sidebar" i] {
+html[data-dsh-hide-sidebar="1"] header button[aria-label*="侧边栏"],
+html[data-dsh-hide-sidebar="1"] header button[aria-label*="sidebar" i],
+html[data-dsh-hide-sidebar="1"] header button[aria-label*="サイドバー"] {
   display: none !important;
 }
 </style>`

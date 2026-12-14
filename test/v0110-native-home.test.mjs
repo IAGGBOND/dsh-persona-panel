@@ -224,17 +224,31 @@ test('v0.11.0: 嵌入模式 boot-inject 隐藏 Persona 侧边栏切换按钮及�
     'button[aria-label="收起侧边栏"]',
     'button[aria-label="Sidebar" i]',
     'button[aria-label="Toggle sidebar" i]',
+    'header button[aria-label*="侧边栏"]',
     'header button[aria-label*="sidebar" i]',
+    'header span:has(> button[aria-label*="侧边栏"])',
+    'header span:has(> button[aria-label*="sidebar" i])',
     'header[data-chat-header] [data-sidebar-collapse]',
-    'header[data-chat-header] [data-sidebar-toggle]',
-    'header[data-chat-header] [data-chat-panel-toggle]',
-    'header[data-chat-header] [data-panel-toggle]',
-    'header[data-chat-header] [data-quote-task]',
+    'header[data-chat-header] [data-split-sidebar-toggle]',
     'header[data-chat-header] [data-header-divider]',
+    'header[data-chat-header] [data-chat-eyebrow-stack] > :not([data-chat-title-row])',
+    'aside[data-sidebar-rail]',
+    '[data-mac-bay-tools]',
   ]) {
     assert.ok(
       GLASS_THEME_INJECT.includes(`html[data-dsh-hide-sidebar="1"] ${selector}`),
-      `应隐藏 Persona 内部侧边栏开关按钮: ${selector}`,
+      `应隐藏 Persona 内部侧边栏开关或顶栏面包屑: ${selector}`,
+    )
+  }
+  for (const invalidSelector of [
+    '[data-quote-task]',
+    '[data-sidebar-toggle]',
+    '[data-chat-panel-toggle]',
+    '[data-panel-toggle]',
+  ]) {
+    assert.ok(
+      !GLASS_THEME_INJECT.includes(invalidSelector),
+      `不应包含误伤或不存在的 v0.17 选择器: ${invalidSelector}`,
     )
   }
 })
