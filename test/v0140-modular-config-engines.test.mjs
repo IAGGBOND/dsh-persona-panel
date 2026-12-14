@@ -306,7 +306,7 @@ test('v0.14.0: EngineRegistry 内置 pi/omp/cursor/trae、add/erase/restore、�
   assert.equal(reg.classifySource({ agent: 'AMP' }), 'amp')
   assert.equal(reg.classifySource({ agent: 'herdr-cli' }), 'herdr-cli')
   const opencodeMeta = reg.getEngineMeta('opencode')
-  assert.equal(opencodeMeta.label, 'Opencode')
+  assert.equal(opencodeMeta.label, 'OpenCode')
   assert.match(opencodeMeta.color, /^#[0-9a-fA-F]{6}$/)
   assert.equal(reg.getEngineMeta('opencode').color, opencodeMeta.color, '色盘颜色应具确定性')
 

@@ -1,3 +1,4 @@
+import { personaHeaders } from './protocol'
 import http, { type IncomingMessage, type OutgoingHttpHeaders } from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
@@ -158,6 +159,9 @@ export function startGlassProxy(
 
     const upstreamHostHeader = formatHostHeader(cfg.host, cfg.port, cfg.protocol)
     const reqHeaders: OutgoingHttpHeaders = { ...req.headers, host: upstreamHostHeader }
+    if (req.url?.startsWith('/api/v1/')) {
+      for (const [key, value] of Object.entries(personaHeaders)) reqHeaders[key] ??= value
+    }
     delete reqHeaders.authorization
     if (cfg.token) {
       reqHeaders.authorization = `Bearer ${cfg.token}`
@@ -373,6 +377,11 @@ export function startGlassProxy(
         if (lower === 'authorization') continue
         const val = lower === 'host' ? upstreamHostHeader : req.rawHeaders[i + 1]
         lines.push(`${key}: ${val}`)
+      }
+      if (req.url?.startsWith('/api/v1/')) {
+        for (const [key, value] of Object.entries(personaHeaders)) {
+          if (req.headers[key] === undefined) lines.push(`${key}: ${value}`)
+        }
       }
       if (cfg.token) {
         lines.push(`Authorization: Bearer ${cfg.token}`)

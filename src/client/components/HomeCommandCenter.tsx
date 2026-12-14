@@ -1,3 +1,4 @@
+import { HubTools } from './HubTools'
 import type { TranslateFn } from '../globals'
 import type { ClientRuntime } from '../runtime'
 import {
@@ -239,9 +240,11 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
 
   const activeEngineNames = ['DSH']
   if (health?.activeEngines?.persona > 0 || health?.online) activeEngineNames.push('Persona')
-  if (health?.activeEngines?.agy > 0) activeEngineNames.push('AGY')
-  if (health?.activeEngines?.codex > 0) activeEngineNames.push('Codex')
-  if (health?.activeEngines?.claude > 0) activeEngineNames.push('Claude')
+  for (const id of Object.keys(health?.activeEngines || {})) {
+    if (!['dsh', 'persona'].includes(id) && health.activeEngines[id] > 0) {
+      activeEngineNames.push(formatSourceLabel(id))
+    }
+  }
 
   const kindBadgeLabel = (kind: string) => {
     if (kind === 'interaction') return t('att.kindInteraction')
@@ -995,7 +998,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
                 'span',
                 { className: 'dsh-home-health-pill' },
                 h('span', { className: 'dsh-att-dot', 'data-state': hubState }),
-                `${t('home.healthHub')} ${hubStatusLabel}`,
+                `${t('home.healthHub')} ${health?.hubVersion || ''} ${hubStatusLabel}`,
                 typeof health?.latencyMs === 'number' && ` ${t('home.healthLatency').replace('{ms}', String(health.latencyMs))}`,
               ),
             !hidePersonaSections &&
@@ -1056,6 +1059,8 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
           ),
         ),
       ),
+      !isPreview && health?.online && (health.upgrade || health.capabilities?.length > 0) &&
+        h(HubTools, { health, t, open: openExternalSession }),
       feedback && h('div', { className: 'dsh-home-feedback', role: 'status' }, feedback),
       (() => {
         const renderSectionById = (id: string) => {

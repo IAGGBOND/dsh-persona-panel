@@ -136,6 +136,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       machineId,
       source: s.source,
       assistant: Boolean(s.assistant),
+      parentRoute: s.parentRoute,
       title: s.title,
       cwd: s.cwd || '',
       workspace: s.workspace || folderName(s.cwd || '', t('ws.ungrouped')),
@@ -516,6 +517,11 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
         ),
         h('span', { className: 'dsh-unified-ws-row-time' }, formatRelative(item.updatedAt, t)),
       ),
+      item.parentRoute && h('button', {
+        type: 'button', className: 'dsh-home-quotas-manage-btn',
+        title: t('hub.parent'), 'aria-label': t('hub.parent'),
+        onClick: () => openExternalSession(item.parentRoute),
+      }, '↰'),
       (showPromote || item.canArchive) &&
         h(
           'div',

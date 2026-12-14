@@ -2,7 +2,7 @@ import path from 'node:path'
 import { homedir, hostname } from 'node:os'
 
 export const PLUGIN_NAME = 'dsh-persona-panel-host'
-export const PLUGIN_VERSION = '0.15.0'
+export const PLUGIN_VERSION = '0.16.0'
 export const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
 export const SESSIONS_PATH = '/api/dsh-persona-panel/sessions'
 export const FILE_PATH = '/api/dsh-persona-panel/file'

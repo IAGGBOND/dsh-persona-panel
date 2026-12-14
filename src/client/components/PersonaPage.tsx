@@ -15,6 +15,7 @@ import {
   buildContextTooltip,
   formatMs,
   formatSourceLabel,
+  resolveEngineStyle,
   formatTokens,
   parseFileUri,
   readPreviewWidth,
@@ -47,7 +48,7 @@ const TelemetryBar = React.memo(function TelemetryBar({ telemetry, t }: { teleme
   }, [live, telemetry?.turn?.ts])
 
   if (!telemetry || !telemetry.hasSession) return null
-  const src = ['agy', 'codex', 'claude', 'persona'].includes(telemetry.source) ? telemetry.source : 'persona'
+  const src = typeof telemetry.source === 'string' && telemetry.source ? telemetry.source : 'persona'
   const srcLabel = formatSourceLabel(src)
   const liveElapsedMs = live && turn?.ts ? Math.max(turn.elapsedMs || 0, nowTick - turn.ts) : turn?.totalMs ?? null
   const ctxPct = typeof telemetry.contextPercent === 'number' ? telemetry.contextPercent : null
@@ -93,7 +94,7 @@ const TelemetryBar = React.memo(function TelemetryBar({ telemetry, t }: { teleme
       'div',
       { className: 'dsh-persona-tel-group' },
       h('span', { className: 'dsh-persona-tel-dot', 'data-live': live ? 'true' : 'false', 'aria-hidden': 'true' }),
-      h('span', { className: 'dsh-unified-ws-badge', 'data-source': src }, srcLabel),
+      h('span', { className: 'dsh-unified-ws-badge', 'data-source': src, style: resolveEngineStyle(src) }, srcLabel),
       telemetry.model && h('span', { className: 'dsh-persona-tel-model', title: telemetry.model }, telemetry.model),
     ),
     h(

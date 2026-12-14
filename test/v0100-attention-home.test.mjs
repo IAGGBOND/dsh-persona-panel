@@ -152,7 +152,7 @@ test('v0.10.0: /attention 聚合真实 Persona API 字段（needsYou / activeTas
   // needsYou: ix-1 (mirror ignored), t-active (has ask), in-1 (action; in-fyi ignored)
   assert.equal(snap.needsYou.length, 3)
   assert.ok(snap.needsYou.some(i => i.kind === 'interaction' && i.route === '/requests/ix-1'))
-  assert.ok(snap.needsYou.some(i => i.kind === 'todo' && i.route === '/todos/t-active'))
+  assert.ok(snap.needsYou.some(i => i.kind === 'todo' && i.route === '/todos?id=t-active'))
   assert.ok(snap.needsYou.some(i => i.kind === 'inbox' && i.route === '/inbox/in-1'))
 
   // activeTasks: t-active (develop -> 45%) + s-extra (s-linked deduplicated via todo.agents)
@@ -161,7 +161,7 @@ test('v0.10.0: /attention 聚合真实 Persona API 字段（needsYou / activeTas
   assert.ok(todoTask)
   assert.equal(todoTask.project, 'dsh-persona-panel')
   assert.equal(todoTask.progress, 45)
-  assert.equal(todoTask.route, '/todos/t-active')
+  assert.equal(todoTask.route, '/todos?id=t-active')
   assert.ok(snap.activeTasks.some(t => t.id === 'session:m1:s-extra' && t.source === 'codex'))
 
   // recentDeliveries: t-done only (t-cancelled excluded)
@@ -293,7 +293,7 @@ test('v0.10.0: /promote 打包会话上下文、在线创建 Todo 并支持离�
   assert.equal(onlineRes.ok, true)
   assert.equal(onlineRes.mode, 'todo')
   assert.equal(onlineRes.todoId, 'todo-999')
-  assert.equal(onlineRes.route, '/todos/todo-999')
+  assert.equal(onlineRes.route, '/todos?id=todo-999')
   assert.equal(postedBody.title, 'Investigate memory leak')
   assert.equal(postedBody.plan?.item_type, 'task')
 

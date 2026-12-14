@@ -1,3 +1,4 @@
+import { personaHeaders } from './protocol'
 import { readFile, stat } from 'node:fs/promises'
 import type { PluginSettings } from '../shared/types'
 import {
@@ -155,7 +156,7 @@ export async function probePersonaHealth(
   if (!cfg || cfg.remoteBlocked) return false
   try {
     const res = await fetch(`${cfg.baseUrl}/api/v1/health`, {
-      headers: { accept: 'application/json' },
+      headers: { ...personaHeaders, accept: 'application/json' },
       signal: AbortSignal.timeout(1_500),
     })
     return res.ok

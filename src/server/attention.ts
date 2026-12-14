@@ -1,3 +1,4 @@
+import { personaHeaders, protocolWarning } from './protocol'
 import type {
   AttentionActiveTaskItem,
   AttentionDeliveryItem,
@@ -157,7 +158,7 @@ function pickTodoRoute(todo: Record<string, unknown>): {
   activeAgent: TodoAgentEntry | undefined
 } {
   const id = typeof todo?.id === 'string' ? todo.id.trim() : ''
-  const todoRoute = id ? `/todos/${encodeURIComponent(id)}` : '/todos'
+  const todoRoute = id ? `/todos?id=${encodeURIComponent(id)}` : '/todos'
   const agents = Array.isArray(todo?.agents) ? (todo.agents as TodoAgentEntry[]) : []
   const activeAgent = agents.find((a) => a && !a.released_at && !a.dismissed_at && a.session_id)
   const sessionRoute = activeAgent && activeAgent.session_id
@@ -389,7 +390,7 @@ function normalizeAttentionPayload({
       continue
     }
     const src = classifySource(s, { includePersona: true })
-    if (src && src in engineCounts) engineCounts[src] += 1
+    if (src) engineCounts[src] = (Object.hasOwn(engineCounts, src) ? engineCounts[src] : 0) + 1
     const isActive = s.status === 'working' || s.status === 'waiting'
     if (!isActive) continue
     const machineId = typeof s.machine_id === 'string' && s.machine_id ? s.machine_id : DEFAULT_MACHINE_ID
@@ -462,6 +463,11 @@ function normalizeAttentionPayload({
     authenticated: cfg.token !== null,
     status: (hubOnline ? 'online' : 'offline') as 'online' | 'offline',
     hubName: typeof healthRes?.data?.hub_name === 'string' ? healthRes.data.hub_name : '',
+    upgrade: protocolWarning(healthRes.data),
+    capabilities: Array.isArray(healthRes.data?.features)
+      ? ['tasks_contracts_v1', 'module.personal-todos', 'typed_models'].filter(
+          key => (healthRes.data!.features as unknown[]).includes(key))
+      : [],
     hubVersion: typeof healthRes?.data?.version === 'string' ? healthRes.data.version : '',
     latencyMs: healthRes?.ok ? healthRes.latencyMs : (sessionsRes?.ok ? sessionsRes.latencyMs : null),
     rttMs: minRttMs,
@@ -572,8 +578,8 @@ export async function getAttentionSnapshot(
 
   const fetchImpl = options.fetchImpl || fetch
   const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : 4_000
-  const authHeaders = { authorization: `Bearer ${cfg.token}`, accept: 'application/json' }
-  const plainHeaders = { accept: 'application/json' }
+  const authHeaders = { ...personaHeaders, authorization: `Bearer ${cfg.token}`, accept: 'application/json' }
+  const plainHeaders = { ...personaHeaders, accept: 'application/json' }
 
   const [healthRes, machinesRes, interactionsRes, todosRes, inboxRes, sessionsRes] = await Promise.all([
     fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/health`, plainHeaders, Math.min(timeoutMs, 2_000), 'attention.health', '/api/v1/health', options),
@@ -723,6 +729,7 @@ export async function promoteDshSession(
     const res = await fetchImpl(`${cfg.baseUrl}/api/v1/todos`, {
       method: 'POST',
       headers: {
+        ...personaHeaders,
         authorization: `Bearer ${cfg.token}`,
         'content-type': 'application/json',
         accept: 'application/json',
@@ -745,7 +752,7 @@ export async function promoteDshSession(
         status: 200,
         mode: 'todo',
         todoId,
-        route: todoId ? `/todos/${encodeURIComponent(todoId)}` : '/todos',
+        route: todoId ? `/todos?id=${encodeURIComponent(todoId)}` : '/todos',
         title,
         cwd,
         sessionId,

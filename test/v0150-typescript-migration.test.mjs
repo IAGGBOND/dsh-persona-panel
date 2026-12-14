@@ -11,10 +11,10 @@ import { PLUGIN_VERSION } from '../index.mjs'
 
 const ROOT_DIR = path.resolve(process.cwd())
 
-test('v0.15.0: package.json 零运行时依赖、精确 devDependencies、脚本契约与版本号一致', async () => {
+test('v0.16.0: package.json 零运行时依赖、精确 devDependencies、脚本契约与版本号一致', async () => {
   const pkg = JSON.parse(await readFile(path.join(ROOT_DIR, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '0.15.0')
-  assert.equal(PLUGIN_VERSION, '0.15.0')
+  assert.equal(pkg.version, '0.16.0')
+  assert.equal(PLUGIN_VERSION, '0.16.0')
 
   // 0 runtime dependencies
   assert.equal(pkg.dependencies, undefined, 'package.json 必须保持 0 运行时 dependencies')
@@ -43,7 +43,7 @@ test('v0.15.0: package.json 零运行时依赖、精确 devDependencies、脚本
   assert.ok(!pkg.files.includes('src/'), 'package.json files 不再需要直接分发 src/')
 })
 
-test('v0.15.0: tsconfig.json 严格模式与源码模块化目录结构（无遗留 src/server/*.mjs）', async () => {
+test('v0.16.0: tsconfig.json 严格模式与源码模块化目录结构（无遗留 src/server/*.mjs）', async () => {
   const tsconfig = JSON.parse(await readFile(path.join(ROOT_DIR, 'tsconfig.json'), 'utf8'))
   assert.equal(tsconfig.compilerOptions?.strict, true)
   assert.equal(tsconfig.compilerOptions?.noImplicitAny, true)
@@ -79,7 +79,7 @@ test('v0.15.0: tsconfig.json 严格模式与源码模块化目录结构（无遗
   assert.match(gitignore, /^client\.js$/m)
 })
 
-test('v0.15.0: client.js 产物保持 window.__ModuleLoader__ 包裹、零 react 内联与零硬编码中文', async () => {
+test('v0.16.0: client.js 产物保持 window.__ModuleLoader__ 包裹、零 react 内联与零硬编码中文', async () => {
   const clientSrc = await readFile(path.join(ROOT_DIR, 'client.js'), 'utf8')
   assert.ok(clientSrc.startsWith('window.__ModuleLoader__.load({'))
   assert.ok(clientSrc.includes("id: '@iaggbond/dsh-persona-panel'"))
@@ -93,7 +93,7 @@ test('v0.15.0: client.js 产物保持 window.__ModuleLoader__ 包裹、零 react
   assert.ok(!/[\u4e00-\u9fa5]/.test(clientSrc.slice(stylesIdx)), '// === 3. Styles === 之后不得包含硬编码中文')
 })
 
-test('v0.15.0: npm pack tarball 包含完整构建产物并可独立解压导入（服务端 ESM + 客户端 vm 加载）', async () => {
+test('v0.16.0: npm pack tarball 包含完整构建产物并可独立解压导入（服务端 ESM + 客户端 vm 加载）', async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'dsh-persona-pack-v0150-'))
   try {
     const packOut = execFileSync('npm', ['pack', '--pack-destination', tmpDir, '--silent'], {
@@ -115,7 +115,7 @@ test('v0.15.0: npm pack tarball 包含完整构建产物并可独立解压导入
 
     // Dynamically import extracted index.mjs
     const imported = await import(pathToFileURL(path.join(pkgDir, 'index.mjs')).href)
-    assert.equal(imported.PLUGIN_VERSION, '0.15.0')
+    assert.equal(imported.PLUGIN_VERSION, '0.16.0')
     assert.equal(typeof imported.default?.apply, 'function')
     assert.equal(typeof imported.startGlassProxy, 'function')
     assert.equal(typeof imported.getEffectiveSettingsState, 'function')

@@ -1,3 +1,4 @@
+import { readHubOverview } from './server/hub-overview'
 import {
   ANALYTICS_PATH,
   ARCHIVE_PATH,
@@ -528,7 +529,9 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
             }
             const url = new URL(request.url)
             const bypassCache = url.searchParams.get('fresh') === '1'
-            const data = await getQuotasSnapshot({ ctx, bypassCache })
+            const data = url.searchParams.get('hub') === '1'
+              ? await readHubOverview(await readLocalPersonaConfig())
+              : await getQuotasSnapshot({ ctx, bypassCache })
             return Response.json(data, { headers: { 'cache-control': 'no-store' } })
           },
         }),

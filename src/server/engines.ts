@@ -77,6 +77,27 @@ export const BUILTIN_ENGINES: readonly EngineAdapterDef[] = Object.freeze([
     builtin: true,
   }),
   Object.freeze({
+    id: 'kiro',
+    label: 'Kiro CLI',
+    color: '#c084fc',
+    matchPatterns: ['kiro', 'kiro-*'],
+    builtin: true,
+  }),
+  Object.freeze({
+    id: 'opencode',
+    label: 'OpenCode',
+    color: '#94a3b8',
+    matchPatterns: ['opencode*', 'open-code*'],
+    builtin: true,
+  }),
+  Object.freeze({
+    id: 'gemini',
+    label: 'Gemini',
+    color: '#60a5fa',
+    matchPatterns: ['gemini', 'gemini-*'],
+    builtin: true,
+  }),
+  Object.freeze({
     id: 'trae',
     label: 'TRAE',
     color: '#f472b6',
@@ -99,6 +120,7 @@ export interface ClassifySourceOptions {
 
 export interface SessionLikeForClassify {
   agent?: unknown
+  launcher?: unknown
   source_instance_id?: unknown
   assistant?: unknown
 }
@@ -376,7 +398,9 @@ export function createEngineRegistry(options: EngineRegistryOptions = {}): Engin
   ): string | null {
     const includePersona = opts.includePersona !== false
     const autoDiscover = opts.autoDiscover !== false
-    const rawAgent = String(item?.agent ?? item?.source_instance_id ?? '').trim().toLowerCase()
+    const rawAgent = [item?.agent, item?.launcher, item?.source_instance_id]
+      .find((value): value is string => typeof value === 'string' && !IGNORED_AGENT_TOKENS.has(value.trim().toLowerCase()))
+      ?.trim().toLowerCase()
 
     if (rawAgent) {
       // 1. Custom engines first (higher priority than built-ins)

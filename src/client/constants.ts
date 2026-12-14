@@ -110,6 +110,9 @@ export const BUILTIN_ENGINE_META: Record<string, BuiltinEngineMeta> = {
   pi: { id: 'pi', label: 'Pi', color: '#34d399', builtin: true },
   omp: { id: 'omp', label: 'OMP', color: '#38bdf8', builtin: true },
   cursor: { id: 'cursor', label: 'Cursor', color: '#818cf8', builtin: true },
+  kiro: { id: 'kiro', label: 'Kiro CLI', color: '#c084fc', builtin: true },
+  opencode: { id: 'opencode', label: 'OpenCode', color: '#94a3b8', builtin: true },
+  gemini: { id: 'gemini', label: 'Gemini', color: '#60a5fa', builtin: true },
   trae: { id: 'trae', label: 'TRAE', color: '#f472b6', builtin: true },
 }
 

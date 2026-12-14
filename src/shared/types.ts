@@ -203,6 +203,8 @@ export interface AttentionHealthSummary {
   status: 'online' | 'offline' | 'blocked' | 'unauthenticated'
   hubName: string
   hubVersion: string
+  upgrade?: 'client' | 'hub'
+  capabilities?: string[]
   latencyMs: number | null
   rttMs: number | null
   proxyOnline: boolean
@@ -293,6 +295,7 @@ export interface AnalyticsSnapshot {
 }
 
 export interface ExternalSessionItem {
+  parentRoute?: string
   id: string
   machineId: string
   source: string
@@ -355,4 +358,12 @@ export interface RouteTelemetryResponse {
   contextPercent?: number | null
   contextBreakdown?: TelemetryContextBreakdown | null
   turn?: TelemetryTurnInfo | null
+}
+
+export interface HubOverview {
+  tasksOpen?: number
+  needsYou?: number
+  personalOpen?: number
+  profiles?: { signedIn: number; total: number }
+  launchers: Array<{ engine: string; modelCount?: number; peakUsed?: number }>
 }

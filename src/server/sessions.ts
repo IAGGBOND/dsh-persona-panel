@@ -1,3 +1,4 @@
+import { personaHeaders } from './protocol'
 import type { EngineMeta, ExternalSessionItem, ExternalSessionsResponse } from '../shared/types'
 import {
   DEFAULT_MACHINE_ID,
@@ -72,7 +73,7 @@ export async function fetchRawPersonaSessions(
   const fetchImpl = options.fetchImpl || fetch
   try {
     const response = await fetchImpl(`${cfg.baseUrl}/api/v1/sessions`, {
-      headers: { authorization: `Bearer ${cfg.token}`, accept: 'application/json' },
+      headers: { ...personaHeaders, authorization: `Bearer ${cfg.token}`, accept: 'application/json' },
       signal: AbortSignal.timeout(4_000),
     })
     if (!response.ok) {
@@ -128,6 +129,9 @@ export function normalizeExternalItem(
     sourceLabel: meta.label,
     sourceColor: meta.color,
     assistant: isAssistant,
+    ...(item?.is_subagent === true && typeof item.parent_session_id === 'string' && item.parent_session_id
+      ? { parentRoute: `/s/${encodeURIComponent(String(item.parent_machine_id || machineId))}/${encodeURIComponent(item.parent_session_id)}` }
+      : {}),
     title: rawTitle || sessionId.slice(0, 20),
     cwd,
     workspace: folderName(cwd),
@@ -143,7 +147,7 @@ export async function fetchArchivedPersonaSessions(
   cfg: PersonaConfig,
   options: FetchRawSessionsOptions = {},
 ): Promise<RawPersonaSession[]> {
-  const headers = { authorization: `Bearer ${cfg.token}`, accept: 'application/json' }
+  const headers = { ...personaHeaders, authorization: `Bearer ${cfg.token}`, accept: 'application/json' }
   const fetchImpl = options.fetchImpl || fetch
   const [agentRes, assistantRes] = await Promise.allSettled([
     fetchImpl(`${cfg.baseUrl}/api/v1/sessions/archived`, {
@@ -347,6 +351,7 @@ export async function togglePersonaArchive(
     const res = await fetchImpl(url, {
       method: 'POST',
       headers: {
+        ...personaHeaders,
         authorization: `Bearer ${cfg.token}`,
         'content-type': 'application/json',
         accept: 'application/json',
