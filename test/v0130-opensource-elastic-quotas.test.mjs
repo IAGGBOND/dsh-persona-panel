@@ -83,7 +83,7 @@ test('v0.13.0: QuotaProviderRegistry 编程接口支持 add / erase / restore / 
   const initial = reg.listQuotaProviders()
   assert.deepEqual(
     initial.activeProviders.map((p) => p.id),
-    ['antigravity', 'codex', 'dsh'],
+    ['antigravity', 'codex', 'claude', 'dsh'],
   )
 
   // 非法 id 拒绝
@@ -102,13 +102,13 @@ test('v0.13.0: QuotaProviderRegistry 编程接口支持 add / erase / restore / 
   })
   assert.deepEqual(
     reg.listQuotaProviders().activeProviders.map((p) => p.id),
-    ['antigravity', 'codex', 'openrouter', 'dsh'],
+    ['antigravity', 'codex', 'claude', 'openrouter', 'dsh'],
   )
 
   // erase 内置源 + restore 内置源
   assert.equal(reg.eraseQuotaProvider('codex'), true)
   const afterErase = reg.listQuotaProviders()
-  assert.deepEqual(afterErase.activeProviders.map((p) => p.id), ['antigravity', 'openrouter', 'dsh'])
+  assert.deepEqual(afterErase.activeProviders.map((p) => p.id), ['antigravity', 'claude', 'openrouter', 'dsh'])
   assert.deepEqual(afterErase.erasedBuiltins.map((p) => p.id), ['codex'])
 
   // 聚合快照向后兼容：被 erase 的内置源在顶层标记 erased: true
@@ -118,19 +118,20 @@ test('v0.13.0: QuotaProviderRegistry 编程接口支持 add / erase / restore / 
     bypassCache: true,
     now: 123_456,
     readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
+    readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
     readDsh: async () => ({ available: true, provider: 'dsh', kind: 'money', currency: 'CNY', total: 88 }),
   })
   assert.equal(snap.ok, true)
-  assert.deepEqual(snap.providers.map((p) => p.id), ['antigravity', 'openrouter', 'dsh'])
+  assert.deepEqual(snap.providers.map((p) => p.id), ['antigravity', 'claude', 'openrouter', 'dsh'])
   assert.equal(snap.codex.available, false)
   assert.equal(snap.codex.reason, 'erased')
   assert.equal(snap.codex.erased, true)
-  assert.equal(snap.providers[1].total, 42.5)
+  assert.equal(snap.providers[2].total, 42.5)
 
   assert.equal(reg.restoreQuotaProvider('codex'), true)
   assert.deepEqual(
     reg.listQuotaProviders().activeProviders.map((p) => p.id),
-    ['antigravity', 'codex', 'openrouter', 'dsh'],
+    ['antigravity', 'codex', 'claude', 'openrouter', 'dsh'],
   )
 
   // 根模块 re-export 的全局便捷函数可用，测试完恢复干净状态
@@ -339,7 +340,7 @@ test('v0.13.0: index.mjs 注册 /api/dsh-persona-panel/quotas/providers 路由�
     assert.equal(okGet.status, 200)
     const getBody = await okGet.json()
     assert.equal(getBody.ok, true)
-    assert.equal(getBody.builtinProviders.length, 3)
+    assert.equal(getBody.builtinProviders.length, 4)
 
     // DELETE 缺少 application/json 被拒（415），带同源 + JSON 成功移除并 POST 恢复
     const badDel = await providerRoute.fetch(

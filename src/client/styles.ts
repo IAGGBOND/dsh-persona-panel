@@ -1614,6 +1614,10 @@ transform: rotate(360deg);
   background: #a78bfa;
   box-shadow: 0 0 8px rgba(167, 139, 250, 0.55);
 }
+.dsh-home-quota-dot[data-provider="claude"] {
+  background: #f97316;
+  box-shadow: 0 0 8px rgba(249, 115, 22, 0.55);
+}
 .dsh-home-quota-dot[data-provider="dsh"] {
   background: #60a5fa;
   box-shadow: 0 0 8px rgba(96, 165, 250, 0.55);

@@ -346,16 +346,26 @@ export function groupAntigravityWindows(windows: any[]): Array<{ group: string; 
 
 export function formatCodexWindowLabel(win: any, t: TranslateFn): string {
   const mins = Number(win?.windowDurationMins)
+  let baseLabel = ''
   if (Number.isFinite(mins) && mins > 0) {
     const rounded = Math.round(mins)
-    if (rounded === 300) return t('home.windowFiveHour')
-    if (rounded === 10080) return t('home.windowWeekly')
-    if (rounded === 1440) return t('home.windowDaily')
-    if (rounded % 1440 === 0) return t('home.windowDays').replace('{n}', String(rounded / 1440))
-    if (rounded % 60 === 0) return t('home.windowHours').replace('{n}', String(rounded / 60))
-    return t('home.windowMinutes').replace('{n}', String(rounded))
+    if (rounded === 300) baseLabel = t('home.windowFiveHour')
+    else if (rounded === 10080) baseLabel = t('home.windowWeekly')
+    else if (rounded === 1440) baseLabel = t('home.windowDaily')
+    else if (rounded % 1440 === 0) baseLabel = t('home.windowDays').replace('{n}', String(rounded / 1440))
+    else if (rounded % 60 === 0) baseLabel = t('home.windowHours').replace('{n}', String(rounded / 60))
+    else baseLabel = t('home.windowMinutes').replace('{n}', String(rounded))
+  } else if (win?.id === 'five-hour') {
+    baseLabel = t('home.windowFiveHour')
+  } else if (win?.id === 'weekly' || win?.id === 'secondary') {
+    baseLabel = t('home.windowWeekly')
+  } else if (win?.id === 'daily') {
+    baseLabel = t('home.windowDaily')
+  } else {
+    baseLabel = t('home.windowPrimary')
   }
-  return win?.id === 'secondary' ? t('home.windowWeekly') : t('home.windowPrimary')
+  const group = typeof win?.group === 'string' ? win.group.trim() : ''
+  return group ? `${baseLabel} · ${group}` : baseLabel
 }
 
 export function formatQuotaResetDetail(

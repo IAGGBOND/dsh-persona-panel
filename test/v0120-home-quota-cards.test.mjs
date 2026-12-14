@@ -197,6 +197,7 @@ test('v0.12.0: DeepSeek 余额支持直接 credentials.resolve("DEEPSEEK_API_KEY
         },
       }),
       readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
+      readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
       logger: (...args) => logs.push(args),
     })
 
@@ -222,6 +223,7 @@ test('v0.12.0: DeepSeek 余额支持直接 credentials.resolve("DEEPSEEK_API_KEY
       },
       readCodex: async () => ({ available: false, provider: 'codex', reason: 'not-installed' }),
       readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
+      readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
       logger: (...args) => failLogs.push(args),
     })
     assert.equal(failSnap.dsh.available, false)

@@ -17,7 +17,10 @@ import {
   PLUGIN_VERSION,
   QUOTA_PROVIDERS_FILE,
 } from './constants'
+import { readLocalPersonaConfig, type PersonaConfig } from './config'
+import { classifySource } from './engines'
 import { extractErrorCode, logWarn } from './logger'
+import { personaHeaders } from './protocol'
 
 const CLI_TIMEOUT_MS = 8_000
 const BALANCE_FETCH_TIMEOUT_MS = 8_000
@@ -41,6 +44,8 @@ export interface QuotaReadHelpers {
   readDsh?: (() => Promise<ProviderQuotaResult>) | null
   readCodex?: (() => Promise<ProviderQuotaResult>) | null
   readAntigravity?: (() => Promise<ProviderQuotaResult>) | null
+  readClaude?: (() => Promise<ProviderQuotaResult>) | null
+  readPersonaConfig?: (() => Promise<PersonaConfig>) | null
 }
 
 export interface InternalQuotaProviderEntry {
@@ -104,6 +109,8 @@ export interface GetQuotasSnapshotOptions {
   readDsh?: (() => Promise<ProviderQuotaResult>) | null
   readCodex?: (() => Promise<ProviderQuotaResult>) | null
   readAntigravity?: (() => Promise<ProviderQuotaResult>) | null
+  readClaude?: (() => Promise<ProviderQuotaResult>) | null
+  readPersonaConfig?: (() => Promise<PersonaConfig>) | null
   logger?: typeof logWarn
   registry?: QuotaRegistry
   configPath?: string | null
@@ -211,7 +218,7 @@ export function validateCustomHttpProvider(
   input: unknown,
   options: { builtinIds?: Set<string> } = {},
 ): { ok: true; provider: CustomHttpQuotaProviderConfig } | { ok: false; error: string } {
-  const { builtinIds = new Set(['antigravity', 'codex', 'dsh']) } = options
+  const { builtinIds = new Set(['antigravity', 'codex', 'claude', 'dsh']) } = options
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, error: '自定义额度源配置必须为对象' }
   }
@@ -556,6 +563,385 @@ export function parseAntigravityUsage(text: unknown): ProviderQuotaResult {
     if (jsonParsed.available) return jsonParsed
   }
   return parseAntigravityUsageTsv(text)
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function asRecordList(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => Boolean(asRecord(item)))
+    : []
+}
+
+function isClaudeQuotaOwner(obj: Record<string, unknown> | null | undefined, keyHint = ''): boolean {
+  const candidates = [
+    obj?.agent,
+    obj?.agent_type,
+    obj?.provider,
+    obj?.launcher,
+    obj?.source,
+    obj?.engine,
+    obj?.name,
+    obj?.id,
+    keyHint,
+  ]
+  for (const cand of candidates) {
+    if (typeof cand !== 'string') continue
+    const trimmed = cand.trim().toLowerCase()
+    if (!trimmed) continue
+    if (trimmed === 'claude' || trimmed.startsWith('claude-') || trimmed.startsWith('claude_') || trimmed.includes('claude')) {
+      return true
+    }
+    if (classifySource({ agent: trimmed, launcher: trimmed }, { autoDiscover: false }) === 'claude') {
+      return true
+    }
+  }
+  return false
+}
+
+function sanitizePlanLabel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 24 || trimmed.includes('@') || /\s{2,}/u.test(trimmed)) {
+    return undefined
+  }
+  return trimmed
+}
+
+function extractPlanFromRecord(obj: Record<string, unknown> | null | undefined): string | undefined {
+  if (!obj) return undefined
+  for (const key of ['plan_display_name', 'plan_type', 'planType', 'plan', 'tier']) {
+    const label = sanitizePlanLabel(obj[key])
+    if (label) return label
+  }
+  return undefined
+}
+
+function normalizeClaudeReset(value: unknown): string | number | undefined {
+  if (isValidIsoTimestamp(value)) return value.trim()
+  const epoch = normalizeResetEpoch(value)
+  if (epoch !== null) return epoch
+  return undefined
+}
+
+function inferClaudeWindowIdentity(
+  obj: Record<string, unknown>,
+  fallbackId = '',
+): { id: string; windowDurationMins?: number } {
+  let mins = finiteNumber(obj.window_minutes ?? obj.windowDurationMins)
+  if (mins === null) {
+    const secs = finiteNumber(obj.window_seconds ?? obj.duration_seconds)
+    if (secs !== null && secs > 0) mins = secs / 60
+  }
+  const roundedMins = mins !== null && mins > 0 ? Math.round(mins) : undefined
+  const rawHints = [obj.label, obj.kind, obj.window, obj.window_id, obj.id, obj.name, fallbackId]
+    .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+    .map((v) => v.trim())
+  const combined = rawHints.join(' ')
+
+  if (roundedMins === 300 || /(?:^|[-_\s])(?:5\s*h|five[-_\s]*hour|5[-_\s]*hour)(?:$|[-_\s])/iu.test(combined)) {
+    return { id: 'five-hour', windowDurationMins: roundedMins ?? 300 }
+  }
+  if (roundedMins === 10080 || /(?:^|[-_\s])(?:7\s*d|seven[-_\s]*day|7[-_\s]*day|weekly|week)(?:$|[-_\s])/iu.test(combined)) {
+    return { id: 'weekly', windowDurationMins: roundedMins ?? 10080 }
+  }
+  if (roundedMins === 1440 || /(?:^|[-_\s])(?:24\s*h|1\s*d|daily|day)(?:$|[-_\s])/iu.test(combined)) {
+    return { id: 'daily', windowDurationMins: roundedMins ?? 1440 }
+  }
+  const slug = slugifyProviderId(rawHints[0] || fallbackId || 'window') || 'window'
+  return {
+    id: slug,
+    ...(roundedMins !== undefined ? { windowDurationMins: roundedMins } : {}),
+  }
+}
+
+function normalizeClaudeWindow(
+  value: unknown,
+  fallbackId = '',
+  groupHint = '',
+): QuotaWindowItem | null {
+  const obj = asRecord(value)
+  if (!obj) return null
+
+  let usedPercent: number | null = null
+  let remainingPercent: number | null = null
+
+  const rawUsedPct = finiteNumber(obj.used_percent ?? obj.usedPercent ?? obj.used_percentage ?? obj.utilization)
+  if (rawUsedPct !== null && rawUsedPct >= 0) {
+    usedPercent = Math.min(100, Math.max(0, Math.round(rawUsedPct)))
+    remainingPercent = 100 - usedPercent
+  } else {
+    const rawUsedRatio = finiteNumber(obj.used_ratio ?? obj.usedRatio)
+    if (rawUsedRatio !== null && rawUsedRatio >= 0) {
+      const scaled = rawUsedRatio <= 1 ? rawUsedRatio * 100 : rawUsedRatio
+      usedPercent = Math.min(100, Math.max(0, Math.round(scaled)))
+      remainingPercent = 100 - usedPercent
+    } else {
+      const rawRemPct = finiteNumber(obj.remaining_percent ?? obj.remainingPercent)
+      if (rawRemPct !== null && rawRemPct >= 0 && rawRemPct <= 100) {
+        remainingPercent = Math.round(rawRemPct)
+        usedPercent = 100 - remainingPercent
+      } else {
+        const rawRemFrac = finiteNumber(obj.remaining_fraction ?? obj.remaining_ratio ?? obj.remainingRatio)
+        if (rawRemFrac !== null && rawRemFrac >= 0 && rawRemFrac <= 1) {
+          remainingPercent = fractionToRemainingPercent(rawRemFrac)
+          usedPercent = remainingPercent !== null ? 100 - remainingPercent : null
+        } else {
+          const limit = finiteNumber(obj.limit)
+          const remaining = finiteNumber(obj.remaining)
+          if (limit !== null && limit > 0 && remaining !== null && remaining >= 0) {
+            remainingPercent = Math.min(100, Math.max(0, Math.round((remaining / limit) * 100)))
+            usedPercent = 100 - remainingPercent
+          }
+        }
+      }
+    }
+  }
+
+  if (usedPercent === null || remainingPercent === null) return null
+
+  const identity = inferClaudeWindowIdentity(obj, fallbackId)
+  const resetsAt = normalizeClaudeReset(obj.resets_at ?? obj.resetsAt ?? obj.reset_at ?? obj.reset_time)
+  const rawGroup = [obj.model, obj.scoped_model, groupHint]
+    .find((v): v is string => typeof v === 'string' && v.trim() !== '')
+    ?.trim() || ''
+  const group = rawGroup && !/^(?:all|default|global|account|claude)$/iu.test(rawGroup)
+    ? rawGroup
+    : undefined
+
+  return {
+    id: identity.id,
+    ...(group ? { group } : {}),
+    usedPercent,
+    remainingPercent,
+    ...(identity.windowDurationMins !== undefined ? { windowDurationMins: identity.windowDurationMins } : {}),
+    ...(resetsAt !== undefined ? { resetsAt } : {}),
+  }
+}
+
+export function parsePersonaClaudeQuota(
+  payload: unknown,
+  options: { assumeClaude?: boolean } = {},
+): ProviderQuotaResult {
+  const root = asRecord(payload)
+  if (!root) return unavailable('claude', 'bad-response')
+
+  const assumeClaude = options.assumeClaude === true
+  const collected: QuotaWindowItem[] = []
+  let plan: string | undefined = extractPlanFromRecord(root)
+
+  const recordPlan = (obj: Record<string, unknown> | null | undefined): void => {
+    if (!plan) plan = extractPlanFromRecord(obj)
+  }
+
+  const pushWindow = (win: unknown, fallbackId = '', groupHint = ''): void => {
+    const normalized = normalizeClaudeWindow(win, fallbackId, groupHint)
+    if (normalized) collected.push(normalized)
+  }
+
+  const collectFromQuotaBlock = (block: Record<string, unknown>, groupHint = ''): void => {
+    recordPlan(block)
+    for (const w of asRecordList(block.windows)) pushWindow(w, '', groupHint)
+    for (const w of asRecordList(block.usage_windows)) pushWindow(w, '', groupHint)
+    for (const w of asRecordList(block.budget)) pushWindow(w, '', groupHint)
+    for (const pool of asRecordList(block.pools)) {
+      const poolGroup = typeof pool.name === 'string' && pool.name.trim() !== '' ? pool.name.trim() : groupHint
+      for (const w of asRecordList(pool.windows)) pushWindow(w, '', poolGroup)
+      for (const model of asRecordList(pool.models)) {
+        const modelGroup = typeof model.name === 'string' && model.name.trim() !== ''
+          ? model.name.trim()
+          : (typeof model.id === 'string' && model.id.trim() !== '' ? model.id.trim() : poolGroup)
+        for (const w of asRecordList(model.windows)) pushWindow(w, '', modelGroup)
+      }
+    }
+    if (asRecord(block.five_hour)) pushWindow(block.five_hour, 'five-hour', groupHint)
+    if (asRecord(block.seven_day)) pushWindow(block.seven_day, 'weekly', groupHint)
+    if (asRecord(block.seven_day_sonnet)) pushWindow(block.seven_day_sonnet, 'weekly', 'Sonnet')
+    if (asRecord(block.seven_day_opus)) pushWindow(block.seven_day_opus, 'weekly', 'Opus')
+  }
+
+  const collectFromContainer = (container: Record<string, unknown>, isClaudeScoped: boolean): void => {
+    // 1. Direct nested claude / quota blocks
+    const claudeObj = asRecord(container.claude)
+    if (claudeObj) {
+      collectFromQuotaBlock(claudeObj)
+    }
+    const quotaObj = asRecord(container.quota)
+    if (quotaObj && (isClaudeScoped || isClaudeQuotaOwner(container) || isClaudeQuotaOwner(quotaObj))) {
+      collectFromQuotaBlock(quotaObj)
+    }
+
+    // 2. accounts / providers arrays or keyed maps
+    for (const field of ['accounts', 'providers']) {
+      const rawField = container[field]
+      if (Array.isArray(rawField)) {
+        for (const entry of asRecordList(rawField)) {
+          if (isClaudeScoped || isClaudeQuotaOwner(entry)) {
+            collectFromQuotaBlock(entry)
+          }
+        }
+      } else {
+        const mapObj = asRecord(rawField)
+        if (mapObj) {
+          for (const [k, v] of Object.entries(mapObj)) {
+            const entry = asRecord(v)
+            if (entry && (isClaudeScoped || isClaudeQuotaOwner(entry, k))) {
+              collectFromQuotaBlock(entry)
+            }
+          }
+        }
+      }
+    }
+
+    // 3. machines array
+    for (const machine of asRecordList(container.machines)) {
+      collectFromContainer(machine, isClaudeScoped)
+    }
+
+    // 4. Direct windows / usage_windows / budget / pools / five_hour / seven_day
+    if (isClaudeScoped || isClaudeQuotaOwner(container)) {
+      collectFromQuotaBlock(container)
+    } else {
+      for (const w of [...asRecordList(container.windows), ...asRecordList(container.usage_windows)]) {
+        if (isClaudeQuotaOwner(w)) pushWindow(w)
+      }
+    }
+  }
+
+  collectFromContainer(root, assumeClaude)
+
+  if (collected.length === 0) {
+    return unavailable('claude', 'unavailable')
+  }
+
+  // Deduplicate by (group, id), keeping the most constrained window
+  const deduped = new Map<string, QuotaWindowItem>()
+  for (const win of collected) {
+    const key = `${win.group || ''}::${win.id}`
+    const existing = deduped.get(key)
+    if (!existing || win.remainingPercent < existing.remainingPercent) {
+      deduped.set(key, win)
+    }
+  }
+
+  const rankWindow = (w: QuotaWindowItem): number => {
+    const groupOffset = w.group ? 10 : 0
+    if (w.id === 'five-hour' || w.windowDurationMins === 300) return groupOffset + 0
+    if (w.id === 'weekly' || w.windowDurationMins === 10080) return groupOffset + 1
+    if (w.id === 'daily' || w.windowDurationMins === 1440) return groupOffset + 2
+    return groupOffset + 5
+  }
+
+  const windows = [...deduped.values()].sort((a, b) => rankWindow(a) - rankWindow(b))
+
+  return {
+    available: true,
+    provider: 'claude',
+    kind: 'windows',
+    ...(plan ? { plan } : {}),
+    windows,
+  }
+}
+
+export interface ReadClaudeQuotaOptions {
+  config?: PersonaConfig
+  readConfig?: () => Promise<PersonaConfig>
+  fetchImpl?: typeof fetch
+  timeoutMs?: number
+}
+
+export async function readClaudeQuota(options: ReadClaudeQuotaOptions = {}): Promise<ProviderQuotaResult> {
+  const cfg = options.config || await (options.readConfig || readLocalPersonaConfig)()
+  if (cfg.remoteBlocked) return unavailable('claude', 'unreachable')
+  if (!cfg.token) return unavailable('claude', 'not-configured')
+
+  const fetchImpl = options.fetchImpl ?? fetch
+  const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+    ? options.timeoutMs
+    : BALANCE_FETCH_TIMEOUT_MS
+  const headers = {
+    ...personaHeaders,
+    authorization: `Bearer ${cfg.token}`,
+    accept: 'application/json',
+  }
+
+  let sawTimeout = false
+  let sawReachable = false
+
+  async function getHubJson(apiPath: string): Promise<Record<string, unknown> | null> {
+    try {
+      const res = await fetchImpl(`${cfg.baseUrl}/api/v1${apiPath}`, {
+        headers,
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      sawReachable = true
+      if (!res.ok) return null
+      return asRecord(await res.json())
+    } catch (err) {
+      const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
+      if (errName === 'TimeoutError') sawTimeout = true
+      return null
+    }
+  }
+
+  // 1. Primary: Persona Hub aggregated /api/v1/usage (zero external calls)
+  const usageBody = await getHubJson('/usage')
+  if (usageBody) {
+    const parsed = parsePersonaClaudeQuota(usageBody)
+    if (parsed.available) return parsed
+  }
+
+  // 2. Fallback: online machines (prioritizing claude-named machines like claude-vm)
+  const machinesBody = await getHubJson('/machines')
+  const onlineMachines = asRecordList(machinesBody?.machines)
+    .filter((m) => m.online === true && typeof m.id === 'string' && m.id && m.id !== '.' && m.id !== '..')
+    .sort((a, b) => {
+      const aClaude = /claude/iu.test(`${a.id ?? ''} ${a.name ?? ''}`) ? 0 : 1
+      const bClaude = /claude/iu.test(`${b.id ?? ''} ${b.name ?? ''}`) ? 0 : 1
+      return aClaude - bClaude
+    })
+    .slice(0, 8)
+
+  for (const machine of onlineMachines) {
+    const machineId = encodeURIComponent(String(machine.id))
+    const machineUsage = await getHubJson(`/machines/${machineId}/usage`)
+    if (machineUsage) {
+      const parsed = parsePersonaClaudeQuota(machineUsage)
+      if (parsed.available) return parsed
+    }
+
+    const catalog = await getHubJson(`/machines/${machineId}/launchers`)
+    const claudeLaunchers = asRecordList(catalog?.launchers)
+      .map((item) => ({
+        name: typeof item.name === 'string' ? item.name.trim() : '',
+        agent: typeof item.agent === 'string' ? item.agent.trim() : '',
+      }))
+      .filter((item) =>
+        item.name &&
+        /^[\w][\w.:-]{0,127}$/u.test(item.name) &&
+        classifySource({ agent: item.agent, launcher: item.name }, { autoDiscover: false }) === 'claude',
+      )
+      .slice(0, 4)
+
+    for (const launcher of claudeLaunchers) {
+      const quotaBody = await getHubJson(
+        `/launchers/${encodeURIComponent(launcher.name)}/quota?machine=${machineId}`,
+      )
+      if (quotaBody) {
+        const parsed = parsePersonaClaudeQuota(quotaBody, { assumeClaude: true })
+        if (parsed.available) return parsed
+      }
+    }
+  }
+
+  if (sawTimeout && !sawReachable) return unavailable('claude', 'timeout')
+  if (!sawReachable) return unavailable('claude', 'unreachable')
+  return unavailable('claude', 'unavailable')
 }
 
 function resolveLocalCommand(command: string): string | null {
@@ -922,6 +1308,21 @@ function createBuiltinDefinitions(): InternalQuotaProviderEntry[] {
       builtin: true,
       read: (_ctx, helpers = {}) =>
         typeof helpers.readCodex === 'function' ? helpers.readCodex() : readCodexQuota(),
+    },
+    {
+      id: 'claude',
+      label: 'Claude',
+      accentColor: '#f97316',
+      kind: 'windows',
+      order: 22,
+      builtin: true,
+      read: (_ctx, helpers = {}) =>
+        typeof helpers.readClaude === 'function'
+          ? helpers.readClaude()
+          : readClaudeQuota({
+              fetchImpl: helpers.fetchImpl ?? fetch,
+              readConfig: helpers.readPersonaConfig ?? undefined,
+            }),
     },
     {
       id: 'dsh',
@@ -1326,6 +1727,8 @@ export async function getQuotasSnapshot(options: GetQuotasSnapshotOptions = {}):
     readDsh = null,
     readCodex = null,
     readAntigravity = null,
+    readClaude = null,
+    readPersonaConfig = null,
     logger = logWarn,
     registry = defaultRegistry,
     configPath = undefined,
@@ -1345,7 +1748,7 @@ export async function getQuotasSnapshot(options: GetQuotasSnapshotOptions = {}):
       ? null
       : await loadQuotaProvidersConfig({ configPath })
     const state = registry.buildActiveEntries(persisted)
-    const helpers: QuotaReadHelpers = { fetchImpl, readDsh, readCodex, readAntigravity }
+    const helpers: QuotaReadHelpers = { fetchImpl, readDsh, readCodex, readAntigravity, readClaude, readPersonaConfig }
 
     const settled = await Promise.allSettled(
       state.ordered.map(async (def): Promise<ProviderQuotaResult> => {
@@ -1413,6 +1816,7 @@ export async function getQuotasSnapshot(options: GetQuotasSnapshotOptions = {}):
       dsh: builtinSnapshot('dsh'),
       codex: builtinSnapshot('codex'),
       antigravity: builtinSnapshot('antigravity'),
+      claude: builtinSnapshot('claude'),
       anyAvailable: providers.some((p) => Boolean(p?.available)),
     }
     if (useGlobalCache) {

@@ -405,6 +405,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
     const builtinMeta: Record<string, any> = {
       antigravity: { id: 'antigravity', label: t('home.quotaAntigravity'), accentColor: '#5eead4', builtin: true, kind: 'windows' },
       codex: { id: 'codex', label: t('home.quotaCodex'), accentColor: '#a78bfa', builtin: true, kind: 'windows' },
+      claude: { id: 'claude', label: t('home.quotaClaude'), accentColor: '#f97316', builtin: true, kind: 'windows' },
       dsh: { id: 'dsh', label: t('home.quotaDsh'), accentColor: '#60a5fa', builtin: true, kind: 'money' },
     }
 
@@ -413,12 +414,13 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
       : [
           { ...builtinMeta.antigravity, ...(effectiveQuotas?.antigravity || { available: false, provider: 'antigravity' }) },
           { ...builtinMeta.codex, ...(effectiveQuotas?.codex || { available: false, provider: 'codex' }) },
+          ...(effectiveQuotas?.claude ? [{ ...builtinMeta.claude, ...effectiveQuotas.claude }] : []),
           { ...builtinMeta.dsh, ...(effectiveQuotas?.dsh || { available: false, provider: 'dsh' }) },
         ]
 
     const hideUnavailable = effectiveQuotas?.hideUnavailable === true
     const erasedIds = Array.isArray(effectiveQuotas?.erasedIds) ? effectiveQuotas.erasedIds : []
-    const erasedBuiltins = ['antigravity', 'codex', 'dsh']
+    const erasedBuiltins = ['antigravity', 'codex', 'claude', 'dsh']
       .filter((id) => erasedIds.includes(id))
       .map((id) => builtinMeta[id])
 
@@ -467,6 +469,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
       const kind = item?.kind || builtinMeta[id]?.kind || 'metric'
       const isAntigravity = id === 'antigravity'
       const isCodex = id === 'codex'
+      const isClaude = id === 'claude'
       const hasWindows = Boolean(item?.available && Array.isArray(item.windows) && item.windows.length > 0)
       const isMoney = Boolean(item?.available && kind === 'money' && typeof item.total === 'number')
       const isPercent = Boolean(item?.available && kind === 'percent' && typeof item.remainingPercent === 'number')
@@ -479,16 +482,16 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
           : tone === 'low'
             ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'low' }, t('home.quotaLow'))
             : h('span', { className: 'dsh-home-quota-pill' }, 'AGY')
-      } else if (isCodex) {
-        const codexPlanBadge = item?.plan ? String(item.plan).trim().toUpperCase() : ''
+      } else if (isCodex || isClaude) {
+        const planBadge = item?.plan ? String(item.plan).trim().toUpperCase() : ''
         badgeNode = h(
           React.Fragment,
           null,
           tone === 'exhausted' &&
             h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
-          codexPlanBadge
-            ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'plan' }, codexPlanBadge)
-            : h('span', { className: 'dsh-home-quota-pill' }, 'CLI'),
+          planBadge
+            ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'plan' }, planBadge)
+            : h('span', { className: 'dsh-home-quota-pill' }, isClaude ? 'HUB' : 'CLI'),
         )
       } else if (kind === 'money') {
         badgeNode = h(
@@ -534,7 +537,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
         bodyContent = item.windows.map((win: any, wIdx: number) =>
           renderQuotaWindowRow(
             `${win.id || wIdx}-${wIdx}`,
-            isCodex ? formatCodexWindowLabel(win, t) : (win.label || win.id || String(wIdx + 1)),
+            (isCodex || isClaude) ? formatCodexWindowLabel(win, t) : (win.label || win.id || String(wIdx + 1)),
             win.remainingPercent,
             win.resetsAt,
           ),

@@ -151,6 +151,7 @@ export interface QuotasSnapshot {
   dsh: ProviderQuotaResult
   codex: ProviderQuotaResult
   antigravity: ProviderQuotaResult
+  claude: ProviderQuotaResult
   anyAvailable: boolean
 }
 
@@ -267,6 +268,7 @@ export interface AnalyticsDailyRow {
 export interface AnalyticsRecentTurn {
   ts: number
   source: string
+  machineId?: string
   title: string
   model: string
   ttftMs: number | null
@@ -348,6 +350,7 @@ export interface RouteTelemetryResponse {
   ok: true
   hasSession: boolean
   sessionId?: string
+  machineId?: string
   source?: string
   title?: string
   model?: string

@@ -139,7 +139,7 @@ function normalizeBreakdown(raw: unknown): TelemetryContextBreakdown | null {
 export function extractSendTarget(method: unknown, rawUrl: unknown): SendTarget | null {
   if (String(method || '').toUpperCase() !== 'POST' || typeof rawUrl !== 'string') return null
   const pathname = rawUrl.split('?')[0]
-  const m0 = pathname.match(/^\/api\/v1\/sessions\/[^/]+\/([^/]+)\/(?:messages|send|prompt|input)(?:\/|$)/)
+  const m0 = pathname.match(/^\/api\/v1\/sessions\/[^/]+\/([^/]+)\/(?:messages|send|prompt|input|queue\/send-now)(?:\/|$)/)
   if (m0) {
     try {
       return { kind: 'session', sessionId: decodeURIComponent(m0[1]) }
@@ -446,7 +446,9 @@ export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): T
     const seenIds = new Set<string>()
 
     for (const item of rawList) {
-      const sessionId = typeof item?.session_id === 'string' ? item.session_id : ''
+      const sessionId = typeof item?.session_id === 'string' && item.session_id
+        ? item.session_id
+        : (typeof item?.id === 'string' ? item.id : '')
       if (!sessionId) continue
       seenIds.add(sessionId)
       const rawTitle = typeof item?.title === 'string' ? item.title.trim() : ''
@@ -469,7 +471,9 @@ export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): T
       const status = typeof item?.status === 'string' ? item.status : 'idle'
       const model = typeof item?.model === 'string' ? item.model.trim() : ''
       const source = classifySource(item, { includePersona: true }) || (isPrimaryMain ? 'persona' : 'other')
-      const machineId = typeof item?.machine_id === 'string' && item.machine_id ? item.machine_id : DEFAULT_MACHINE_ID
+      const machineId = typeof item?.machine_id === 'string' && item.machine_id
+        ? item.machine_id
+        : (typeof item?.machineId === 'string' && item.machineId ? item.machineId : DEFAULT_MACHINE_ID)
       const cwd = typeof item?.workspace_cwd === 'string' && item.workspace_cwd.trim()
         ? item.workspace_cwd.trim()
         : (typeof item?.cwd === 'string' ? item.cwd.trim() : '')
@@ -652,6 +656,7 @@ export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): T
           ok: true,
           hasSession: true,
           sessionId: lastRec.sessionId,
+          machineId: lastRec.machineId,
           source: lastRec.source,
           title: lastRec.title,
           model: lastRec.model,
@@ -713,6 +718,7 @@ export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): T
       ok: true,
       hasSession: true,
       sessionId: snap.sessionId,
+      machineId: snap.machineId,
       source: snap.source,
       title: snap.title,
       model: snap.model,

@@ -95,6 +95,7 @@ test('v0.11.0: /quotas 聚合支持缓存与全量/部分不可用时的优雅�
       throw new Error('codex binary crashed')
     },
     readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
+    readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
     logger: () => {},
   })
   assert.equal(s1.ok, true)
@@ -114,6 +115,7 @@ test('v0.11.0: /quotas 聚合支持缓存与全量/部分不可用时的优雅�
     },
     readCodex: async () => ({ available: false, provider: 'codex', reason: 'not-installed' }),
     readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
+    readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
   })
   assert.equal(dshCalls, 1)
   assert.equal(s2.dsh.total, 20)
@@ -125,6 +127,7 @@ test('v0.11.0: /quotas 聚合支持缓存与全量/部分不可用时的优雅�
     readDsh: async () => ({ available: false, provider: 'dsh', reason: 'not-configured' }),
     readCodex: async () => ({ available: false, provider: 'codex', reason: 'not-installed' }),
     readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
+    readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
   })
   assert.equal(s3.ok, true)
   assert.equal(s3.anyAvailable, false)

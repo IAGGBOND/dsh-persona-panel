@@ -120,6 +120,7 @@ export interface ClassifySourceOptions {
 
 export interface SessionLikeForClassify {
   agent?: unknown
+  agent_type?: unknown
   launcher?: unknown
   source_instance_id?: unknown
   assistant?: unknown
@@ -398,7 +399,7 @@ export function createEngineRegistry(options: EngineRegistryOptions = {}): Engin
   ): string | null {
     const includePersona = opts.includePersona !== false
     const autoDiscover = opts.autoDiscover !== false
-    const rawAgent = [item?.agent, item?.launcher, item?.source_instance_id]
+    const rawAgent = [item?.agent, item?.agent_type, item?.launcher, item?.source_instance_id]
       .find((value): value is string => typeof value === 'string' && !IGNORED_AGENT_TOKENS.has(value.trim().toLowerCase()))
       ?.trim().toLowerCase()
 

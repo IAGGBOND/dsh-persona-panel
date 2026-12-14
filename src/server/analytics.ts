@@ -303,9 +303,11 @@ export async function buildCrossEngineAnalytics(
       else if (src === 'persona') day.personaTokens += deltaTokens
     }
 
+    const machineId = typeof rec?.machineId === 'string' && rec.machineId.trim() ? rec.machineId.trim() : ''
     recentTurns.push({
       ts,
       source: src,
+      ...(machineId ? { machineId } : {}),
       title: typeof rec?.title === 'string' ? rec.title : '',
       model,
       ttftMs,
