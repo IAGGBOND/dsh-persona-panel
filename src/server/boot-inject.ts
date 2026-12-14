@@ -163,6 +163,25 @@ header,
   backdrop-filter: ${p.l2Blur} !important;
   -webkit-backdrop-filter: ${p.l2Blur} !important;
 }
+/* v0.17 conversation header. DSH owns the surrounding navigation, so the
+   embedded shell keeps its title and actions while dropping the duplicate
+   shell switchers and task quote breadcrumb. */
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] {
+  background-color: ${p.l2Bg} !important;
+  backdrop-filter: ${p.l2Blur} !important;
+  -webkit-backdrop-filter: ${p.l2Blur} !important;
+  padding-left: 12px !important;
+}
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-sidebar-collapse],
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-sidebar-toggle],
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-chat-panel-toggle],
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-panel-toggle],
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-header-action*="sidebar" i],
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] button[aria-label*="sidebar" i],
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-quote-task],
+html[data-dsh-hide-sidebar="1"] header[data-chat-header] [data-header-divider] {
+  display: none !important;
+}
 /* Keep [data-chat-dock] free of backdrop-filter so position:fixed popovers/menus inside it are never trapped by a containing block */
 [data-chat-dock] {
   background: transparent !important;

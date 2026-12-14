@@ -225,6 +225,12 @@ test('v0.11.0: 嵌入模式 boot-inject 隐藏 Persona 侧边栏切换按钮及�
     'button[aria-label="Sidebar" i]',
     'button[aria-label="Toggle sidebar" i]',
     'header button[aria-label*="sidebar" i]',
+    'header[data-chat-header] [data-sidebar-collapse]',
+    'header[data-chat-header] [data-sidebar-toggle]',
+    'header[data-chat-header] [data-chat-panel-toggle]',
+    'header[data-chat-header] [data-panel-toggle]',
+    'header[data-chat-header] [data-quote-task]',
+    'header[data-chat-header] [data-header-divider]',
   ]) {
     assert.ok(
       GLASS_THEME_INJECT.includes(`html[data-dsh-hide-sidebar="1"] ${selector}`),
