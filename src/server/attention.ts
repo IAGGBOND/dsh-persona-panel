@@ -152,19 +152,160 @@ interface TodoAgentEntry {
   agent?: string
 }
 
-function pickTodoRoute(todo: Record<string, unknown>): {
+interface SessionStatusIndex {
+  byRoute: Map<string, string>
+  byMachineSession: Map<string, string>
+  bySessionId: Map<string, string>
+}
+
+interface ResolvedTodoAgent {
+  entry: TodoAgentEntry
+  sessionRoute: string
+  liveStatus: string | undefined
+}
+
+function normalizeSessionStatus(status: unknown, archived?: boolean): string {
+  if (archived === true) return 'done'
+  return typeof status === 'string' ? status.trim().toLowerCase() : ''
+}
+
+function buildSessionStatusIndex(rawSessions: RawPersonaSession[]): SessionStatusIndex {
+  const byRoute = new Map<string, string>()
+  const byMachineSession = new Map<string, string>()
+  const bySessionId = new Map<string, string>()
+
+  for (const s of rawSessions) {
+    if (!s || typeof s.session_id !== 'string' || !s.session_id.trim()) continue
+    const sessionId = s.session_id.trim()
+    const machineId = typeof s.machine_id === 'string' && s.machine_id.trim()
+      ? s.machine_id.trim()
+      : DEFAULT_MACHINE_ID
+    const status = normalizeSessionStatus(s.status, s.archived)
+    const sessionRoute = `/s/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}`
+    byRoute.set(sessionRoute, status)
+    if (s.assistant === true) {
+      byRoute.set(`/persona/${encodeURIComponent(sessionId)}`, status)
+    }
+    byMachineSession.set(`${machineId}\0${sessionId}`, status)
+    if (!bySessionId.has(sessionId) || status === 'working') {
+      bySessionId.set(sessionId, status)
+    }
+  }
+
+  return { byRoute, byMachineSession, bySessionId }
+}
+
+function lookupAgentSessionStatus(
+  agent: TodoAgentEntry,
+  sessionRoute: string,
+  index: SessionStatusIndex,
+): string | undefined {
+  const sessionId = typeof agent.session_id === 'string' ? agent.session_id.trim() : ''
+  if (!sessionId) return undefined
+  if (sessionRoute && index.byRoute.has(sessionRoute)) {
+    return index.byRoute.get(sessionRoute)
+  }
+  const machineId = typeof agent.machine_id === 'string' && agent.machine_id.trim()
+    ? agent.machine_id.trim()
+    : DEFAULT_MACHINE_ID
+  const machineKey = `${machineId}\0${sessionId}`
+  if (index.byMachineSession.has(machineKey)) {
+    return index.byMachineSession.get(machineKey)
+  }
+  if (!agent.machine_id && index.bySessionId.has(sessionId)) {
+    return index.bySessionId.get(sessionId)
+  }
+  return undefined
+}
+
+function hasTodoWait(todo: Record<string, unknown>): boolean {
+  for (const candidate of [todo?.primary_wait, todo?.wait]) {
+    if (!candidate) continue
+    if (typeof candidate === 'string' && candidate.trim()) return true
+    if (typeof candidate === 'object' && !Array.isArray(candidate)) {
+      const obj = candidate as Record<string, unknown>
+      if (obj.resolved_at || obj.active === false) continue
+      if (Object.keys(obj).length > 0) return true
+    }
+  }
+  return false
+}
+
+function pickTodoRoute(
+  todo: Record<string, unknown>,
+  sessionStatusIndex: SessionStatusIndex,
+): {
   todoRoute: string
   sessionRoute: string
   activeAgent: TodoAgentEntry | undefined
+  boundAgents: ResolvedTodoAgent[]
 } {
   const id = typeof todo?.id === 'string' ? todo.id.trim() : ''
   const todoRoute = id ? `/todos?id=${encodeURIComponent(id)}` : '/todos'
   const agents = Array.isArray(todo?.agents) ? (todo.agents as TodoAgentEntry[]) : []
-  const activeAgent = agents.find((a) => a && !a.released_at && !a.dismissed_at && a.session_id)
-  const sessionRoute = activeAgent && activeAgent.session_id
-    ? `/s/${encodeURIComponent(activeAgent.machine_id || DEFAULT_MACHINE_ID)}/${encodeURIComponent(activeAgent.session_id)}`
-    : ''
-  return { todoRoute, sessionRoute, activeAgent }
+  const boundAgents: ResolvedTodoAgent[] = []
+  for (const a of agents) {
+    if (!a || a.released_at || a.dismissed_at) continue
+    const sid = typeof a.session_id === 'string' ? a.session_id.trim() : ''
+    if (!sid) continue
+    const machineId = typeof a.machine_id === 'string' && a.machine_id.trim()
+      ? a.machine_id.trim()
+      : DEFAULT_MACHINE_ID
+    const sessionRoute = `/s/${encodeURIComponent(machineId)}/${encodeURIComponent(sid)}`
+    const liveStatus = lookupAgentSessionStatus(a, sessionRoute, sessionStatusIndex)
+    boundAgents.push({ entry: a, sessionRoute, liveStatus })
+  }
+  const preferred =
+    boundAgents.find((b) => b.liveStatus === 'working') ||
+    boundAgents.find((b) => b.liveStatus === 'waiting') ||
+    boundAgents[0]
+  return {
+    todoRoute,
+    sessionRoute: preferred ? preferred.sessionRoute : '',
+    activeAgent: preferred ? preferred.entry : undefined,
+    boundAgents,
+  }
+}
+
+function resolveTodoStatus({
+  todo,
+  attn,
+  boundAgents,
+  sessionsAvailable,
+}: {
+  todo: Record<string, unknown>
+  attn: { kind: string; reason: string } | null
+  boundAgents: ResolvedTodoAgent[]
+  sessionsAvailable: boolean
+}): 'working' | 'waiting' | 'open' {
+  const phase = typeof todo.phase === 'string' ? todo.phase.trim().toLowerCase() : ''
+
+  // 优先判断需要关注、Persona waiting 阶段或存在 wait/primary_wait（含 external 外部等待）
+  if (attn || phase === 'waiting' || hasTodoWait(todo)) {
+    return 'waiting'
+  }
+
+  const hasWorkingSession = boundAgents.some((b) => b.liveStatus === 'working')
+  const hasWaitingSession = boundAgents.some((b) => b.liveStatus === 'waiting')
+
+  // Persona 处于 idle 时，除非绑定会话在 rawSessions 中真实为 working，否则一律 open
+  if (phase === 'idle') {
+    return hasWorkingSession ? 'working' : 'open'
+  }
+
+  // Persona 处于 working 时，结合 rawSessions 实时会话状态交叉校验，避免假转圈
+  if (phase === 'working') {
+    if (hasWorkingSession) return 'working'
+    if (hasWaitingSession) return 'waiting'
+    if (boundAgents.length === 0) return 'working'
+    if (sessionsAvailable) return 'open'
+    return 'working'
+  }
+
+  // 兼容无 phase 字段的旧版 Persona API：以 rawSessions 真实状态为准
+  if (hasWorkingSession) return 'working'
+  if (hasWaitingSession) return 'waiting'
+  return 'open'
 }
 
 async function fetchJsonSafe(
@@ -263,6 +404,12 @@ function normalizeAttentionPayload({
     })
   }
 
+  const rawSessions = Array.isArray(sessionsRes?.data?.sessions)
+    ? (sessionsRes.data.sessions as RawPersonaSession[])
+    : []
+  const sessionStatusIndex = buildSessionStatusIndex(rawSessions)
+  const sessionsAvailable = Boolean(sessionsRes?.ok)
+
   // 2. Todos -> NeedsYou / ActiveTasks / RecentDeliveries
   const rawTodos = Array.isArray(todosRes?.data?.todos)
     ? (todosRes.data.todos as Record<string, unknown>[])
@@ -271,7 +418,7 @@ function normalizeAttentionPayload({
     if (!todo || typeof todo.id !== 'string' || !todo.id) continue
     const title = clipText(todo.title || todo.id, 120)
     const project = clipText(todo.project || todo.effective_direction_name || '', 48)
-    const { todoRoute, sessionRoute, activeAgent } = pickTodoRoute(todo)
+    const { todoRoute, sessionRoute, activeAgent, boundAgents } = pickTodoRoute(todo, sessionStatusIndex)
     const updatedAt = parseTimestamp(todo.updated_at || todo.created_at)
 
     if (todo.cancelled_at) continue
@@ -318,13 +465,11 @@ function normalizeAttentionPayload({
     }
 
     const progress = computeTodoProgress(todo)
-    const hasLiveAgent = Boolean(activeAgent)
-    const status: 'working' | 'waiting' | 'open' = attn
-      ? 'waiting'
-      : hasLiveAgent || todo.stage
-        ? 'working'
-        : 'open'
+    const status = resolveTodoStatus({ todo, attn, boundAgents, sessionsAvailable })
 
+    for (const bound of boundAgents) {
+      if (bound.sessionRoute) seenSessionRoutes.add(bound.sessionRoute)
+    }
     if (sessionRoute) seenSessionRoutes.add(sessionRoute)
 
     activeTasks.push({
@@ -373,9 +518,6 @@ function normalizeAttentionPayload({
   }
 
   // 4. Sessions -> mainWorking + active external agent sessions not already linked to a todo
-  const rawSessions = Array.isArray(sessionsRes?.data?.sessions)
-    ? (sessionsRes.data.sessions as RawPersonaSession[])
-    : []
   if (tracker && rawSessions.length > 0) {
     tracker.ingestRawSessions(rawSessions)
   }

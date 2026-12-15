@@ -424,7 +424,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
         kind: 'session',
         title: s.title,
         project: s.workspace,
-        status: s.status === 'working' ? 'working' : 'open',
+        status: s.status === 'working' ? 'working' : (s.status === 'waiting' ? 'waiting' : 'open'),
         stage: '',
         progress: null,
         source: s.source,
@@ -857,6 +857,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
                           type: 'button',
                           className: 'dsh-unified-ws-row',
                           'data-active': selectedKey === task.id ? 'true' : 'false',
+                          'data-status': task.status,
                           title: `${task.title}\n${task.project || task.cwd || ''}`,
                           onClick: () => openExternalSession(task.route, task.id, task.cwd || ''),
                         },
@@ -870,7 +871,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
                           h(
                             'span',
                             { className: 'dsh-unified-ws-row-sub' },
-                            [task.project, task.stage || taskStatusLabel(task.status)].filter(Boolean).join(' · '),
+                            [task.project, taskStatusLabel(task.status), task.stage].filter(Boolean).join(' · '),
                           ),
                           typeof task.progress === 'number' &&
                             h(

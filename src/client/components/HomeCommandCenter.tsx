@@ -1165,6 +1165,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
                             key: task.id,
                             type: 'button',
                             className: 'dsh-home-task-row',
+                            'data-status': task.status,
                             onClick: () => !isPreview && openExternalSession(task.route, task.id, task.cwd || ''),
                           },
                           task.status === 'working' &&
@@ -1178,7 +1179,10 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
                               { className: 'dsh-home-item-sub' },
                               [
                                 task.project,
-                                task.stage || (task.status === 'working' ? t('att.statusWorking') : t('att.statusWaiting')),
+                                task.status === 'working'
+                                  ? t('att.statusWorking')
+                                  : (task.status === 'waiting' ? t('att.statusWaiting') : t('att.statusOpen')),
+                                task.stage,
                                 typeof task.progress === 'number' ? `${task.progress}%` : '',
                               ]
                                 .filter(Boolean)

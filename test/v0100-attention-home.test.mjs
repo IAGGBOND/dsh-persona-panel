@@ -370,3 +370,169 @@ test('v0.10.0: client.js 注意力调度台 5 分区、首页行动指挥台 4 �
     assert.ok(enBlock.includes(`'${key}':`) || enBlock.includes(`"${key}":`), `en 字典缺少 ${key}`)
   }
 })
+
+test('attention: Todo 状态映射采信 phase/wait（含 external 等待）并用 rawSessions 交叉校验，杜绝假转圈', async () => {
+  clearAttentionCache()
+  const cfg = {
+    protocol: 'http:',
+    host: '127.0.0.1',
+    port: 18660,
+    baseUrl: 'http://127.0.0.1:18660',
+    token: 'tok-status-check',
+    remoteBlocked: false,
+  }
+
+  const todos = [
+    // 1. phase: idle + 旧绑定 agent（session 已停为 idle）+ stage: develop -> 必须为 open
+    {
+      id: 't-idle-old-agent',
+      title: 'Idle task with stopped agent',
+      project: 'dsh-persona-panel',
+      phase: 'idle',
+      stage: 'develop',
+      updated_at: '2026-12-15T06:00:00Z',
+      agents: [{ machine_id: 'm1', session_id: 's-stopped', agent: 'codex' }],
+    },
+    // 2. phase: idle + 旧绑定 agent（已不在 sessions 列表中）+ stage: develop -> 必须为 open
+    {
+      id: 't-idle-missing-session',
+      title: 'Idle task with missing session',
+      project: 'dsh-persona-panel',
+      phase: 'idle',
+      stage: 'develop',
+      updated_at: '2026-12-15T05:59:00Z',
+      agents: [{ machine_id: 'm1', session_id: 's-gone', agent: 'codex' }],
+    },
+    // 3. phase: idle 但底层 session 真实 working -> working
+    {
+      id: 't-idle-live-session',
+      title: 'Idle phase but live working session',
+      project: 'dsh-persona-panel',
+      phase: 'idle',
+      stage: 'develop',
+      updated_at: '2026-12-15T05:58:00Z',
+      agents: [{ machine_id: 'm1', session_id: 's-live-1', agent: 'codex' }],
+    },
+    // 4. external waiting（phase: waiting + primary_wait.kind = external + stage: develop）-> waiting，且不误入 needsYou
+    {
+      id: 't-ext-waiting',
+      title: 'Waiting for PR review',
+      project: 'dsh-persona-panel',
+      phase: 'waiting',
+      stage: 'develop',
+      primary_wait: { kind: 'external', reason: 'Waiting for reviewer' },
+      updated_at: '2026-12-15T05:57:00Z',
+      agents: [{ machine_id: 'm1', session_id: 's-done', agent: 'codex' }],
+    },
+    // 5. 无 phase 但存在 wait（external）+ stage: review -> waiting
+    {
+      id: 't-legacy-ext-wait',
+      title: 'Legacy external wait',
+      project: 'dsh-persona-panel',
+      stage: 'review',
+      wait: { who: 'external', label: 'CI running' },
+      updated_at: '2026-12-15T05:56:00Z',
+    },
+    // 6. phase: working 但绑定 session 已停（done）-> 降级为 open，不假转圈
+    {
+      id: 't-working-stopped-session',
+      title: 'Working phase with done session',
+      project: 'dsh-persona-panel',
+      phase: 'working',
+      stage: 'develop',
+      updated_at: '2026-12-15T05:55:00Z',
+      agents: [{ machine_id: 'm1', session_id: 's-done', agent: 'codex' }],
+    },
+    // 7. phase: working 但绑定 session 处于 waiting -> 降级为 waiting
+    {
+      id: 't-working-waiting-session',
+      title: 'Working phase with waiting session',
+      project: 'dsh-persona-panel',
+      phase: 'working',
+      stage: 'develop',
+      updated_at: '2026-12-15T05:54:00Z',
+      agents: [{ machine_id: 'm1', session_id: 's-wait', agent: 'codex' }],
+    },
+    // 8. phase: working + 真实 working session（且前一个旧 agent 已停）-> working
+    {
+      id: 't-working-real',
+      title: 'Real working task',
+      project: 'dsh-persona-panel',
+      phase: 'working',
+      stage: 'develop',
+      updated_at: '2026-12-15T05:53:00Z',
+      agents: [
+        { machine_id: 'm1', session_id: 's-stopped', agent: 'codex' },
+        { machine_id: 'm1', session_id: 's-live-2', agent: 'antigravity-desktop' },
+      ],
+    },
+    // 9. phase: working + 未绑定 Agent（Persona 自身推进）-> working
+    {
+      id: 't-working-no-agent',
+      title: 'Persona advancing without agent',
+      project: 'dsh-persona-panel',
+      phase: 'working',
+      stage: 'plan',
+      updated_at: '2026-12-15T05:52:00Z',
+      agents: [],
+    },
+    // 10. 旧版 API 无 phase 字段：有 stage + 旧 agent(idle) -> open
+    {
+      id: 't-legacy-stopped',
+      title: 'Legacy todo with stopped session',
+      project: 'dsh-persona-panel',
+      stage: 'develop',
+      updated_at: '2026-12-15T05:51:00Z',
+      agents: [{ machine_id: 'm1', session_id: 's-stopped', agent: 'codex' }],
+    },
+    // 11. 旧版 API 无 phase 字段：真实 working session -> working
+    {
+      id: 't-legacy-working',
+      title: 'Legacy todo with live session',
+      project: 'dsh-persona-panel',
+      stage: 'develop',
+      updated_at: '2026-12-15T05:50:00Z',
+      agents: [{ machine_id: 'm1', session_id: 's-live-3', agent: 'claude' }],
+    },
+  ]
+
+  const sessions = [
+    { session_id: 's-stopped', machine_id: 'm1', title: 'Stopped', agent: 'codex', status: 'idle', updated_at: '2026-12-15T06:00:00Z' },
+    { session_id: 's-done', machine_id: 'm1', title: 'Done', agent: 'codex', status: 'done', updated_at: '2026-12-15T05:59:00Z' },
+    { session_id: 's-wait', machine_id: 'm1', title: 'Waiting', agent: 'codex', status: 'waiting', updated_at: '2026-12-15T05:58:00Z' },
+    { session_id: 's-live-1', machine_id: 'm1', title: 'Live 1', agent: 'codex', status: 'working', updated_at: '2026-12-15T05:57:00Z' },
+    { session_id: 's-live-2', machine_id: 'm1', title: 'Live 2', agent: 'antigravity-desktop', status: 'working', updated_at: '2026-12-15T05:56:00Z' },
+    { session_id: 's-live-3', machine_id: 'm1', title: 'Live 3', agent: 'claude', status: 'working', updated_at: '2026-12-15T05:55:00Z' },
+  ]
+
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/api/v1/health')) return makeJsonResponse({ ok: true, hub_name: 'TestHub' })
+    if (url.endsWith('/api/v1/machines')) return makeJsonResponse({ machines: [{ id: 'm1', online: true }] })
+    if (url.endsWith('/api/v1/interactions')) return makeJsonResponse({ interactions: [] })
+    if (url.includes('/api/v1/todos')) return makeJsonResponse({ todos })
+    if (url.includes('/api/v1/inbox')) return makeJsonResponse({ items: [] })
+    if (url.endsWith('/api/v1/sessions')) return makeJsonResponse({ sessions })
+    return makeJsonResponse({}, 404)
+  }
+
+  const snap = await getAttentionSnapshot({ config: cfg, fetchImpl, now: 2_000_000, bypassCache: true })
+  const byId = new Map(snap.activeTasks.map(t => [t.rawId, t]))
+
+  assert.equal(byId.get('t-idle-old-agent')?.status, 'open')
+  assert.equal(byId.get('t-idle-missing-session')?.status, 'open')
+  assert.equal(byId.get('t-idle-live-session')?.status, 'working')
+  assert.equal(byId.get('t-ext-waiting')?.status, 'waiting')
+  assert.equal(byId.get('t-legacy-ext-wait')?.status, 'waiting')
+  assert.equal(byId.get('t-working-stopped-session')?.status, 'open')
+  assert.equal(byId.get('t-working-waiting-session')?.status, 'waiting')
+  assert.equal(byId.get('t-working-real')?.status, 'working')
+  assert.equal(byId.get('t-working-real')?.sessionRoute, '/s/m1/s-live-2')
+  assert.equal(byId.get('t-working-no-agent')?.status, 'working')
+  assert.equal(byId.get('t-legacy-stopped')?.status, 'open')
+  assert.equal(byId.get('t-legacy-working')?.status, 'working')
+
+  // external waiting 不应误入 needsYou
+  assert.equal(snap.needsYou.length, 0)
+  // 已绑定到 Todo 的 live session 不应重复出现在 activeTasks 中
+  assert.equal(snap.activeTasks.filter(t => t.kind === 'session').length, 0)
+})
