@@ -1665,6 +1665,58 @@ transform: rotate(360deg);
   border-color: rgba(251, 191, 36, 0.44);
   color: #fde68a;
 }
+.dsh-home-quota-pill[data-tone="source"] {
+  background: rgba(249, 115, 22, 0.16);
+  border-color: rgba(251, 146, 60, 0.36);
+  color: #fed7aa;
+}
+.dsh-home-quota-card-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(236, 242, 252, 0.88);
+  cursor: pointer;
+  flex: none;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.dsh-home-quota-card-refresh-btn:hover:not(:disabled) {
+  background: rgba(249, 115, 22, 0.22);
+  border-color: rgba(251, 146, 60, 0.46);
+  color: #fff7ed;
+}
+.dsh-home-quota-card-refresh-btn:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+.dsh-home-quota-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: rgba(198, 210, 228, 0.68);
+}
+.dsh-home-quota-card-updated {
+  white-space: nowrap;
+}
+.dsh-home-quota-card-notice {
+  color: rgba(186, 214, 255, 0.88);
+}
+.dsh-home-quota-card-notice[data-tone="warn"] {
+  color: rgba(253, 224, 71, 0.9);
+}
+.dsh-home-quota-card-notice[data-tone="error"] {
+  color: rgba(252, 165, 165, 0.92);
+}
 .dsh-home-quota-body {
   display: flex;
   flex-direction: column;

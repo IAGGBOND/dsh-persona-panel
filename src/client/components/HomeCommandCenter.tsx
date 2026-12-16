@@ -5,6 +5,7 @@ import {
   ANALYTICS_PATH,
   ANALYTICS_ROUTE,
   BUILTIN_ENGINE_META,
+  CLAUDE_QUOTA_REFRESH_PATH,
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_HOME_SECTIONS,
   HOME_DELIVERIES_DEFAULT_LIMIT,
@@ -72,6 +73,8 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
   const [feedback, setFeedback] = React.useState('')
   const [quotas, setQuotas] = React.useState<any>(null)
   const [quotasLoading, setQuotasLoading] = React.useState(false)
+  const [claudeRefreshing, setClaudeRefreshing] = React.useState(false)
+  const [claudeNotice, setClaudeNotice] = React.useState<{ tone: 'info' | 'warn' | 'error'; text: string } | null>(null)
   const [quotaManageOpen, setQuotaManageOpen] = React.useState(Boolean(preview?.manageOpen))
   const [quotaAddFormOpen, setQuotaAddFormOpen] = React.useState(Boolean(preview?.addFormOpen))
   const [quotaMutating, setQuotaMutating] = React.useState(false)
@@ -87,6 +90,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
   })
   const [nowTick, setNowTick] = React.useState(() => Date.now())
   const feedbackTimerRef = React.useRef<number | null>(null)
+  const claudeNoticeTimerRef = React.useRef<number | null>(null)
   const mountedRef = React.useRef(true)
   const quotasReqSeqRef = React.useRef(0)
 
@@ -97,6 +101,10 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
       if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current)
         feedbackTimerRef.current = null
+      }
+      if (claudeNoticeTimerRef.current !== null) {
+        window.clearTimeout(claudeNoticeTimerRef.current)
+        claudeNoticeTimerRef.current = null
       }
     }
   }, [])
@@ -330,6 +338,103 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
     return worst
   }
 
+  const showClaudeNotice = React.useCallback((tone: 'info' | 'warn' | 'error', text: string) => {
+    if (!mountedRef.current) return
+    setClaudeNotice({ tone, text })
+    if (claudeNoticeTimerRef.current !== null) window.clearTimeout(claudeNoticeTimerRef.current)
+    claudeNoticeTimerRef.current = window.setTimeout(() => {
+      claudeNoticeTimerRef.current = null
+      if (mountedRef.current) setClaudeNotice(null)
+    }, 5000)
+  }, [])
+
+  const handleRefreshClaudeQuota = React.useCallback(async () => {
+    if (isPreview || claudeRefreshing) return
+    setClaudeRefreshing(true)
+    setClaudeNotice(null)
+    try {
+      const res = await fetch(CLAUDE_QUOTA_REFRESH_PATH, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })
+      const body = await res.json().catch(() => null)
+      if (!mountedRef.current) return
+
+      const nextClaude = body?.quota && typeof body.quota === 'object' ? body.quota : null
+      if (nextClaude && nextClaude.available) {
+        const updatedAt = typeof body?.updatedAt === 'number'
+          ? body.updatedAt
+          : (typeof nextClaude.updatedAt === 'number' ? nextClaude.updatedAt : Date.now())
+        const patchedClaude = {
+          id: 'claude',
+          provider: 'claude',
+          label: t('home.quotaClaude'),
+          accentColor: '#f97316',
+          builtin: true,
+          kind: 'windows',
+          ...nextClaude,
+          updatedAt,
+        }
+        setQuotas((prev: any) => {
+          if (!prev || typeof prev !== 'object') {
+            return {
+              ok: true,
+              generatedAt: Date.now(),
+              anyAvailable: true,
+              claude: patchedClaude,
+              providers: [patchedClaude],
+            }
+          }
+          const prevProviders = Array.isArray(prev.providers) ? prev.providers : []
+          let replaced = false
+          const nextProviders = prevProviders.map((item: any) => {
+            if ((item?.id || item?.provider) === 'claude') {
+              replaced = true
+              return { ...item, ...patchedClaude }
+            }
+            return item
+          })
+          if (!replaced && prevProviders.length > 0) {
+            nextProviders.push(patchedClaude)
+          }
+          return {
+            ...prev,
+            claude: { ...(prev.claude || {}), ...patchedClaude },
+            ...(Array.isArray(prev.providers) ? { providers: nextProviders } : {}),
+            anyAvailable: true,
+          }
+        })
+        setNowTick(Date.now())
+      }
+
+      if (typeof body?.cooldownRemainingSec === 'number' && body.cooldownRemainingSec > 0) {
+        showClaudeNotice(
+          'info',
+          t('home.quotaClaudeCooldown').replace('{sec}', String(body.cooldownRemainingSec)),
+        )
+        return
+      }
+
+      if (!res.ok || body?.ok === false) {
+        const reason = typeof body?.reason === 'string' ? body.reason : ''
+        if (reason === 'timeout') {
+          showClaudeNotice('warn', t('home.quotaTimeout'))
+        } else if (reason === 'bad-response') {
+          showClaudeNotice('error', t('home.quotaClaudeBadResponse'))
+        } else {
+          showClaudeNotice('warn', t('home.quotaClaudeRefreshFailed'))
+        }
+      }
+    } catch {
+      showClaudeNotice('warn', t('home.quotaClaudeRefreshFailed'))
+    } finally {
+      if (mountedRef.current) setClaudeRefreshing(false)
+    }
+  }, [claudeRefreshing, isPreview, showClaudeNotice, t])
+
   const mutateQuotaProviders = React.useCallback(async (payload: any) => {
     if (isPreview || quotaMutating) return { ok: false }
     setQuotaMutating(true)
@@ -484,14 +589,34 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
             : h('span', { className: 'dsh-home-quota-pill' }, 'AGY')
       } else if (isCodex || isClaude) {
         const planBadge = item?.plan ? String(item.plan).trim().toUpperCase() : ''
+        const sourceBadge = isClaude && typeof item?.source === 'string' && item.source.trim() !== ''
+          ? item.source.trim().toUpperCase()
+          : ''
         badgeNode = h(
           React.Fragment,
           null,
           tone === 'exhausted' &&
             h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
-          planBadge
-            ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'plan' }, planBadge)
-            : h('span', { className: 'dsh-home-quota-pill' }, isClaude ? 'HUB' : 'CLI'),
+          planBadge &&
+            h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'plan' }, planBadge),
+          sourceBadge
+            ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'source' }, sourceBadge)
+            : (!planBadge && h('span', { className: 'dsh-home-quota-pill' }, isClaude ? 'HUB' : 'CLI')),
+          isClaude &&
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-home-quota-card-refresh-btn',
+                'data-action': 'refresh-claude-quota',
+                'data-loading': claudeRefreshing ? 'true' : 'false',
+                title: claudeRefreshing ? t('home.quotaClaudeRefreshing') : t('home.quotaClaudeRefresh'),
+                'aria-label': claudeRefreshing ? t('home.quotaClaudeRefreshing') : t('home.quotaClaudeRefresh'),
+                disabled: isPreview || claudeRefreshing,
+                onClick: () => void handleRefreshClaudeQuota(),
+              },
+              h(QuotaRefreshIcon as any, { spinning: claudeRefreshing }),
+            ),
         )
       } else if (kind === 'money') {
         badgeNode = h(
@@ -654,7 +779,30 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
               ),
           ),
         ),
-        h('div', { className: 'dsh-home-quota-body' }, bodyContent),
+        h(
+          'div',
+          { className: 'dsh-home-quota-body' },
+          bodyContent,
+          isClaude && (item?.updatedAt || claudeNotice || claudeRefreshing) &&
+            h(
+              'div',
+              { className: 'dsh-home-quota-card-foot', 'data-role': 'claude-quota-footer' },
+              item?.updatedAt &&
+                h(
+                  'span',
+                  { className: 'dsh-home-quota-card-updated' },
+                  t('home.quotasUpdatedAt').replace('{time}', formatClockTime(item.updatedAt)),
+                ),
+              claudeRefreshing
+                ? h('span', { className: 'dsh-home-quota-card-notice', 'data-tone': 'info' }, t('home.quotaClaudeRefreshing'))
+                : (claudeNotice &&
+                    h(
+                      'span',
+                      { className: 'dsh-home-quota-card-notice', 'data-tone': claudeNotice.tone, role: 'status' },
+                      claudeNotice.text,
+                    )),
+            ),
+        ),
       )
     }
 

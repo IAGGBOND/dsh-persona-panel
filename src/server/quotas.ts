@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants as fsConstants } from 'node:fs'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
 import type {
+  ClaudeQuotaRefreshResult,
   CustomHttpQuotaProviderConfig,
   ProviderQuotaResult,
   QuotaDisplayMode,
@@ -13,6 +14,9 @@ import type {
   QuotaWindowItem,
 } from '../shared/types'
 import {
+  CLAUDE_QUOTA_CACHE_FILE,
+  CLAUDE_QUOTA_FETCH_TIMEOUT_MS,
+  CLAUDE_QUOTA_REFRESH_COOLDOWN_MS,
   DEFAULT_QUOTAS_CACHE_TTL_MS,
   PLUGIN_VERSION,
   QUOTA_PROVIDERS_FILE,
@@ -847,17 +851,215 @@ export function parsePersonaClaudeQuota(
   }
 }
 
+const MAX_CLAUDE_CACHE_BYTES = 64 * 1024
+const CLAUDE_TOKEN_LEAK_RE = /(?:token|bearer\s+[A-Za-z0-9._-]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|anthropic[_-]?api[_-]?key)/iu
+const CLAUDE_VM_EXEC_ARGS = ['exec', 'claude-vm', 'su', '-', 'dev', '-c', '/home/dev/.local/bin/claude-quota-fetch.sh']
+
+let lastClaudeRefreshAt = 0
+let inFlightClaudeRefresh: Promise<ClaudeQuotaRefreshResult> | null = null
+
+export function resetClaudeRefreshCooldown(): void {
+  lastClaudeRefreshAt = 0
+  inFlightClaudeRefresh = null
+}
+
+export function resolveClaudeQuotaCachePath(overridePath?: string | null): string | null {
+  if (overridePath === null) return null
+  if (typeof overridePath === 'string' && overridePath.trim() !== '') return overridePath.trim()
+  const fromEnv = process.env.DSH_PERSONA_CLAUDE_QUOTA_CACHE_FILE
+  if (typeof fromEnv === 'string' && fromEnv.trim() !== '') return fromEnv.trim()
+  return CLAUDE_QUOTA_CACHE_FILE
+}
+
+function normalizeTimestampMs(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value < 1e12 ? Math.round(value * 1000) : Math.round(value)
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Date.parse(value.trim())
+    if (!Number.isNaN(parsed) && parsed > 0) return parsed
+  }
+  return undefined
+}
+
+function hasForbiddenClaudeSecretContent(rawText: string): boolean {
+  return CLAUDE_TOKEN_LEAK_RE.test(rawText)
+}
+
+function pickSanitizedClaudeCachePayload(
+  obj: Record<string, unknown>,
+  parsed: ProviderQuotaResult,
+  updatedAt: number,
+): Record<string, unknown> {
+  const sanitized: Record<string, unknown> = {
+    ok: true,
+    source: 'VM',
+    updatedAt,
+  }
+  if (parsed.plan) {
+    sanitized.plan = parsed.plan
+  }
+  const windowKeys = ['five_hour', 'seven_day', 'seven_day_sonnet', 'seven_day_opus'] as const
+  for (const key of windowKeys) {
+    const winObj = asRecord(obj[key])
+    if (winObj) {
+      const cleanWin: Record<string, unknown> = {}
+      for (const field of [
+        'utilization',
+        'used_percent',
+        'usedPercent',
+        'used_percentage',
+        'used_ratio',
+        'usedRatio',
+        'remaining_percent',
+        'remainingPercent',
+        'remaining_fraction',
+        'remaining_ratio',
+        'resets_at',
+        'resetsAt',
+        'reset_at',
+        'reset_time',
+        'window_minutes',
+        'windowDurationMins',
+      ]) {
+        if (winObj[field] !== undefined) {
+          cleanWin[field] = winObj[field]
+        }
+      }
+      if (Object.keys(cleanWin).length > 0) {
+        sanitized[key] = cleanWin
+      }
+    }
+  }
+  if (
+    !sanitized.five_hour &&
+    !sanitized.seven_day &&
+    !sanitized.seven_day_sonnet &&
+    !sanitized.seven_day_opus &&
+    Array.isArray(parsed.windows) &&
+    parsed.windows.length > 0
+  ) {
+    sanitized.windows = parsed.windows
+  }
+  return sanitized
+}
+
+export function validateSanitizedClaudeQuotaPayload(
+  rawText: string,
+): { ok: true; raw: Record<string, unknown>; parsed: ProviderQuotaResult } | { ok: false; reason: string; error: string } {
+  if (typeof rawText !== 'string') {
+    return { ok: false, reason: 'bad-response', error: 'Claude 额度脚本返回内容非文本' }
+  }
+  const trimmed = rawText.trim()
+  if (!trimmed || Buffer.byteLength(trimmed, 'utf8') > MAX_CLAUDE_CACHE_BYTES) {
+    return { ok: false, reason: 'bad-response', error: 'Claude 额度返回为空或超出大小限制' }
+  }
+  if (hasForbiddenClaudeSecretContent(trimmed)) {
+    return { ok: false, reason: 'bad-response', error: '安全拦截：拒绝包含敏感凭据字样的异常输出' }
+  }
+  let decoded: unknown
+  try {
+    decoded = JSON.parse(trimmed)
+  } catch {
+    return { ok: false, reason: 'bad-response', error: 'Claude 额度返回非合法 JSON' }
+  }
+  const obj = asRecord(decoded)
+  if (!obj || obj.ok !== true) {
+    return { ok: false, reason: 'bad-response', error: 'Claude 额度 JSON 缺少 ok: true 标记' }
+  }
+  const parsed = parsePersonaClaudeQuota(obj, { assumeClaude: true })
+  if (!parsed.available || !Array.isArray(parsed.windows) || parsed.windows.length === 0) {
+    return { ok: false, reason: 'bad-response', error: 'Claude 额度 JSON 未包含有效窗口数据' }
+  }
+  return { ok: true, raw: obj, parsed }
+}
+
+export async function readClaudeQuotaCache(
+  options: { cachePath?: string | null } = {},
+): Promise<ProviderQuotaResult | null> {
+  const filePath = resolveClaudeQuotaCachePath(options.cachePath)
+  if (!filePath) return null
+  try {
+    const rawText = await readFile(filePath, 'utf8')
+    const checked = validateSanitizedClaudeQuotaPayload(rawText)
+    if (!checked.ok) {
+      logWarn('quotas.claudeCache', 'Ignored invalid local Claude quota cache', {
+        reason: checked.reason,
+      })
+      return null
+    }
+    let updatedAt =
+      normalizeTimestampMs(checked.raw.updatedAt) ??
+      normalizeTimestampMs(checked.raw.fetched_at) ??
+      normalizeTimestampMs(checked.raw.fetchedAt) ??
+      normalizeTimestampMs(checked.raw.timestamp)
+    if (updatedAt === undefined) {
+      try {
+        const info = await stat(filePath)
+        if (Number.isFinite(info.mtimeMs) && info.mtimeMs > 0) {
+          updatedAt = Math.round(info.mtimeMs)
+        }
+      } catch {}
+    }
+    const rawSource = typeof checked.raw.source === 'string' && checked.raw.source.trim() !== ''
+      ? checked.raw.source.trim().slice(0, 16)
+      : 'VM'
+    return {
+      ...checked.parsed,
+      source: rawSource,
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+    }
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : undefined
+    if (code !== 'ENOENT') {
+      logWarn('quotas.claudeCache', 'Failed to read local Claude quota cache', {
+        code: extractErrorCode(err),
+      })
+    }
+    return null
+  }
+}
+
+async function writeClaudeQuotaCacheAtomic(filePath: string, payload: Record<string, unknown>): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 })
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  const serialized = `${JSON.stringify(payload, null, 2)}\n`
+  try {
+    await writeFile(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 })
+    try {
+      await chmod(tmpPath, 0o600)
+    } catch {}
+    await rename(tmpPath, filePath)
+    try {
+      await chmod(filePath, 0o600)
+    } catch {}
+  } catch (err) {
+    try {
+      await unlink(tmpPath)
+    } catch {}
+    throw err
+  }
+}
+
 export interface ReadClaudeQuotaOptions {
   config?: PersonaConfig
   readConfig?: () => Promise<PersonaConfig>
   fetchImpl?: typeof fetch
   timeoutMs?: number
+  cachePath?: string | null
 }
 
 export async function readClaudeQuota(options: ReadClaudeQuotaOptions = {}): Promise<ProviderQuotaResult> {
+  // 严格红线：常规 readClaudeQuota 绝不调用 pvm exec 或触发任何 Claude 远端请求
+  const fallbackFromCache = async (reason: string): Promise<ProviderQuotaResult> => {
+    const cached = await readClaudeQuotaCache({ cachePath: options.cachePath })
+    if (cached && cached.available) return cached
+    return unavailable('claude', reason)
+  }
+
   const cfg = options.config || await (options.readConfig || readLocalPersonaConfig)()
-  if (cfg.remoteBlocked) return unavailable('claude', 'unreachable')
-  if (!cfg.token) return unavailable('claude', 'not-configured')
+  if (cfg.remoteBlocked) return fallbackFromCache('unreachable')
+  if (!cfg.token) return fallbackFromCache('not-configured')
 
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0
@@ -939,12 +1141,142 @@ export async function readClaudeQuota(options: ReadClaudeQuotaOptions = {}): Pro
     }
   }
 
-  if (sawTimeout && !sawReachable) return unavailable('claude', 'timeout')
-  if (!sawReachable) return unavailable('claude', 'unreachable')
-  return unavailable('claude', 'unavailable')
+  // 3. Fallback: local sanitized cache file (~/.cache/dsh-persona-panel/claude-quota.json)
+  if (sawTimeout && !sawReachable) return fallbackFromCache('timeout')
+  if (!sawReachable) return fallbackFromCache('unreachable')
+  return fallbackFromCache('unavailable')
+}
+
+export interface RefreshClaudeQuotaOptions {
+  cachePath?: string | null
+  now?: number
+  cooldownMs?: number
+  timeoutMs?: number
+  pvmPath?: string
+  runCommandImpl?: (command: string, args: string[], timeoutMs?: number) => Promise<CommandRunResult>
+}
+
+function decorateClaudeQuota(base: ProviderQuotaResult): ProviderQuotaResult {
+  return {
+    ...base,
+    id: 'claude',
+    provider: 'claude',
+    label: 'Claude',
+    accentColor: '#f97316',
+    builtin: true,
+    kind: base.kind || 'windows',
+  }
+}
+
+export async function refreshClaudeQuota(
+  options: RefreshClaudeQuotaOptions = {},
+): Promise<ClaudeQuotaRefreshResult> {
+  const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
+  const cooldownMs = typeof options.cooldownMs === 'number' && options.cooldownMs >= 0
+    ? options.cooldownMs
+    : CLAUDE_QUOTA_REFRESH_COOLDOWN_MS
+  const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+    ? options.timeoutMs
+    : CLAUDE_QUOTA_FETCH_TIMEOUT_MS
+  const cachePath = resolveClaudeQuotaCachePath(options.cachePath)
+
+  // 冷却期内直接返回缓存 + cooldownRemainingSec，绝不执行 pvm exec
+  if (lastClaudeRefreshAt > 0 && now >= lastClaudeRefreshAt && now - lastClaudeRefreshAt < cooldownMs) {
+    const cooldownRemainingSec = Math.max(1, Math.ceil((cooldownMs - (now - lastClaudeRefreshAt)) / 1000))
+    const cached = await readClaudeQuotaCache({ cachePath })
+    return {
+      ok: true,
+      cached: true,
+      cooldownRemainingSec,
+      quota: decorateClaudeQuota(cached ?? unavailable('claude', 'cooldown')),
+      ...(cached?.updatedAt !== undefined ? { updatedAt: cached.updatedAt } : {}),
+    }
+  }
+
+  // 防并发双击穿透
+  const isDefaultCall = options.runCommandImpl === undefined && options.cachePath === undefined && options.now === undefined
+  if (isDefaultCall && inFlightClaudeRefresh !== null) {
+    return inFlightClaudeRefresh
+  }
+
+  const run = (async (): Promise<ClaudeQuotaRefreshResult> => {
+    const pvmExecutable = options.pvmPath || path.join(homedir(), '.local', 'bin', 'pvm')
+    const runner = options.runCommandImpl ?? runLocalCommand
+    const cmdRes = await runner(pvmExecutable, [...CLAUDE_VM_EXEC_ARGS], timeoutMs)
+
+    if (!cmdRes.ok || !cmdRes.stdout || cmdRes.stdout.trim() === '') {
+      const reason = cmdRes.reason || 'command-failed'
+      const cached = await readClaudeQuotaCache({ cachePath })
+      logWarn('quotas.claudeRefresh', 'Manual Claude quota refresh command failed', { reason })
+      return {
+        ok: false,
+        cached: Boolean(cached),
+        reason,
+        error: reason === 'timeout' ? '刷新超时，请稍后重试' : 'VM 离线或脚本执行失败',
+        quota: decorateClaudeQuota(cached ?? unavailable('claude', reason)),
+        ...(cached?.updatedAt !== undefined ? { updatedAt: cached.updatedAt } : {}),
+      }
+    }
+
+    const checked = validateSanitizedClaudeQuotaPayload(cmdRes.stdout)
+    if (!checked.ok) {
+      const cached = await readClaudeQuotaCache({ cachePath })
+      logWarn('quotas.claudeRefresh', 'Rejected unsanitized or malformed Claude quota payload', {
+        reason: checked.reason,
+      })
+      return {
+        ok: false,
+        cached: Boolean(cached),
+        reason: checked.reason,
+        error: checked.error,
+        quota: decorateClaudeQuota(cached ?? unavailable('claude', checked.reason)),
+        ...(cached?.updatedAt !== undefined ? { updatedAt: cached.updatedAt } : {}),
+      }
+    }
+
+    const sanitizedPayload = pickSanitizedClaudeCachePayload(checked.raw, checked.parsed, now)
+    if (cachePath) {
+      await writeClaudeQuotaCacheAtomic(cachePath, sanitizedPayload)
+    }
+
+    lastClaudeRefreshAt = now
+    clearQuotasCache()
+
+    const updatedQuota = decorateClaudeQuota({
+      ...checked.parsed,
+      source: 'VM',
+      updatedAt: now,
+    })
+
+    return {
+      ok: true,
+      cached: false,
+      updatedAt: now,
+      quota: updatedQuota,
+    }
+  })()
+
+  if (isDefaultCall) {
+    inFlightClaudeRefresh = run
+  }
+  try {
+    return await run
+  } finally {
+    if (isDefaultCall && inFlightClaudeRefresh === run) {
+      inFlightClaudeRefresh = null
+    }
+  }
 }
 
 function resolveLocalCommand(command: string): string | null {
+  if (path.isAbsolute(command)) {
+    try {
+      accessSync(command, fsConstants.X_OK)
+      return command
+    } catch {
+      return null
+    }
+  }
   const candidates = [
     ...(process.env.PATH ?? '')
       .split(path.delimiter)

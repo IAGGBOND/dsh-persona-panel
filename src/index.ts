@@ -3,6 +3,8 @@ import {
   ANALYTICS_PATH,
   ARCHIVE_PATH,
   ATTENTION_PATH,
+  CLAUDE_QUOTA_CACHE_FILE,
+  CLAUDE_QUOTA_REFRESH_PATH,
   DEFAULT_MACHINE_ID,
   FILE_PATH,
   LAUNCH_PATH,
@@ -117,10 +119,15 @@ import {
   parsePlatformBalance,
   readAntigravityQuota,
   readClaudeQuota,
+  readClaudeQuotaCache,
+  refreshClaudeQuota,
+  resetClaudeRefreshCooldown,
+  resolveClaudeQuotaCachePath,
   resolveDeepSeekKeys,
   restoreQuotaProvider,
   saveQuotaProvidersConfig,
   validateCustomHttpProvider,
+  validateSanitizedClaudeQuotaPayload,
   type QuotaHostContextLike,
 } from './server/quotas'
 import { rewriteUpstreamPathWithToken, startGlassProxy } from './server/proxy'
@@ -167,6 +174,8 @@ export {
   QUOTAS_PATH,
   QUOTA_PROVIDERS_FILE,
   QUOTA_PROVIDERS_PATH,
+  CLAUDE_QUOTA_CACHE_FILE,
+  CLAUDE_QUOTA_REFRESH_PATH,
   SETTINGS_FILE,
   SETTINGS_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
@@ -247,10 +256,15 @@ export {
   parseAntigravityUsageJson,
   readAntigravityQuota,
   readClaudeQuota,
+  readClaudeQuotaCache,
+  refreshClaudeQuota,
+  resetClaudeRefreshCooldown,
+  resolveClaudeQuotaCachePath,
   resolveDeepSeekKeys,
   restoreQuotaProvider,
   saveQuotaProvidersConfig,
   validateCustomHttpProvider,
+  validateSanitizedClaudeQuotaPayload,
   rewriteUpstreamPathWithToken,
   startGlassProxy,
   isSensitivePath,
@@ -540,6 +554,31 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
           },
         }),
       'dsh-persona-panel: quotas route',
+    )
+
+    scoped.effect(
+      () =>
+        register.call(fetchRegistry, {
+          path: CLAUDE_QUOTA_REFRESH_PATH,
+          methods: ['POST'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            const writeCheck = validateWriteRequest(request)
+            if (!writeCheck.ok) {
+              return Response.json(
+                { ok: false, error: writeCheck.error },
+                { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+            const result = await refreshClaudeQuota()
+            const status = result.ok ? 200 : (result.reason === 'timeout' ? 504 : 502)
+            return Response.json(result, {
+              status,
+              headers: { 'cache-control': 'no-store' },
+            })
+          },
+        }),
+      'dsh-persona-panel: claude quota refresh route',
     )
 
     scoped.effect(

@@ -131,6 +131,8 @@ export interface ProviderQuotaResult {
   reason?: string
   erased?: boolean
   plan?: string
+  source?: string
+  updatedAt?: number
   currency?: string
   total?: number
   granted?: number | null
@@ -140,6 +142,16 @@ export interface ProviderQuotaResult {
   secondaryValue?: number
   unit?: string
   windows?: QuotaWindowItem[]
+}
+
+export interface ClaudeQuotaRefreshResult {
+  ok: boolean
+  quota: ProviderQuotaResult
+  updatedAt?: number
+  cooldownRemainingSec?: number
+  cached?: boolean
+  reason?: string
+  error?: string
 }
 
 export interface QuotasSnapshot {

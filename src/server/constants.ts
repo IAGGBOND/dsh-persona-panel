@@ -13,6 +13,7 @@ export const ATTENTION_PATH = '/api/dsh-persona-panel/attention'
 export const PROMOTE_PATH = '/api/dsh-persona-panel/promote'
 export const QUOTAS_PATH = '/api/dsh-persona-panel/quotas'
 export const QUOTA_PROVIDERS_PATH = '/api/dsh-persona-panel/quotas/providers'
+export const CLAUDE_QUOTA_REFRESH_PATH = '/api/dsh-persona-panel/quotas/claude/refresh'
 export const SETTINGS_PATH = '/api/dsh-persona-panel/settings'
 
 export const DEFAULT_UPSTREAM_HOST = '127.0.0.1'
@@ -26,6 +27,7 @@ export const PERSONA_HUB_CONFIG = path.join(homedir(), '.persona', 'hub.json')
 export const TELEMETRY_DIR = path.join(homedir(), '.dsh', 'data', 'dsh-persona-panel')
 export const TELEMETRY_FILE = path.join(TELEMETRY_DIR, 'telemetry.jsonl')
 export const QUOTA_PROVIDERS_FILE = path.join(TELEMETRY_DIR, 'quota-providers.json')
+export const CLAUDE_QUOTA_CACHE_FILE = path.join(homedir(), '.cache', 'dsh-persona-panel', 'claude-quota.json')
 export const SETTINGS_FILE = path.join(TELEMETRY_DIR, 'settings.json')
 export const DSH_LEDGER_FILE = path.join(homedir(), '.dsh', 'data', 'dsh-home', 'ledger.json')
 
@@ -43,6 +45,8 @@ export const DEFAULT_PROXY_WS_IDLE_TIMEOUT_MS = 300_000
 export const DEFAULT_HUB_CONFIG_CACHE_TTL_MS = 2_000
 export const DEFAULT_ATTENTION_CACHE_TTL_MS = 5_000
 export const DEFAULT_QUOTAS_CACHE_TTL_MS = 90_000
+export const CLAUDE_QUOTA_REFRESH_COOLDOWN_MS = 60_000
+export const CLAUDE_QUOTA_FETCH_TIMEOUT_MS = 20_000
 export const MAX_PARSE_CACHE_ENTRIES = 32
 
 export const IMAGE_MIME = new Map<string, string>([
