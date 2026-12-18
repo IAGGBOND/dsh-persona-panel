@@ -98,8 +98,10 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
 
   const extListRef = React.useRef(extList)
   const extArchivedRef = React.useRef(extArchived)
+  const attentionRef = React.useRef(attention)
   extListRef.current = extList
   extArchivedRef.current = extArchived
+  attentionRef.current = attention
 
   React.useEffect(() => {
     const onObserved = (nextPath: string) => {
@@ -121,6 +123,18 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
         runtime.setActiveKey(matched.key)
         runtime.setActiveCwd(matched.cwd || '')
         setSelectedKey(matched.key)
+        return
+      }
+      const att = attentionRef.current
+      const attTasks = Array.isArray(att?.activeTasks) ? att.activeTasks : []
+      const attNeeds = Array.isArray(att?.needsYou) ? att.needsYou : []
+      const matchedAtt = [...attNeeds, ...attTasks].find(
+        (item: any) => item?.route === nextPath || item?.route === pathnameOnly || (item?.sessionRoute && (item.sessionRoute === nextPath || item.sessionRoute === pathnameOnly)),
+      )
+      if (matchedAtt) {
+        runtime.setActiveKey(matchedAtt.id)
+        if (matchedAtt.cwd) runtime.setActiveCwd(matchedAtt.cwd)
+        setSelectedKey(matchedAtt.id)
       }
     }
     return runtime.subscribeObservedRoute(onObserved)

@@ -1,4 +1,4 @@
-import { personaHeaders, protocolWarning } from './protocol'
+import { buildTaskRoute, personaHeaders, protocolWarning, supportsTasksKernel } from './protocol'
 import type {
   AttentionActiveTaskItem,
   AttentionDeliveryItem,
@@ -83,6 +83,7 @@ export interface PromoteOptions extends LogOptions {
   config?: PersonaConfig
   fetchImpl?: typeof fetch
   timeoutMs?: number
+  tasksKernel?: boolean
 }
 
 const attentionCache = new Map<string, { fetchedAt: number; snapshot: AttentionSnapshot }>()
@@ -234,6 +235,7 @@ function hasTodoWait(todo: Record<string, unknown>): boolean {
 function pickTodoRoute(
   todo: Record<string, unknown>,
   sessionStatusIndex: SessionStatusIndex,
+  tasksKernel = false,
 ): {
   todoRoute: string
   sessionRoute: string
@@ -241,7 +243,8 @@ function pickTodoRoute(
   boundAgents: ResolvedTodoAgent[]
 } {
   const id = typeof todo?.id === 'string' ? todo.id.trim() : ''
-  const todoRoute = id ? `/todos?id=${encodeURIComponent(id)}` : '/todos'
+  const manager = typeof todo?.manager === 'string' ? todo.manager.trim() : ''
+  const todoRoute = buildTaskRoute(id, { tasksKernel, manager })
   const agents = Array.isArray(todo?.agents) ? (todo.agents as TodoAgentEntry[]) : []
   const boundAgents: ResolvedTodoAgent[] = []
   for (const a of agents) {
@@ -411,6 +414,7 @@ function normalizeAttentionPayload({
   const sessionsAvailable = Boolean(sessionsRes?.ok)
 
   // 2. Todos -> NeedsYou / ActiveTasks / RecentDeliveries
+  const tasksKernel = supportsTasksKernel(healthRes?.data)
   const rawTodos = Array.isArray(todosRes?.data?.todos)
     ? (todosRes.data.todos as Record<string, unknown>[])
     : []
@@ -418,7 +422,7 @@ function normalizeAttentionPayload({
     if (!todo || typeof todo.id !== 'string' || !todo.id) continue
     const title = clipText(todo.title || todo.id, 120)
     const project = clipText(todo.project || todo.effective_direction_name || '', 48)
-    const { todoRoute, sessionRoute, activeAgent, boundAgents } = pickTodoRoute(todo, sessionStatusIndex)
+    const { todoRoute, sessionRoute, activeAgent, boundAgents } = pickTodoRoute(todo, sessionStatusIndex, tasksKernel)
     const updatedAt = parseTimestamp(todo.updated_at || todo.created_at)
 
     if (todo.cancelled_at) continue
@@ -888,13 +892,18 @@ export async function promoteDshSession(
       const todoId = typeof data?.todo?.id === 'string'
         ? data.todo.id
         : (typeof data?.id === 'string' ? data.id : '')
+      const cacheKey = cfg.baseUrl || 'default'
+      const cachedCaps = attentionCache.get(cacheKey)?.snapshot?.health?.capabilities
+      const tasksKernel = typeof options.tasksKernel === 'boolean'
+        ? options.tasksKernel
+        : Array.isArray(cachedCaps) && cachedCaps.includes('tasks_contracts_v1')
       clearAttentionCache()
       return {
         ok: true,
         status: 200,
         mode: 'todo',
         todoId,
-        route: todoId ? `/todos?id=${encodeURIComponent(todoId)}` : '/todos',
+        route: buildTaskRoute(todoId, { tasksKernel }),
         title,
         cwd,
         sessionId,

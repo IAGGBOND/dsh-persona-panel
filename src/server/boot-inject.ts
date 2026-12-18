@@ -121,19 +121,19 @@ html.dark,
 :root.dark[data-surface-style="liquid-glass"] {
 ${rootDecls}
 }
-/* L0: pure transparent canvas */
+/* L0: pure transparent canvas (excluding sticky overlays/status bars so scrolling text never bleeds through) */
 html,
 body,
 #root,
 [data-app-shell],
 main,
-.bg-page,
-.bg-canvas,
-.bg-page\\/50,
-.bg-page\\/80,
-.bg-page\\/85,
-.bg-page\\/95,
-.bg-canvas\\/90 {
+.bg-page:not(.sticky),
+.bg-canvas:not(.sticky),
+.bg-page\\/50:not(.sticky),
+.bg-page\\/80:not(.sticky),
+.bg-page\\/85:not(.sticky),
+.bg-page\\/95:not(.sticky),
+.bg-canvas\\/90:not(.sticky) {
   background: transparent !important;
   background-color: transparent !important;
 }
@@ -154,14 +154,30 @@ nav,
   -webkit-backdrop-filter: none !important;
   background-color: rgba(255, 255, 255, 0.045) !important;
 }
-/* L2: sticky headers & code blocks — higher opacity so scrolling text/wallpaper never bleeds through */
+/* L2: sticky headers, sticky status/progress bars & code blocks — higher opacity so scrolling text/wallpaper never bleeds through */
 header,
 .prose-j pre,
 .code-block,
-[data-code-block] {
+[data-code-block],
+.sticky:is(.bg-page, .bg-canvas, .bg-page\\/50, .bg-page\\/80, .bg-page\\/85, .bg-page\\/95, .bg-canvas\\/90, [class*="bg-page/"], [class*="bg-canvas/"]) {
   background-color: ${p.l2Bg} !important;
   backdrop-filter: ${p.l2Blur} !important;
   -webkit-backdrop-filter: ${p.l2Blur} !important;
+}
+/* Live thinking/turn progress capsule (Persona v0.22 TurnStatusCapsule): use L2 opacity so underlying scrolling "Thinking..." lines never ghost through */
+.turn-capsule:not([data-surface="plain"]),
+.turn-capsule.sticky {
+  background-color: ${p.l2Bg} !important;
+  backdrop-filter: ${p.l2Blur} !important;
+  -webkit-backdrop-filter: ${p.l2Blur} !important;
+}
+.turn-capsule[data-surface="glow"][data-tone="warm"] {
+  background-color: color-mix(in srgb, var(--status-working) 10%, ${p.l2Bg}) !important;
+}
+/* Anti-double-blur for nested surfaces/capsules inside an already-frosted sticky bar, header, or chat dock */
+:is(header, .sticky, [data-chat-dock]) :is(.turn-capsule, .bg-surface, [data-surface], [class*="bg-[var(--surface)]"]) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 /* v0.17 conversation header. DSH owns the surrounding navigation, so the
    embedded shell keeps its title ([data-chat-title-row]) and actions while

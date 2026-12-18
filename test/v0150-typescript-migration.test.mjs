@@ -13,8 +13,8 @@ const ROOT_DIR = path.resolve(process.cwd())
 
 test('v0.18.0: package.json 零运行时依赖、精确 devDependencies、脚本契约与版本号一致', async () => {
   const pkg = JSON.parse(await readFile(path.join(ROOT_DIR, 'package.json'), 'utf8'))
-  assert.equal(pkg.version, '0.18.0')
-  assert.equal(PLUGIN_VERSION, '0.18.0')
+  assert.equal(pkg.version, '0.18.1')
+  assert.equal(PLUGIN_VERSION, '0.18.1')
 
   // 0 runtime dependencies
   assert.equal(pkg.dependencies, undefined, 'package.json 必须保持 0 运行时 dependencies')
@@ -115,7 +115,7 @@ test('v0.18.0: npm pack tarball 包含完整构建产物并可独立解压导入
 
     // Dynamically import extracted index.mjs
     const imported = await import(pathToFileURL(path.join(pkgDir, 'index.mjs')).href)
-    assert.equal(imported.PLUGIN_VERSION, '0.18.0')
+    assert.equal(imported.PLUGIN_VERSION, '0.18.1')
     assert.equal(typeof imported.default?.apply, 'function')
     assert.equal(typeof imported.startGlassProxy, 'function')
     assert.equal(typeof imported.getEffectiveSettingsState, 'function')
