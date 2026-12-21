@@ -435,3 +435,86 @@ export function resolveRouteLabel(item: any, t: TranslateFn): string {
   const isEn = t('settings.open') === 'Settings'
   return isEn ? (item.labelEn || item.labelZh || item.id) : (item.labelZh || item.labelEn || item.id)
 }
+
+export function isSidebarNoiseSession(item: any): boolean {
+  if (!item || typeof item !== 'object') return false
+  if (item.isSubagent === true || item.is_subagent === true) return true
+  if (typeof item.foldedUnder === 'string' && item.foldedUnder.trim().length > 0) return true
+  if (typeof item.folded_under === 'string' && item.folded_under.trim().length > 0) return true
+  if (item.folded_under === true) return true
+  if (item.internalAssistant === true) return true
+  return false
+}
+
+export function isActiveSidebarStatus(status: unknown): status is 'working' | 'waiting' {
+  return status === 'working' || status === 'waiting'
+}
+
+export function buildSidebarActiveTasks(
+  attentionActiveTasks: any[] | null | undefined,
+  extList: any[] | null | undefined,
+  query = '',
+): any[] {
+  const qLower = String(query || '').trim().toLowerCase()
+  const matches = (titleStr: unknown, subStr = '') => {
+    if (!qLower) return true
+    return String(titleStr || '').toLowerCase().includes(qLower) || String(subStr || '').toLowerCase().includes(qLower)
+  }
+
+  const seenRoutes = new Set<string>()
+  const list: any[] = []
+  const fromAtt = Array.isArray(attentionActiveTasks) ? attentionActiveTasks : []
+  for (const item of fromAtt) {
+    if (!item || !isActiveSidebarStatus(item.status)) continue
+    if (isSidebarNoiseSession(item)) continue
+    if (!matches(item.title, item.project || '')) continue
+    if (item.route) seenRoutes.add(item.route)
+    if (item.sessionRoute) seenRoutes.add(item.sessionRoute)
+    list.push(item)
+  }
+
+  const sessions = Array.isArray(extList) ? extList : []
+  for (const s of sessions) {
+    if (!s || s.archived === true) continue
+    if (isSidebarNoiseSession(s)) continue
+    if (!isActiveSidebarStatus(s.status)) continue
+    if (s.route && seenRoutes.has(s.route)) continue
+    if (!matches(s.title, s.workspace || '')) continue
+    if (s.route) seenRoutes.add(s.route)
+    list.push({
+      id: s.key,
+      kind: 'session',
+      title: s.title,
+      project: s.workspace,
+      status: s.status,
+      stage: '',
+      progress: null,
+      source: s.source,
+      cwd: s.cwd,
+      route: s.route,
+      updatedAt: s.updatedAt,
+    })
+  }
+
+  list.sort((a, b) => {
+    const rank = (st: string) => (st === 'working' ? 0 : (st === 'waiting' ? 1 : 2))
+    const dr = rank(a.status) - rank(b.status)
+    if (dr !== 0) return dr
+    return (b.updatedAt || 0) - (a.updatedAt || 0)
+  })
+  return list
+}
+
+export function isClientSessionStale(
+  item: any,
+  thresholdDays: number,
+  now = Date.now(),
+): boolean {
+  if (!item || typeof item !== 'object') return false
+  if (item.archived === true) return false
+  if (isActiveSidebarStatus(item.status)) return false
+  const updatedAt = Number(item.updatedAt) || 0
+  if (updatedAt <= 0) return false
+  const days = Number.isInteger(thresholdDays) && thresholdDays >= 1 && thresholdDays <= 90 ? thresholdDays : 3
+  return (now - updatedAt) >= days * 86_400_000
+}

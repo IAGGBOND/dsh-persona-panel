@@ -41,7 +41,10 @@ import {
   DEFAULT_HOME_SECTIONS,
   DEFAULT_ROUTES,
   DEFAULT_SETTINGS,
+  DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   GLASS_PRESETS,
+  MAX_STALE_SESSION_ARCHIVE_DAYS,
+  MIN_STALE_SESSION_ARCHIVE_DAYS,
   clearSettingsCache,
   getEffectiveSettings,
   getEffectiveSettingsState,
@@ -87,6 +90,13 @@ import {
   extractSendTarget,
 } from './server/telemetry'
 import {
+  archiveStalePersonaSessions,
+  filterStaleSessions,
+  isInternalAssistantSession,
+  isNoiseExternalSession,
+  isSessionStaleForArchive,
+  isSubagentSession,
+  normalizeExternalItem,
   readExternalSessions,
   togglePersonaArchive,
 } from './server/sessions'
@@ -197,6 +207,9 @@ export {
   DEFAULT_SETTINGS,
   DEFAULT_HOME_SECTIONS,
   DEFAULT_ROUTES,
+  DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
+  MIN_STALE_SESSION_ARCHIVE_DAYS,
+  MAX_STALE_SESSION_ARCHIVE_DAYS,
   GLASS_PRESETS,
   clearSettingsCache,
   setPluginConfig,
@@ -231,6 +244,13 @@ export {
   MAX_PLAUSIBLE_TPS,
   computeEffectiveTurnMetrics,
   createTelemetryTracker,
+  isSubagentSession,
+  isInternalAssistantSession,
+  isNoiseExternalSession,
+  isSessionStaleForArchive,
+  filterStaleSessions,
+  normalizeExternalItem,
+  archiveStalePersonaSessions,
   togglePersonaArchive,
   clearAnalyticsCache,
   buildCrossEngineAnalytics,
@@ -435,6 +455,19 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
                 { ok: false, error: '无效的 JSON 请求体' },
                 { status: 400, headers: { 'cache-control': 'no-store' } },
               )
+            }
+            if (body?.action === 'archiveStale') {
+              const days = body?.days !== undefined ? Number(body.days) : undefined
+              const dryRun = body?.dryRun === true
+              const result = await archiveStalePersonaSessions({
+                ...(days !== undefined ? { days } : {}),
+                dryRun,
+                tracker,
+              })
+              return Response.json(result, {
+                status: result.status || (result.ok ? 200 : 500),
+                headers: { 'cache-control': 'no-store' },
+              })
             }
             const machineId = typeof body?.machineId === 'string' ? body.machineId.trim() : ''
             const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''

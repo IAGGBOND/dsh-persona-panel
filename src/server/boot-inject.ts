@@ -121,19 +121,19 @@ html.dark,
 :root.dark[data-surface-style="liquid-glass"] {
 ${rootDecls}
 }
-/* L0: pure transparent canvas (excluding sticky overlays/status bars so scrolling text never bleeds through) */
+/* L0: pure transparent canvas (excluding sticky overlays/status bars and L3 panels/dialogs so scrolling text never bleeds through) */
 html,
 body,
 #root,
 [data-app-shell],
 main,
-.bg-page:not(.sticky),
-.bg-canvas:not(.sticky),
-.bg-page\\/50:not(.sticky),
-.bg-page\\/80:not(.sticky),
-.bg-page\\/85:not(.sticky),
-.bg-page\\/95:not(.sticky),
-.bg-canvas\\/90:not(.sticky) {
+.bg-page:not(.sticky):not([data-side-panel]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(.shadow-overlay):not(.p-frosted-panel),
+.bg-canvas:not(.sticky):not([data-side-panel]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(.shadow-overlay):not(.p-frosted-panel),
+.bg-page\\/50:not(.sticky):not([data-side-panel]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(.shadow-overlay):not(.p-frosted-panel),
+.bg-page\\/80:not(.sticky):not([data-side-panel]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(.shadow-overlay):not(.p-frosted-panel),
+.bg-page\\/85:not(.sticky):not([data-side-panel]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(.shadow-overlay):not(.p-frosted-panel),
+.bg-page\\/95:not(.sticky):not([data-side-panel]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(.shadow-overlay):not(.p-frosted-panel),
+.bg-canvas\\/90:not(.sticky):not([data-side-panel]):not([role="dialog"]):not([role="alertdialog"]):not([aria-modal="true"]):not(.shadow-overlay):not(.p-frosted-panel) {
   background: transparent !important;
   background-color: transparent !important;
 }
@@ -149,7 +149,7 @@ nav,
   -webkit-backdrop-filter: ${p.l1Blur};
 }
 /* Anti-double-blur: nested cards inside a frosted container drop inner blur to prevent double-glass seams */
-:is(aside, .bg-surface, [role="dialog"], [role="menu"], [role="listbox"], .shadow-overlay, .p-frosted-panel) :is(.bg-surface, [data-surface], [class*="bg-[var(--surface)]"]) {
+:is(aside, .bg-surface, [data-side-panel], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-modal="true"], .shadow-overlay, .p-frosted-panel) :is(.bg-surface, [data-surface], [class*="bg-[var(--surface)]"]) {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background-color: rgba(255, 255, 255, 0.045) !important;
@@ -178,6 +178,33 @@ header,
 :is(header, .sticky, [data-chat-dock]) :is(.turn-capsule, .bg-surface, [data-surface], [class*="bg-[var(--surface)]"]) {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+/* Sticky work-group progress/step headers (Persona WorkGroup pin/stuck bar in main chat & subagent side-panel) */
+[data-chat-scroll] [data-work-group][data-pin] {
+  --work-head-fill: ${p.l2Bg} !important;
+}
+[data-side-panel] [data-chat-scroll] [data-work-group][data-pin],
+[role="dialog"] [data-chat-scroll] [data-work-group][data-pin],
+[role="alertdialog"] [data-chat-scroll] [data-work-group][data-pin],
+[aria-modal="true"] [data-chat-scroll] [data-work-group][data-pin] {
+  --work-head-fill: ${p.l3Surface} !important;
+}
+[data-chat-scroll] [data-work-group][data-pin] > :is(button, [data-work-head]),
+[data-chat-scroll] [data-work-group][data-stuck] > :is(button, [data-work-head]),
+[data-chat-scroll] [data-work-group][data-stuck] > button.turn-capsule:is(*, :hover, :active) {
+  background: var(--work-head-fill, ${p.l2Bg}) !important;
+  background-color: var(--work-head-fill, ${p.l2Bg}) !important;
+  z-index: 12 !important;
+}
+[data-chat-scroll] [data-work-group][data-stuck] > :is(button, [data-work-head]) {
+  box-shadow: 0 6px 0 var(--work-head-fill, ${p.l2Bg}), 0 7px 0 var(--line) !important;
+}
+/* Any sticky progress/step header inside L3 overlays/side-panels keeps opaque L3 surface & z-index without double-blur seams */
+:is([data-side-panel], [role="dialog"], [role="alertdialog"], [aria-modal="true"], .p-frosted-panel) :is(.sticky, [data-work-head], .turn-capsule.sticky, .turn-capsule[data-surface="plain"].sticky) {
+  background-color: ${p.l3Surface} !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  z-index: 12 !important;
 }
 /* v0.17 conversation header. DSH owns the surrounding navigation, so the
    embedded shell keeps its title ([data-chat-title-row]) and actions while
@@ -234,15 +261,21 @@ html[data-dsh-hide-sidebar="1"] header[data-chat-header] button[aria-label*="サ
 [data-chat-dock-above]::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.42);
 }
-/* L3: dialogs, task detail modals, model pickers, dropdowns & context menus — solid high-opacity frosted glass */
+/* L3: dialogs, subagent side-panels, task detail modals, model pickers, dropdowns & context menus — solid high-opacity frosted glass */
+[data-side-panel],
 [role="dialog"],
+[role="alertdialog"],
 [role="menu"],
 [role="listbox"],
+[aria-modal="true"],
 .shadow-overlay,
 .p-frosted-panel {
+  --page: ${p.l3Surface} !important;
+  --canvas: ${p.l3Surface} !important;
   --surface: ${p.l3Surface} !important;
   --inset: ${p.l3Inset} !important;
   --field: ${p.l3Field} !important;
+  background: ${p.l3Surface} !important;
   background-color: ${p.l3Surface} !important;
   backdrop-filter: ${p.l3Blur} !important;
   -webkit-backdrop-filter: ${p.l3Blur} !important;

@@ -27,6 +27,7 @@ export const SIDEBAR_TASKS_DEFAULT_LIMIT = 6
 export const HOME_TASKS_DEFAULT_LIMIT = 6
 export const HOME_DELIVERIES_DEFAULT_LIMIT = 5
 export const QUOTAS_REFRESH_INTERVAL_MS = 120_000
+export const DEFAULT_STALE_SESSION_ARCHIVE_DAYS = 3
 export const STYLE_ID = 'dsh-persona-panel-styles'
 
 export interface BuiltinRouteDef extends RouteTabConfig {
@@ -62,6 +63,7 @@ export interface ClientPluginSettings {
   autoLanding: boolean
   autoHidePersonaSectionsWhenOffline: boolean
   quotasRefreshIntervalMs: number
+  staleSessionArchiveDays: number
   homeSections: HomeSectionConfig[]
   routes: RouteTabConfig[]
   glassPreset: GlassPreset
@@ -81,6 +83,7 @@ export const DEFAULT_CLIENT_SETTINGS: ClientPluginSettings = {
   autoLanding: true,
   autoHidePersonaSectionsWhenOffline: true,
   quotasRefreshIntervalMs: QUOTAS_REFRESH_INTERVAL_MS,
+  staleSessionArchiveDays: DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   homeSections: DEFAULT_HOME_SECTIONS,
   routes: ROUTES.map((r) => ({
     id: r.id,

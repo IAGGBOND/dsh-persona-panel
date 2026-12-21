@@ -13,7 +13,11 @@ import {
 } from './constants'
 import { readLocalPersonaConfig, type PersonaConfig } from './config'
 import { extractErrorCode, logWarn, type LogOptions } from './logger'
-import type { RawPersonaSession, SessionTrackerLike } from './sessions'
+import {
+  isNoiseExternalSession,
+  type RawPersonaSession,
+  type SessionTrackerLike,
+} from './sessions'
 
 const STAGE_PROGRESS: Record<string, number> = {
   plan: 15,
@@ -535,6 +539,7 @@ function normalizeAttentionPayload({
       engineCounts.persona += 1
       continue
     }
+    if (isNoiseExternalSession(s)) continue
     const src = classifySource(s, { includePersona: true })
     if (src) engineCounts[src] = (Object.hasOwn(engineCounts, src) ? engineCounts[src] : 0) + 1
     const isActive = s.status === 'working' || s.status === 'waiting'

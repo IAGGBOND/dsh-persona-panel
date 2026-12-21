@@ -2,9 +2,11 @@ import type { GlassPreset } from '../../shared/types'
 import type { TranslateFn } from '../globals'
 import type { ClientSettingsState } from '../runtime'
 import {
+  ARCHIVE_PATH,
   BUILTIN_ENGINE_META,
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_HOME_SECTIONS,
+  DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   QUOTAS_REFRESH_INTERVAL_MS,
   ROUTES,
 } from '../constants'
@@ -31,6 +33,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
     autoLanding: current.autoLanding !== false,
     autoHidePersonaSectionsWhenOffline: current.autoHidePersonaSectionsWhenOffline !== false,
     quotasRefreshSec: Math.round((current.quotasRefreshIntervalMs || QUOTAS_REFRESH_INTERVAL_MS) / 1000),
+    staleSessionArchiveDays: Number(current.staleSessionArchiveDays) || DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
     glassPreset: current.glassPreset || 'smoky',
     homeSections: Array.isArray(current.homeSections) && current.homeSections.length > 0
       ? current.homeSections.map((s) => ({ ...s }))
@@ -42,6 +45,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
   const [newRoute, setNewRoute] = React.useState({ id: '', path: '', labelZh: '', labelEn: '' })
   const [newEngine, setNewEngine] = React.useState({ id: '', label: '', color: '#34d399', matchPatterns: '' })
   const [saving, setSaving] = React.useState(false)
+  const [archivingStale, setArchivingStale] = React.useState(false)
   const [statusMsg, setStatusMsg] = React.useState('')
 
   React.useEffect(() => {
@@ -54,6 +58,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
       autoLanding: current.autoLanding !== false,
       autoHidePersonaSectionsWhenOffline: current.autoHidePersonaSectionsWhenOffline !== false,
       quotasRefreshSec: Math.round((current.quotasRefreshIntervalMs || QUOTAS_REFRESH_INTERVAL_MS) / 1000),
+      staleSessionArchiveDays: Number(current.staleSessionArchiveDays) || DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
       glassPreset: current.glassPreset || 'smoky',
       homeSections: Array.isArray(current.homeSections) && current.homeSections.length > 0
         ? current.homeSections.map((s) => ({ ...s }))
@@ -125,6 +130,11 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
 
   const handleSave = async () => {
     if (isPreview || saving) return
+    const staleDays = Number(draft.staleSessionArchiveDays)
+    if (!Number.isInteger(staleDays) || staleDays < 1 || staleDays > 90) {
+      setStatusMsg(t('settings.staleArchiveInvalid'))
+      return
+    }
     setSaving(true)
     setStatusMsg('')
     const allowedRoots = draft.allowedRootsText.split('\n').map((s) => s.trim()).filter(Boolean)
@@ -138,12 +148,50 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
       autoLanding: Boolean(draft.autoLanding),
       autoHidePersonaSectionsWhenOffline: Boolean(draft.autoHidePersonaSectionsWhenOffline),
       quotasRefreshIntervalMs: intervalMs,
+      staleSessionArchiveDays: staleDays,
       glassPreset: draft.glassPreset,
       homeSections: draft.homeSections,
       routes: draft.routes,
     })
     setSaving(false)
     setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
+  }
+
+  const handleArchiveStale = async () => {
+    if (isPreview || saving || archivingStale) return
+    const staleDays = Number(draft.staleSessionArchiveDays)
+    if (!Number.isInteger(staleDays) || staleDays < 1 || staleDays > 90) {
+      setStatusMsg(t('settings.staleArchiveInvalid'))
+      return
+    }
+    setArchivingStale(true)
+    setStatusMsg('')
+    try {
+      const res = await fetch(ARCHIVE_PATH, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'archiveStale', days: staleDays }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.ok) {
+        setStatusMsg(data?.error || t('settings.staleArchiveFailed'))
+      } else if (Number(data.archivedCount) > 0) {
+        setStatusMsg(
+          t('settings.staleArchiveDone')
+            .replace('{archived}', String(data.archivedCount))
+            .replace('{days}', String(data.days || staleDays)),
+        )
+      } else {
+        setStatusMsg(
+          t('settings.staleArchiveEmpty').replace('{days}', String(data.days || staleDays)),
+        )
+      }
+    } catch {
+      setStatusMsg(t('settings.staleArchiveFailed'))
+    } finally {
+      setArchivingStale(false)
+    }
   }
 
   const handleReset = async () => {
@@ -285,6 +333,38 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
               disabled: lockedSet.has('quotasRefreshIntervalMs'),
               onChange: (e) => setDraft((p) => ({ ...p, quotasRefreshSec: Number(e.target.value) })),
             }),
+          ),
+          h(
+            'div',
+            { className: 'dsh-settings-row' },
+            h('span', null, t('settings.staleArchiveDays'), ' ', envBadge('staleSessionArchiveDays')),
+            h(
+              'div',
+              { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+              h('input', {
+                type: 'number',
+                min: 1,
+                max: 90,
+                step: 1,
+                className: 'dsh-settings-input',
+                'data-setting': 'staleSessionArchiveDays',
+                style: { width: '74px' },
+                value: draft.staleSessionArchiveDays,
+                disabled: lockedSet.has('staleSessionArchiveDays'),
+                onChange: (e) => setDraft((p) => ({ ...p, staleSessionArchiveDays: Number(e.target.value) })),
+              }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-settings-mini-btn',
+                  'data-action': 'archive-stale-sessions',
+                  disabled: saving || archivingStale,
+                  onClick: () => void handleArchiveStale(),
+                },
+                archivingStale ? t('settings.staleArchiveRunning') : t('settings.staleArchiveAction'),
+              ),
+            ),
           ),
         ),
         // 2. Home Sections

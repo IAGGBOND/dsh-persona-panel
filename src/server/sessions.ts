@@ -1,5 +1,10 @@
 import { personaHeaders } from './protocol'
-import type { EngineMeta, ExternalSessionItem, ExternalSessionsResponse } from '../shared/types'
+import type {
+  ArchiveStaleSessionsResult,
+  EngineMeta,
+  ExternalSessionItem,
+  ExternalSessionsResponse,
+} from '../shared/types'
 import {
   DEFAULT_MACHINE_ID,
   classifySource,
@@ -8,6 +13,15 @@ import {
 import { getEngineMeta, listEngineAdapters, type EngineRegistry } from './engines'
 import { readLocalPersonaConfig, type PersonaConfig } from './config'
 import { extractErrorCode, logWarn, type LogOptions } from './logger'
+import {
+  DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
+  MAX_STALE_SESSION_ARCHIVE_DAYS,
+  MIN_STALE_SESSION_ARCHIVE_DAYS,
+  getEffectiveSettings,
+} from './settings'
+
+const DAY_MS = 86_400_000
+const INTERNAL_ASSISTANT_TITLE_RE = /^(?:后台督办|督办|background\s*supervisor|supervisor)(?:[\s·:：\-–—(（].*)?$/i
 
 export interface RawPersonaSession {
   session_id?: string
@@ -18,6 +32,12 @@ export interface RawPersonaSession {
   agent?: string
   source_instance_id?: string
   assistant?: boolean
+  is_subagent?: boolean
+  folded_under?: string | boolean | null
+  parent_session_id?: string
+  parent_machine_id?: string
+  internal?: boolean
+  hidden?: boolean
   workspace_cwd?: string
   cwd?: string
   status?: string
@@ -32,6 +52,63 @@ export interface RawPersonaSession {
   context_breakdown?: Record<string, unknown>
   last_text?: string
   [key: string]: unknown
+}
+
+export function isSubagentSession(item: RawPersonaSession | null | undefined): boolean {
+  if (!item || typeof item !== 'object') return false
+  if (item.is_subagent === true) return true
+  if (typeof item.folded_under === 'string' && item.folded_under.trim().length > 0) return true
+  if (item.folded_under === true) return true
+  return false
+}
+
+export function isInternalAssistantSession(item: RawPersonaSession | null | undefined): boolean {
+  if (!item || typeof item !== 'object') return false
+  if (item.assistant !== true) return false
+  if (item.internal === true || item.hidden === true) return true
+  const rawTitle = typeof item.title === 'string' ? item.title.trim() : ''
+  if (!rawTitle || rawTitle === 'Persona') return false
+  return INTERNAL_ASSISTANT_TITLE_RE.test(rawTitle)
+}
+
+export function isNoiseExternalSession(item: RawPersonaSession | null | undefined): boolean {
+  return isSubagentSession(item) || isInternalAssistantSession(item)
+}
+
+export function isSessionStaleForArchive(
+  item: RawPersonaSession | ExternalSessionItem | null | undefined,
+  thresholdDays: number,
+  now = Date.now(),
+): boolean {
+  if (!item || typeof item !== 'object') return false
+  if (item.archived === true) return false
+  const rawTitle = typeof item.title === 'string' ? item.title.trim() : ''
+  if (item.assistant === true && rawTitle === 'Persona') return false
+  const status = typeof item.status === 'string' ? item.status.trim().toLowerCase() : ''
+  if (status === 'working' || status === 'waiting') return false
+
+  let updatedAt = 0
+  if ('updatedAt' in item && typeof item.updatedAt === 'number' && Number.isFinite(item.updatedAt)) {
+    updatedAt = item.updatedAt
+  } else {
+    const raw = item as RawPersonaSession
+    updatedAt = Date.parse(raw.updated_at ?? raw.seen_at ?? '') || 0
+  }
+  if (updatedAt <= 0) return false
+
+  const days = Number.isInteger(thresholdDays)
+    ? Math.max(MIN_STALE_SESSION_ARCHIVE_DAYS, Math.min(MAX_STALE_SESSION_ARCHIVE_DAYS, thresholdDays))
+    : DEFAULT_STALE_SESSION_ARCHIVE_DAYS
+  return (now - updatedAt) >= days * DAY_MS
+}
+
+export function filterStaleSessions<T extends RawPersonaSession | ExternalSessionItem>(
+  sessions: readonly T[],
+  thresholdDays: number,
+  now = Date.now(),
+): T[] {
+  if (!Array.isArray(sessions)) return []
+  return sessions.filter((item) => isSessionStaleForArchive(item, thresholdDays, now))
 }
 
 export interface FetchRawSessionsOptions extends LogOptions {
@@ -122,6 +199,11 @@ export function normalizeExternalItem(
   const route = isAssistant
     ? `/persona/${encodeURIComponent(sessionId)}`
     : `/s/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}`
+  const isSubagent = isSubagentSession(item)
+  const foldedUnder = typeof item?.folded_under === 'string' && item.folded_under.trim()
+    ? item.folded_under.trim()
+    : undefined
+  const internalAssistant = isInternalAssistantSession(item)
   return {
     id: sessionId,
     machineId,
@@ -129,6 +211,9 @@ export function normalizeExternalItem(
     sourceLabel: meta.label,
     sourceColor: meta.color,
     assistant: isAssistant,
+    ...(isSubagent ? { isSubagent: true } : {}),
+    ...(foldedUnder ? { foldedUnder } : {}),
+    ...(internalAssistant ? { internalAssistant: true } : {}),
     ...(item?.is_subagent === true && typeof item.parent_session_id === 'string' && item.parent_session_id
       ? { parentRoute: `/s/${encodeURIComponent(String(item.parent_machine_id || machineId))}/${encodeURIComponent(item.parent_session_id)}` }
       : {}),
@@ -377,5 +462,176 @@ export async function togglePersonaArchive(
     }, options)
     const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
     return { ok: false, status: 502, error: errName === 'TimeoutError' ? 'Persona 响应超时' : '无法连接 Persona' }
+  }
+}
+
+export interface ArchiveStaleSessionsOptions extends LogOptions {
+  days?: number
+  dryRun?: boolean
+  now?: number
+  config?: PersonaConfig
+  tracker?: SessionTrackerLike | null
+  fetchActive?: () => Promise<FetchRawSessionsResult>
+  fetchImpl?: typeof fetch
+  settingsFile?: string
+  env?: NodeJS.ProcessEnv
+}
+
+export async function archiveStalePersonaSessions(
+  options: ArchiveStaleSessionsOptions = {},
+): Promise<ArchiveStaleSessionsResult> {
+  const cfg = options.config || await readLocalPersonaConfig({
+    settingsFile: options.settingsFile,
+    env: options.env,
+  })
+  if (cfg.remoteBlocked) {
+    return {
+      ok: false,
+      status: 403,
+      days: DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
+      matchedCount: 0,
+      archivedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      error: '已阻止非本机 Persona 上游地址',
+    }
+  }
+  if (cfg.token === null) {
+    return {
+      ok: false,
+      status: 401,
+      days: DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
+      matchedCount: 0,
+      archivedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      error: 'Persona 未登录',
+    }
+  }
+
+  let effectiveDays: number
+  if (options.days !== undefined) {
+    const rawDays = typeof options.days === 'number' ? options.days : Number(options.days)
+    if (
+      !Number.isInteger(rawDays) ||
+      rawDays < MIN_STALE_SESSION_ARCHIVE_DAYS ||
+      rawDays > MAX_STALE_SESSION_ARCHIVE_DAYS
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        days: DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
+        matchedCount: 0,
+        archivedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        error: `staleSessionArchiveDays 必须为 ${MIN_STALE_SESSION_ARCHIVE_DAYS}–${MAX_STALE_SESSION_ARCHIVE_DAYS} 范围内的整数`,
+      }
+    }
+    effectiveDays = rawDays
+  } else {
+    const settings = await getEffectiveSettings({
+      settingsFile: options.settingsFile,
+      env: options.env,
+    })
+    effectiveDays = settings.staleSessionArchiveDays ?? DEFAULT_STALE_SESSION_ARCHIVE_DAYS
+  }
+
+  const fetchActive = options.fetchActive || (() => fetchRawPersonaSessions({
+    config: cfg,
+    fetchImpl: options.fetchImpl,
+    logger: options.logger,
+  }))
+  const activeRes = await fetchActive()
+  if (activeRes.error) {
+    return {
+      ok: false,
+      status: 502,
+      days: effectiveDays,
+      matchedCount: 0,
+      archivedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      error: `无法读取会话列表 (${activeRes.error})`,
+    }
+  }
+
+  const rawList = Array.isArray(activeRes.rawList) ? activeRes.rawList : []
+  if (options.tracker && rawList.length > 0) {
+    options.tracker.ingestRawSessions(rawList)
+  }
+
+  const now = typeof options.now === 'number' ? options.now : Date.now()
+  const staleRaw = filterStaleSessions(rawList, effectiveDays, now)
+  const candidates = staleRaw
+    .map((item) => {
+      const id = typeof item.session_id === 'string' ? item.session_id : (typeof item.id === 'string' ? item.id : '')
+      if (!id) return null
+      const machineId = typeof item.machine_id === 'string' && item.machine_id
+        ? item.machine_id
+        : (typeof item.machineId === 'string' && item.machineId ? item.machineId : DEFAULT_MACHINE_ID)
+      const rawTitle = typeof item.title === 'string' ? item.title.trim() : ''
+      const updatedAt = Date.parse(item.updated_at ?? item.seen_at ?? '') || 0
+      return {
+        id,
+        machineId,
+        title: rawTitle || id.slice(0, 20),
+        status: typeof item.status === 'string' ? item.status : 'idle',
+        updatedAt,
+        assistant: item.assistant === true,
+      }
+    })
+    .filter((c): c is NonNullable<typeof c> => c !== null)
+
+  if (options.dryRun === true || candidates.length === 0) {
+    return {
+      ok: true,
+      status: 200,
+      days: effectiveDays,
+      matchedCount: candidates.length,
+      archivedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      candidates,
+    }
+  }
+
+  let archivedCount = 0
+  let skippedCount = 0
+  let failedCount = 0
+  const errors: string[] = []
+  const cachedActiveFetch = async (): Promise<FetchRawSessionsResult> => ({
+    rawList,
+    authenticated: true,
+  })
+
+  for (const item of candidates) {
+    const res = await togglePersonaArchive(item.machineId, item.id, true, item.assistant, {
+      config: cfg,
+      tracker: options.tracker,
+      fetchActive: cachedActiveFetch,
+      fetchImpl: options.fetchImpl,
+      logger: options.logger,
+    })
+    if (res.ok) {
+      archivedCount += 1
+    } else if (res.status === 409) {
+      skippedCount += 1
+    } else {
+      failedCount += 1
+      if (res.error && errors.length < 10) errors.push(`${item.id}: ${res.error}`)
+    }
+  }
+
+  return {
+    ok: failedCount === 0 || archivedCount > 0,
+    status: 200,
+    days: effectiveDays,
+    matchedCount: candidates.length,
+    archivedCount,
+    skippedCount,
+    failedCount,
+    candidates,
+    ...(errors.length > 0 ? { errors } : {}),
   }
 }

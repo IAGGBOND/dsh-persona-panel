@@ -2,6 +2,7 @@ import type { ClientRuntime } from '../runtime'
 import {
   ARCHIVE_PATH,
   BUILTIN_ENGINE_META,
+  DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   NS,
   SESSIONS_PATH,
   SIDEBAR_PAGE_SIZE,
@@ -9,10 +10,13 @@ import {
   SOURCES,
 } from '../constants'
 import {
+  buildSidebarActiveTasks,
   folderName,
   formatDeliveryQuote,
   formatRelative,
   formatSourceLabel,
+  isClientSessionStale,
+  isSidebarNoiseSession,
   readSavedSidebarMode,
   readSavedSource,
   resolveEngineStyle,
@@ -31,6 +35,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
   const [source, setSource] = React.useState(readSavedSource)
   const [query, setQuery] = React.useState('')
   const [showArchived, setShowArchived] = React.useState(false)
+  const [showHiddenNoise, setShowHiddenNoise] = React.useState(false)
   const [deliveriesOpen, setDeliveriesOpen] = React.useState(false)
   const [tasksExpanded, setTasksExpanded] = React.useState(false)
   const [dshList, setDshList] = React.useState(() => runtime.getDshSessions())
@@ -48,6 +53,8 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
   const sessionsReqSeqRef = React.useRef(0)
   const sessionsAbortRef = React.useRef<AbortController | null>(null)
   const attention = useAttention(false)
+  const settingsState = usePluginSettings(false)
+  const staleArchiveDays = Number(settingsState?.settings?.staleSessionArchiveDays) || DEFAULT_STALE_SESSION_ARCHIVE_DAYS
 
   const changeSidebarMode = (next: 'dispatch' | 'workspaces') => {
     setSidebarMode(next)
@@ -150,6 +157,9 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       machineId,
       source: s.source,
       assistant: Boolean(s.assistant),
+      isSubagent: Boolean(s.isSubagent),
+      foldedUnder: typeof s.foldedUnder === 'string' ? s.foldedUnder : '',
+      internalAssistant: Boolean(s.internalAssistant),
       parentRoute: s.parentRoute,
       title: s.title,
       cwd: s.cwd || '',
@@ -281,6 +291,16 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
     return dshArchCount + extArchived.length
   }, [dshList, extArchived])
 
+  const staleExtCount = React.useMemo(() => {
+    const now = Date.now()
+    return extList.filter((item) => isClientSessionStale(item, staleArchiveDays, now)).length
+  }, [extList, staleArchiveDays])
+
+  const hiddenNoiseCount = React.useMemo(() => {
+    if (showArchived) return 0
+    return extList.filter((item) => isSidebarNoiseSession(item)).length
+  }, [extList, showArchived])
+
   // Merge all sources into ONE clean reverse-chronological timeline (active or archived)
   const merged = React.useMemo(() => {
     const combined: any[] = []
@@ -294,6 +314,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       const pool = showArchived ? extArchived : extList
       for (const item of pool) {
         if (effectiveSource !== 'all' && item.source !== effectiveSource) continue
+        if (!showArchived && !showHiddenNoise && isSidebarNoiseSession(item)) continue
         combined.push(item)
       }
     }
@@ -315,7 +336,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       return (b.updatedAt || 0) - (a.updatedAt || 0)
     })
     return filtered
-  }, [dshList, extList, extArchived, effectiveSource, query, showArchived])
+  }, [dshList, extList, extArchived, effectiveSource, query, showArchived, showHiddenNoise])
 
   React.useEffect(() => {
     setVisibleCount(SIDEBAR_PAGE_SIZE)
@@ -375,6 +396,44 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
     }
   }
 
+  const handleArchiveStaleSessions = async () => {
+    if (busyKey || offline) return
+    setBusyKey('archive-stale')
+    try {
+      const res = await fetch(ARCHIVE_PATH, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'archiveStale',
+          days: staleArchiveDays,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.ok) {
+        showToast(data?.error || t('ws.archiveHttpError').replace('{status}', String(res.status)))
+      } else {
+        const archivedNum = Number(data.archivedCount) || 0
+        const usedDays = Number(data.days) || staleArchiveDays
+        if (archivedNum > 0) {
+          showToast(
+            t('ws.archiveStaleDone')
+              .replace('{archived}', String(archivedNum))
+              .replace('{days}', String(usedDays)),
+          )
+          await loadExternal({ includeArchived: true })
+          void refreshAttention({ fresh: true })
+        } else {
+          showToast(t('ws.archiveStaleEmpty').replace('{days}', String(usedDays)))
+        }
+      }
+    } catch {
+      showToast(t('ws.archiveRequestFailed'))
+    } finally {
+      setBusyKey('')
+    }
+  }
+
   const handleNewDsh = () => {
     nav.startDshSession()
   }
@@ -420,41 +479,10 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
     return list.filter((it: any) => matchesQuery(it.title, `${it.project || ''} ${it.summary || ''}`))
   }, [attention?.needsYou, qLower])
 
-  const attActiveTasks = React.useMemo(() => {
-    const seenRoutes = new Set()
-    const list = []
-    const fromAtt = Array.isArray(attention?.activeTasks) ? attention.activeTasks : []
-    for (const item of fromAtt) {
-      if (!matchesQuery(item.title, item.project || '')) continue
-      if (item.route) seenRoutes.add(item.route)
-      if (item.sessionRoute) seenRoutes.add(item.sessionRoute)
-      list.push(item)
-    }
-    for (const s of extList) {
-      if (seenRoutes.has(s.route)) continue
-      if (!matchesQuery(s.title, s.workspace || '')) continue
-      list.push({
-        id: s.key,
-        kind: 'session',
-        title: s.title,
-        project: s.workspace,
-        status: s.status === 'working' ? 'working' : (s.status === 'waiting' ? 'waiting' : 'open'),
-        stage: '',
-        progress: null,
-        source: s.source,
-        cwd: s.cwd,
-        route: s.route,
-        updatedAt: s.updatedAt,
-      })
-    }
-    list.sort((a, b) => {
-      const rank = (s: string) => (s === 'working' ? 0 : (s === 'waiting' ? 1 : 2))
-      const dr = rank(a.status) - rank(b.status)
-      if (dr !== 0) return dr
-      return (b.updatedAt || 0) - (a.updatedAt || 0)
-    })
-    return list
-  }, [attention?.activeTasks, extList, qLower])
+  const attActiveTasks = React.useMemo(
+    () => buildSidebarActiveTasks(attention?.activeTasks, extList, query),
+    [attention?.activeTasks, extList, query],
+  )
 
   const visibleSidebarTasks = React.useMemo(
     () => (tasksExpanded ? attActiveTasks : attActiveTasks.slice(0, SIDEBAR_TASKS_DEFAULT_LIMIT)),
@@ -617,6 +645,26 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       h(
         'div',
         { className: 'dsh-unified-ws-actions' },
+        !offline &&
+          staleExtCount > 0 &&
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-unified-ws-iconbtn',
+              'data-action': 'archive-stale-sessions',
+              disabled: busyKey === 'archive-stale',
+              onClick: () => void handleArchiveStaleSessions(),
+              title: t('ws.archiveStaleBtn')
+                .replace('{days}', String(staleArchiveDays))
+                .replace('{count}', String(staleExtCount)),
+              'aria-label': t('ws.archiveStaleBtn')
+                .replace('{days}', String(staleArchiveDays))
+                .replace('{count}', String(staleExtCount)),
+            },
+            '⌫',
+            h('span', { className: 'dsh-unified-ws-archcount' }, String(staleExtCount)),
+          ),
         h(
           'button',
           {
@@ -762,6 +810,20 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
                       items.map((item: any) => renderSessionRow(item, item.source === 'dsh')),
                     ),
                   ),
+              hiddenNoiseCount > 0 &&
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-att-expand-btn',
+                    'data-action': 'toggle-hidden-noise',
+                    'aria-expanded': showHiddenNoise,
+                    onClick: () => setShowHiddenNoise((v) => !v),
+                  },
+                  showHiddenNoise
+                    ? t('ws.hiddenNoiseHide')
+                    : t('ws.hiddenNoiseToggle').replace('{n}', String(hiddenNoiseCount)),
+                ),
             ),
           )
         : h(

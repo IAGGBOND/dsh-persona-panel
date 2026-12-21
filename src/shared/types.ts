@@ -53,6 +53,7 @@ export interface PluginSettings {
   autoLanding: boolean
   autoHidePersonaSectionsWhenOffline: boolean
   quotasRefreshIntervalMs: number
+  staleSessionArchiveDays: number
   homeSections: HomeSectionConfig[]
   routes: RouteTabConfig[]
   glassPreset: GlassPreset
@@ -316,6 +317,9 @@ export interface ExternalSessionItem {
   sourceLabel: string
   sourceColor: string
   assistant: boolean
+  isSubagent?: boolean
+  foldedUnder?: string
+  internalAssistant?: boolean
   title: string
   cwd: string
   workspace: string
@@ -324,6 +328,26 @@ export interface ExternalSessionItem {
   route: string
   archived: boolean
   canArchive: boolean
+}
+
+export interface ArchiveStaleSessionsResult {
+  ok: boolean
+  status: number
+  days: number
+  matchedCount: number
+  archivedCount: number
+  skippedCount: number
+  failedCount: number
+  candidates?: Array<{
+    id: string
+    machineId: string
+    title: string
+    status: string
+    updatedAt: number
+    assistant: boolean
+  }>
+  errors?: string[]
+  error?: string
 }
 
 export interface ExternalSessionsResponse {

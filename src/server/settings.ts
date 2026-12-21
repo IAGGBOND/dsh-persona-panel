@@ -36,6 +36,9 @@ export const MAX_IMAGE_BYTES_LIMIT = 50 * 1024 * 1024
 export const MIN_QUOTAS_REFRESH_MS = 15_000
 export const MAX_QUOTAS_REFRESH_MS = 3_600_000
 export const DEFAULT_QUOTAS_REFRESH_MS = 120_000
+export const MIN_STALE_SESSION_ARCHIVE_DAYS = 1
+export const MAX_STALE_SESSION_ARCHIVE_DAYS = 90
+export const DEFAULT_STALE_SESSION_ARCHIVE_DAYS = 3
 
 export const GLASS_PRESETS = Object.freeze(['smoky', 'clear', 'solid'] as const)
 export const HOME_SECTION_IDS = Object.freeze(['quotas', 'needsYou', 'tasks', 'deliveries', 'analytics'] as const)
@@ -72,6 +75,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoLanding: true,
   autoHidePersonaSectionsWhenOffline: true,
   quotasRefreshIntervalMs: DEFAULT_QUOTAS_REFRESH_MS,
+  staleSessionArchiveDays: DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   homeSections: DEFAULT_HOME_SECTIONS,
   routes: DEFAULT_ROUTES,
   glassPreset: 'smoky' as GlassPreset,
@@ -181,6 +185,7 @@ function cloneDefaultSettings(): PluginSettings {
     autoLanding: DEFAULT_SETTINGS.autoLanding,
     autoHidePersonaSectionsWhenOffline: DEFAULT_SETTINGS.autoHidePersonaSectionsWhenOffline,
     quotasRefreshIntervalMs: DEFAULT_SETTINGS.quotasRefreshIntervalMs,
+    staleSessionArchiveDays: DEFAULT_SETTINGS.staleSessionArchiveDays,
     homeSections: DEFAULT_HOME_SECTIONS.map((s) => ({ ...s })),
     routes: DEFAULT_ROUTES.map((r) => ({ ...r })),
     glassPreset: DEFAULT_SETTINGS.glassPreset,
@@ -501,6 +506,8 @@ function validateField(
       return parseIntRange(value, MIN_IMAGE_BYTES, MAX_IMAGE_BYTES_LIMIT, 'maxImageBytes')
     case 'quotasRefreshIntervalMs':
       return parseIntRange(value, MIN_QUOTAS_REFRESH_MS, MAX_QUOTAS_REFRESH_MS, 'quotasRefreshIntervalMs')
+    case 'staleSessionArchiveDays':
+      return parseIntRange(value, MIN_STALE_SESSION_ARCHIVE_DAYS, MAX_STALE_SESSION_ARCHIVE_DAYS, 'staleSessionArchiveDays')
     case 'homeSections':
       return validateHomeSections(value, { strict })
     case 'routes':
@@ -622,6 +629,11 @@ function readEnvLayer(env: NodeJS.ProcessEnv = process.env, homeDir = homedir())
   if (typeof env?.DSH_PERSONA_QUOTAS_REFRESH_MS === 'string' && env.DSH_PERSONA_QUOTAS_REFRESH_MS.trim() !== '') {
     const r = parseIntRange(env.DSH_PERSONA_QUOTAS_REFRESH_MS, MIN_QUOTAS_REFRESH_MS, MAX_QUOTAS_REFRESH_MS, 'quotasRefreshIntervalMs')
     if (r.ok) layer.quotasRefreshIntervalMs = r.value
+  }
+
+  if (typeof env?.DSH_PERSONA_STALE_ARCHIVE_DAYS === 'string' && env.DSH_PERSONA_STALE_ARCHIVE_DAYS.trim() !== '') {
+    const r = parseIntRange(env.DSH_PERSONA_STALE_ARCHIVE_DAYS, MIN_STALE_SESSION_ARCHIVE_DAYS, MAX_STALE_SESSION_ARCHIVE_DAYS, 'staleSessionArchiveDays')
+    if (r.ok) layer.staleSessionArchiveDays = r.value
   }
 
   if (typeof env?.DSH_PERSONA_GLASS_PRESET === 'string' && env.DSH_PERSONA_GLASS_PRESET.trim() !== '') {
