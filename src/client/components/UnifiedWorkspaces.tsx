@@ -11,6 +11,7 @@ import {
 } from '../constants'
 import {
   buildSidebarActiveTasks,
+  buildQuickChatSessions,
   folderName,
   formatDeliveryQuote,
   formatRelative,
@@ -23,6 +24,7 @@ import {
   saveSidebarMode,
   saveSource,
 } from '../utils'
+import { ArchiveStaleConfirm } from './ArchiveStaleConfirm'
 
 export interface UnifiedWorkspacesProps {
   runtime: ClientRuntime
@@ -48,6 +50,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
   const [busyKey, setBusyKey] = React.useState('')
   const [toastMsg, setToastMsg] = React.useState('')
   const [visibleCount, setVisibleCount] = React.useState(SIDEBAR_PAGE_SIZE)
+  const [archivePreview, setArchivePreview] = React.useState<any>(null)
   const toastTimerRef = React.useRef<number | null>(null)
   const mountedRef = React.useRef(true)
   const sessionsReqSeqRef = React.useRef(0)
@@ -396,6 +399,24 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
     }
   }
 
+  const executeArchiveStale = async () => {
+    const usedDays = Number(archivePreview?.days) || staleArchiveDays
+    setArchivePreview(null)
+    setBusyKey('archive-stale')
+    try {
+      const res = await fetch(ARCHIVE_PATH, {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'archiveStale', days: usedDays }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.ok) showToast(data?.error || t('ws.archiveHttpError').replace('{status}', String(res.status)))
+      else if (Number(data.archivedCount) > 0) {
+        showToast(t('ws.archiveStaleDone').replace('{archived}', String(data.archivedCount)).replace('{days}', String(data.days || usedDays)))
+        await loadExternal({ includeArchived: true }); void refreshAttention({ fresh: true })
+      } else showToast(t('ws.archiveStaleEmpty').replace('{days}', String(data.days || usedDays)))
+    } catch { showToast(t('ws.archiveRequestFailed')) } finally { setBusyKey('') }
+  }
+
   const handleArchiveStaleSessions = async () => {
     if (busyKey || offline) return
     setBusyKey('archive-stale')
@@ -407,25 +428,17 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
         body: JSON.stringify({
           action: 'archiveStale',
           days: staleArchiveDays,
+          dryRun: true,
         }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || !data?.ok) {
         showToast(data?.error || t('ws.archiveHttpError').replace('{status}', String(res.status)))
       } else {
-        const archivedNum = Number(data.archivedCount) || 0
         const usedDays = Number(data.days) || staleArchiveDays
-        if (archivedNum > 0) {
-          showToast(
-            t('ws.archiveStaleDone')
-              .replace('{archived}', String(archivedNum))
-              .replace('{days}', String(usedDays)),
-          )
-          await loadExternal({ includeArchived: true })
-          void refreshAttention({ fresh: true })
-        } else {
-          showToast(t('ws.archiveStaleEmpty').replace('{days}', String(usedDays)))
-        }
+        const matched = Number(data.matchedCount) || 0
+        if (matched > 0) setArchivePreview({ ...data, days: usedDays })
+        else showToast(t('ws.archiveStaleEmpty').replace('{days}', String(usedDays)))
       }
     } catch {
       showToast(t('ws.archiveRequestFailed'))
@@ -495,9 +508,10 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
     return list.filter((it: any) => matchesQuery(it.title, `${it.project || ''} ${it.summary || ''}`))
   }, [attention?.recentDeliveries, qLower])
 
-  const activeDshQuick = React.useMemo(() => {
-    return dshList.filter(item => item.archived !== true && matchesQuery(item.title, item.workspace))
-  }, [dshList, qLower])
+  const activeDshQuick = React.useMemo(
+    () => buildQuickChatSessions(dshList, extList, attActiveTasks, query),
+    [dshList, extList, attActiveTasks, query],
+  )
 
   const visibleQuickDsh = React.useMemo(
     () => activeDshQuick.slice(0, visibleCount),
@@ -564,11 +578,11 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
         title: t('hub.parent'), 'aria-label': t('hub.parent'),
         onClick: () => openExternalSession(item.parentRoute),
       }, '↰'),
-      (showPromote || item.canArchive) &&
+      ((showPromote && item.source === 'dsh') || item.canArchive) &&
         h(
           'div',
           { className: 'dsh-unified-ws-row-actions' },
-          showPromote &&
+          showPromote && item.source === 'dsh' &&
             h(
               'button',
               {
@@ -716,6 +730,14 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       ),
     ),
     toastMsg && h('div', { className: 'dsh-unified-ws-toast', role: 'alert' }, toastMsg),
+    h(ArchiveStaleConfirm, {
+      open: Boolean(archivePreview),
+      days: Number(archivePreview?.days) || staleArchiveDays,
+      preview: archivePreview,
+      t,
+      onCancel: () => setArchivePreview(null),
+      onConfirm: () => void executeArchiveStale(),
+    }),
     showArchived
       ? h(
           React.Fragment,

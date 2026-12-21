@@ -505,6 +505,37 @@ export function buildSidebarActiveTasks(
   return list
 }
 
+export function buildQuickChatSessions(
+  dshList: any[] | null | undefined,
+  extList: any[] | null | undefined,
+  activeTasks: any[] | null | undefined,
+  query = '',
+): any[] {
+  const q = String(query || '').trim().toLowerCase()
+  const matches = (item: any) => !q || String(item?.title || '').toLowerCase().includes(q) || String(item?.workspace || '').toLowerCase().includes(q)
+  const activeRoutes = new Set<string>()
+  for (const task of Array.isArray(activeTasks) ? activeTasks : []) {
+    if (task?.route) activeRoutes.add(String(task.route))
+    if (task?.sessionRoute) activeRoutes.add(String(task.sessionRoute))
+  }
+  const result: any[] = []
+  for (const item of Array.isArray(dshList) ? dshList : []) {
+    if (!item || item.archived === true || !matches(item)) continue
+    result.push(item)
+  }
+  for (const item of Array.isArray(extList) ? extList : []) {
+    if (!item || item.archived === true || item.assistant !== true) continue
+    const title = String(item.title || '').trim().toLowerCase()
+    const id = String(item.id || '').trim().toLowerCase()
+    if (item.route === '/' || item.route === '/j' || item.route === '/persona/main' || item.key === 'persona:main' || id === 'main' || title === 'persona') continue
+    if (isSidebarNoiseSession(item)) continue
+    if (item.route && activeRoutes.has(String(item.route))) continue
+    if (!matches(item)) continue
+    result.push(item)
+  }
+  return result.sort((a, b) => (Number(b?.updatedAt) || 0) - (Number(a?.updatedAt) || 0))
+}
+
 export function isClientSessionStale(
   item: any,
   thresholdDays: number,

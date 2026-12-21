@@ -2603,6 +2603,89 @@ grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   opacity: 0.4;
   cursor: default;
 }
+.dsh-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(6, 8, 13, 0.62);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.dsh-confirm-dialog {
+  width: min(420px, 100%);
+  max-height: min(82vh, 520px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(18, 21, 29, 0.96);
+  box-shadow: 0 22px 64px rgba(0, 0, 0, 0.62);
+  color: rgba(241, 243, 247, 0.94);
+  overflow: hidden;
+}
+.dsh-confirm-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.dsh-confirm-summary,
+.dsh-confirm-counts,
+.dsh-confirm-more,
+.dsh-confirm-note {
+  margin: 0;
+}
+.dsh-confirm-counts {
+  color: rgba(203, 213, 225, 0.9);
+}
+.dsh-confirm-list {
+  margin: 0;
+  padding: 8px 10px 8px 22px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dsh-confirm-list-item {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-confirm-more,
+.dsh-confirm-note {
+  font-size: 11px;
+  color: rgba(148, 163, 184, 0.92);
+}
+.dsh-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.dsh-confirm-btn {
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(241, 243, 247, 0.94);
+  font-size: 12px;
+  cursor: pointer;
+}
+.dsh-confirm-btn[data-tone="danger"] {
+  border-color: rgba(248, 113, 113, 0.42);
+  background: rgba(239, 68, 68, 0.22);
+  color: rgba(254, 226, 226, 0.98);
+}
 `
 
 

@@ -11,6 +11,7 @@ import {
   ROUTES,
 } from '../constants'
 import { resolveRouteLabel } from '../utils'
+import { ArchiveStaleConfirm } from './ArchiveStaleConfirm'
 
 export interface PluginSettingsModalProps {
   open: boolean
@@ -47,6 +48,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
   const [saving, setSaving] = React.useState(false)
   const [archivingStale, setArchivingStale] = React.useState(false)
   const [statusMsg, setStatusMsg] = React.useState('')
+  const [archivePreview, setArchivePreview] = React.useState<any>(null)
 
   React.useEffect(() => {
     if (!open) return
@@ -157,6 +159,19 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
     setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
   }
 
+  const executeArchiveStale = async () => {
+    const staleDays = Number(archivePreview?.days) || Number(draft.staleSessionArchiveDays)
+    setArchivePreview(null)
+    setArchivingStale(true)
+    try {
+      const res = await fetch(ARCHIVE_PATH, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'archiveStale', days: staleDays }) })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data?.ok) setStatusMsg(data?.error || t('settings.staleArchiveFailed'))
+      else if (Number(data.archivedCount) > 0) setStatusMsg(t('settings.staleArchiveDone').replace('{archived}', String(data.archivedCount)).replace('{days}', String(data.days || staleDays)))
+      else setStatusMsg(t('settings.staleArchiveEmpty').replace('{days}', String(data.days || staleDays)))
+    } catch { setStatusMsg(t('settings.staleArchiveFailed')) } finally { setArchivingStale(false) }
+  }
+
   const handleArchiveStale = async () => {
     if (isPreview || saving || archivingStale) return
     const staleDays = Number(draft.staleSessionArchiveDays)
@@ -171,22 +186,13 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'archiveStale', days: staleDays }),
+        body: JSON.stringify({ action: 'archiveStale', days: staleDays, dryRun: true }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || !data?.ok) {
         setStatusMsg(data?.error || t('settings.staleArchiveFailed'))
-      } else if (Number(data.archivedCount) > 0) {
-        setStatusMsg(
-          t('settings.staleArchiveDone')
-            .replace('{archived}', String(data.archivedCount))
-            .replace('{days}', String(data.days || staleDays)),
-        )
-      } else {
-        setStatusMsg(
-          t('settings.staleArchiveEmpty').replace('{days}', String(data.days || staleDays)),
-        )
-      }
+      } else if (Number(data.matchedCount) > 0) setArchivePreview({ ...data, days: Number(data.days) || staleDays })
+      else setStatusMsg(t('settings.staleArchiveEmpty').replace('{days}', String(data.days || staleDays)))
     } catch {
       setStatusMsg(t('settings.staleArchiveFailed'))
     } finally {
@@ -667,6 +673,14 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
         ),
       ),
     ),
+    h(ArchiveStaleConfirm, {
+      open: Boolean(archivePreview),
+      days: Number(archivePreview?.days) || Number(draft.staleSessionArchiveDays),
+      preview: archivePreview,
+      t,
+      onCancel: () => setArchivePreview(null),
+      onConfirm: () => void executeArchiveStale(),
+    }),
   )
 }
 
