@@ -32,6 +32,7 @@ export interface RawPersonaSession {
   agent?: string
   source_instance_id?: string
   assistant?: boolean
+  origin?: string
   is_subagent?: boolean
   folded_under?: string | boolean | null
   parent_session_id?: string
@@ -204,6 +205,9 @@ export function normalizeExternalItem(
     ? item.folded_under.trim()
     : undefined
   const internalAssistant = isInternalAssistantSession(item)
+  const origin = typeof item?.origin === 'string' && item.origin.trim()
+    ? item.origin.trim()
+    : undefined
   return {
     id: sessionId,
     machineId,
@@ -211,6 +215,7 @@ export function normalizeExternalItem(
     sourceLabel: meta.label,
     sourceColor: meta.color,
     assistant: isAssistant,
+    ...(origin ? { origin } : {}),
     ...(isSubagent ? { isSubagent: true } : {}),
     ...(foldedUnder ? { foldedUnder } : {}),
     ...(internalAssistant ? { internalAssistant: true } : {}),

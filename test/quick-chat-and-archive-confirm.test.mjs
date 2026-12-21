@@ -226,6 +226,73 @@ test('buildQuickChatSessions: 纳入未归档 DSH 快问与 Persona 散问助手
   assert.deepEqual(filteredByWorkspace.map((item) => item.id), ['a2'], '应支持按工作区搜索过滤')
 })
 
+test('buildQuickChatSessions: 过滤定时/收件箱对话（origin 与标题兜底双保险），不误伤普通探索对话', async () => {
+  const { buildQuickChatSessions } = await importClientUtils()
+
+  const extList = [
+    // 应被 origin 过滤
+    { key: 'codex:m1:t1', id: 't1', source: 'codex', assistant: true, origin: 'task', title: '1217 | 定时 | 早报', workspace: '', route: '/persona/t1', updatedAt: 900, archived: false },
+    { key: 'codex:m1:t2', id: 't2', source: 'codex', assistant: true, origin: ' Task ', title: '1216 | 定时 | 晚间回顾', workspace: '', route: '/persona/t2', updatedAt: 890, archived: false },
+    { key: 'codex:m1:t3', id: 't3', source: 'codex', assistant: true, origin: 'routine', title: '每日例行检查', workspace: '', route: '/persona/t3', updatedAt: 880, archived: false },
+    { key: 'codex:m1:t4', id: 't4', source: 'codex', assistant: true, origin: 'schedule', title: '周报汇总', workspace: '', route: '/persona/t4', updatedAt: 870, archived: false },
+    { key: 'codex:m1:t5', id: 't5', source: 'codex', assistant: true, origin: 'SCHEDULED', title: 'Monthly Digest', workspace: '', route: '/persona/t5', updatedAt: 860, archived: false },
+    { key: 'codex:m1:t6', id: 't6', source: 'codex', assistant: true, origin: 'inbox', title: '收件箱自动整理', workspace: '', route: '/persona/t6', updatedAt: 850, archived: false },
+    // 无 origin 时走标题定时分段正则兜底
+    { key: 'codex:m1:f1', id: 'f1', source: 'codex', assistant: true, title: '1217 | 定时 | 早报', workspace: '', route: '/persona/f1', updatedAt: 840, archived: false },
+    { key: 'codex:m1:f2', id: 'f2', source: 'codex', assistant: true, title: '1216｜定时｜晚间回顾', workspace: '', route: '/persona/f2', updatedAt: 830, archived: false },
+    { key: 'codex:m1:f3', id: 'f3', source: 'codex', assistant: true, title: 'Scheduled: Morning Brief', workspace: '', route: '/persona/f3', updatedAt: 820, archived: false },
+    { key: 'codex:m1:f4', id: 'f4', source: 'codex', assistant: true, title: 'routine - health check', workspace: '', route: '/persona/f4', updatedAt: 810, archived: false },
+    // 不应误伤的用户主动对话
+    { key: 'codex:m1:u1', id: 'u1', source: 'codex', assistant: true, origin: 'user', title: '1221 | 探索 | 定时任务怎么配', workspace: '', route: '/persona/u1', updatedAt: 500, archived: false },
+    { key: 'codex:m1:u2', id: 'u2', source: 'codex', assistant: true, title: '1221 | 探索 | 定时任务怎么配', workspace: '', route: '/persona/u2', updatedAt: 400, archived: false },
+    { key: 'codex:m1:u3', id: 'u3', source: 'codex', assistant: true, title: '定时任务怎么配', workspace: '', route: '/persona/u3', updatedAt: 300, archived: false },
+    { key: 'codex:m1:u4', id: 'u4', source: 'codex', assistant: true, origin: 'user', title: '普通散问', workspace: '', route: '/persona/u4', updatedAt: 200, archived: false },
+  ]
+
+  const kept = buildQuickChatSessions([], extList, [], '')
+  assert.deepEqual(
+    kept.map((item) => item.id),
+    ['u1', 'u2', 'u3', 'u4'],
+    '应过滤所有定时/收件箱对话，同时保留普通探索与用户散问对话',
+  )
+})
+
+test('sessions.normalizeExternalItem: 正确透传 Persona 助手会话的 origin 字段', async () => {
+  const { normalizeExternalItem } = await import('../dist/server/sessions.mjs')
+
+  const taskItem = normalizeExternalItem({
+    session_id: 'conv-task-1',
+    machine_id: 'm1',
+    assistant: true,
+    origin: 'task',
+    title: '1217 | 定时 | 早报',
+    status: 'done',
+    updated_at: '2026-12-17T08:00:00Z',
+  })
+  assert.equal(taskItem?.origin, 'task', '应透传 origin: task')
+
+  const userItem = normalizeExternalItem({
+    session_id: 'conv-user-1',
+    machine_id: 'm1',
+    assistant: true,
+    origin: ' user ',
+    title: '1221 | 探索 | 定时任务怎么配',
+    status: 'done',
+    updated_at: '2026-12-21T08:00:00Z',
+  })
+  assert.equal(userItem?.origin, 'user', '应透传并 trim origin: user')
+
+  const noOriginItem = normalizeExternalItem({
+    session_id: 'conv-none-1',
+    machine_id: 'm1',
+    assistant: true,
+    title: '无 origin 会话',
+    status: 'done',
+    updated_at: '2026-12-21T08:00:00Z',
+  })
+  assert.equal(noOriginItem?.origin, undefined, '缺失 origin 时不应写入字段')
+})
+
 test('UnifiedWorkspaces: 快问区渲染 Persona 散问助手且隐藏升级按钮，侧栏批量归档先 dryRun 预览再二次确认', async () => {
   const clientSrc = await readFile(path.join(ROOT_DIR, 'client.js'), 'utf8')
   const now = Date.now()
@@ -247,7 +314,9 @@ test('UnifiedWorkspaces: 快问区渲染 Persona 散问助手且隐藏升级按�
       return makeJsonResponse({
         machineId: 'm1',
         sessions: [
-          { id: 'quick-assistant', machineId: 'm1', source: 'codex', assistant: true, title: '散问：排查 Docker 镜像', cwd: '/tmp/lab', workspace: 'lab', status: 'done', updatedAt: now - 1000, route: '/persona/quick-assistant' },
+          { id: 'quick-assistant', machineId: 'm1', source: 'codex', assistant: true, origin: 'user', title: '散问：排查 Docker 镜像', cwd: '/tmp/lab', workspace: 'lab', status: 'done', updatedAt: now - 1000, route: '/persona/quick-assistant' },
+          { id: 'explore-cron', machineId: 'm1', source: 'codex', assistant: true, origin: 'user', title: '1221 | 探索 | 定时任务怎么配', cwd: '/tmp/lab', workspace: 'lab', status: 'done', updatedAt: now - 1100, route: '/persona/explore-cron' },
+          { id: 'cron-morning', machineId: 'm1', source: 'codex', assistant: true, origin: 'task', title: '1217 | 定时 | 早报', cwd: '', workspace: '', status: 'done', updatedAt: now - 900, route: '/persona/cron-morning' },
           { id: 'main', machineId: 'm1', source: 'codex', assistant: true, title: 'Persona', cwd: '', workspace: '', status: 'idle', updatedAt: now - 500, route: '/' },
           { id: 'sup-1', machineId: 'm1', source: 'codex', assistant: true, internalAssistant: true, title: '后台督办', cwd: '', workspace: '', status: 'working', updatedAt: now - 300, route: '/persona/sup-1' },
           { id: 'stale-old', machineId: 'm1', source: 'codex', assistant: false, title: '超期旧任务', cwd: '/repo/a', workspace: 'a', status: 'done', updatedAt: now - 6 * DAY_MS, route: '/s/m1/stale-old' },
@@ -321,6 +390,8 @@ test('UnifiedWorkspaces: 快问区渲染 Persona 散问助手且隐藏升级按�
   assert.ok(quickSection, '应渲染 quick-chat 区块')
   const quickText = textOf(quickSection)
   assert.ok(quickText.includes('散问：排查 Docker 镜像'), '快问区应显示未归档 Persona 散问助手对话')
+  assert.ok(quickText.includes('1221 | 探索 | 定时任务怎么配'), '快问区应保留用户主动发起的含“定时”字样探索对话')
+  assert.ok(!quickText.includes('1217 | 定时 | 早报'), '快问区应通过透传的 origin 过滤掉定时任务对话')
   assert.ok(!quickText.includes('后台督办'), '快问区不得包含后台督办')
   const promoteBtns = collect(quickSection, (n) => n.props?.['data-tone'] === 'promote')
   assert.equal(promoteBtns.length, 0, 'Persona 散问助手行不得显示升级为 Persona 长任务按钮')

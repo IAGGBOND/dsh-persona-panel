@@ -317,6 +317,7 @@ export interface ExternalSessionItem {
   sourceLabel: string
   sourceColor: string
   assistant: boolean
+  origin?: string
   isSubagent?: boolean
   foldedUnder?: string
   internalAssistant?: boolean

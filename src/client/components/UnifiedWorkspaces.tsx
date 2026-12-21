@@ -160,6 +160,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       machineId,
       source: s.source,
       assistant: Boolean(s.assistant),
+      ...(typeof s.origin === 'string' && s.origin.trim() ? { origin: s.origin.trim() } : {}),
       isSubagent: Boolean(s.isSubagent),
       foldedUnder: typeof s.foldedUnder === 'string' ? s.foldedUnder : '',
       internalAssistant: Boolean(s.internalAssistant),

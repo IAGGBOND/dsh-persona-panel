@@ -505,6 +505,9 @@ export function buildSidebarActiveTasks(
   return list
 }
 
+const QUICK_CHAT_EXCLUDED_ORIGINS = new Set(['task', 'routine', 'schedule', 'scheduled', 'inbox'])
+const SCHEDULED_TITLE_SEGMENT_RE = /^\s*(?:\d{4}\s*[|｜]\s*)?(?:\u5b9a\u65f6|scheduled|routine)(?:\s*[|｜:：\-–—]|$)/i
+
 export function buildQuickChatSessions(
   dshList: any[] | null | undefined,
   extList: any[] | null | undefined,
@@ -525,10 +528,17 @@ export function buildQuickChatSessions(
   }
   for (const item of Array.isArray(extList) ? extList : []) {
     if (!item || item.archived === true || item.assistant !== true) continue
-    const title = String(item.title || '').trim().toLowerCase()
+    const rawTitle = String(item.title || '').trim()
+    const title = rawTitle.toLowerCase()
     const id = String(item.id || '').trim().toLowerCase()
     if (item.route === '/' || item.route === '/j' || item.route === '/persona/main' || item.key === 'persona:main' || id === 'main' || title === 'persona') continue
     if (isSidebarNoiseSession(item)) continue
+    const origin = typeof item.origin === 'string' ? item.origin.trim().toLowerCase() : ''
+    if (origin) {
+      if (QUICK_CHAT_EXCLUDED_ORIGINS.has(origin)) continue
+    } else if (SCHEDULED_TITLE_SEGMENT_RE.test(rawTitle)) {
+      continue
+    }
     if (item.route && activeRoutes.has(String(item.route))) continue
     if (!matches(item)) continue
     result.push(item)
