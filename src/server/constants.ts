@@ -14,6 +14,7 @@ export const PROMOTE_PATH = '/api/dsh-persona-panel/promote'
 export const QUOTAS_PATH = '/api/dsh-persona-panel/quotas'
 export const QUOTA_PROVIDERS_PATH = '/api/dsh-persona-panel/quotas/providers'
 export const CLAUDE_QUOTA_REFRESH_PATH = '/api/dsh-persona-panel/quotas/claude/refresh'
+export const TOKEN_PATH = '/api/dsh-persona-panel/token'
 export const SETTINGS_PATH = '/api/dsh-persona-panel/settings'
 
 export const DEFAULT_UPSTREAM_HOST = '127.0.0.1'
@@ -28,6 +29,7 @@ export const TELEMETRY_DIR = path.join(homedir(), '.dsh', 'data', 'dsh-persona-p
 export const TELEMETRY_FILE = path.join(TELEMETRY_DIR, 'telemetry.jsonl')
 export const QUOTA_PROVIDERS_FILE = path.join(TELEMETRY_DIR, 'quota-providers.json')
 export const CLAUDE_QUOTA_CACHE_FILE = path.join(homedir(), '.cache', 'dsh-persona-panel', 'claude-quota.json')
+export const PERSONA_TOKEN_FILE = path.join(TELEMETRY_DIR, 'persona-token')
 export const SETTINGS_FILE = path.join(TELEMETRY_DIR, 'settings.json')
 export const DSH_LEDGER_FILE = path.join(homedir(), '.dsh', 'data', 'dsh-home', 'ledger.json')
 

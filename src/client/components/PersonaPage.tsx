@@ -284,7 +284,7 @@ const PreviewCodeView = React.memo(function PreviewCodeView({
 })
 
 export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPageProps) {
-  const { ctx, usePluginSettings, mutatePluginSettings, resolveRouteLabel, setSharedRoute, notifyObservedRoute } = runtime
+  const { ctx, usePluginSettings, refreshPluginSettings, updatePluginTokenStatus, mutatePluginSettings, resolveRouteLabel, setSharedRoute, notifyObservedRoute } = runtime
   const t = tProp || ctx.locale.bind(NS)
   const isPreview = Boolean(preview)
   const pluginSettingsState = usePluginSettings(isPreview)
@@ -1189,6 +1189,8 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
       open: settingsOpen,
       onClose: () => setSettingsOpen(false),
       settingsState: effectiveSettingsState,
+      onRefresh: refreshPluginSettings,
+      onTokenStatusChange: updatePluginTokenStatus,
       onMutate: mutatePluginSettings,
       t,
       isPreview,

@@ -208,10 +208,15 @@ console.log(listQuotaProviders())
 curl -s http://127.0.0.1:18660/api/v1/health
 ```
 
+远程节点可在插件设置的「Persona 连接」中填写可信 Hub 的 HTTPS 地址，开启远程访问并保存设置。再在「远程访问令牌」中单独保存令牌。无需复制主机的 `hub.json`。令牌会用于当前选定的上游，切换地址前请先确认目标可信。
+
+令牌按 `PERSONA_TOKEN` → `DSH_PERSONA_TOKEN` → `~/.dsh/data/dsh-persona-panel/persona-token` → 本机 `~/.persona/hub.json` 的顺序读取，跳过空值。环境变量生效时禁止在抽屉中修改。独立文件为纯文本，写入权限为 `0600`（Windows 由目录和文件 ACL 控制）。保存和清除从下一次请求起生效。清除只删除独立文件，若本机有 Hub 令牌，会自动回退。普通设置和重置操作不修改独立令牌。
+
 常用环境变量：
 
 | 环境变量 | 说明 | 默认值 |
 |---|---|---|
+| `PERSONA_TOKEN` / `DSH_PERSONA_TOKEN` | 覆盖并锁定访问令牌，前者优先 | 未设置 |
 | `PERSONA_URL` | 自定义本地或上游 Persona 地址（完整保留 `http://` / `https://` 协议） | 读取 `~/.persona/hub.json`（默认 `http://127.0.0.1:18660`） |
 | `DSH_PERSONA_PROXY_PORT` | 指定本地毛玻璃代理优先监听端口（端口冲突时自动递增探测） | `18661`（范围 `18661-18680`） |
 | `DSH_PERSONA_ALLOWED_ROOTS` | 额外允许右侧文件预览访问的白名单根目录（按系统路径分隔符 `:` / `;` 分隔） | 仅允许当前已知会话 `cwd` |
@@ -229,7 +234,8 @@ curl -s http://127.0.0.1:18660/api/v1/health
 
 | 数据源 / 本机路径或命令 | 触发条件 | 用途说明 | 网络外联边界 |
 |---|---|---|---|
-| `~/.persona/hub.json` | 启用本地 Persona 集成（启动代理、会话/注意力轮询或 `/promote`） | 读取本机 Persona Hub 监听端口与访问 Token | **仅限本机 loopback**（默认 `127.0.0.1:18660`）；仅在用户显式设置 `DSH_PERSONA_ALLOW_REMOTE=1` 时允许访问指定远程 Persona 地址 |
+| `~/.dsh/data/dsh-persona-panel/persona-token` | 无环境变量覆盖时 | 单独保存访问令牌，不写入 `settings.json` | 只向所选 Persona 上游发送 |
+| `~/.persona/hub.json` | 启用本地 Persona 集成（启动代理、会话/注意力轮询或 `/promote`） | 读取本机 Persona Hub 监听端口与访问 Token | **仅限本机 loopback**（默认 `127.0.0.1:18660`）；仅在用户开启远程访问或设置 `DSH_PERSONA_ALLOW_REMOTE=1` 时允许访问指定远程 Persona 地址 |
 | `~/.dsh/data/dsh-home/ledger.json` | 打开跨引擎统计看板或解析文件预览允许根目录 | 汇总 DSH 本地会话用量统计与已知工作目录 | 无网络外联（纯本机只读） |
 | `~/.dsh/data/dsh-persona-panel/telemetry.jsonl` & `quota-providers.json` | 记录单轮性能指标或管理自定义额度源 | 本机持久化性能记录与额度卡片配置 | 无网络外联（纯本机存储，不保存任何密钥明文） |
 | `agy usage --json`（回退 `agy usage`） | 首屏额度卡片启用 `antigravity` 源时 | 查询本机 Antigravity CLI 剩余额度窗口 | 由本机 `agy` CLI 自行处理；未安装时直接返回 `not-installed`，不发起额外请求 |

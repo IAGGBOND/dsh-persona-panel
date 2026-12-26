@@ -126,6 +126,7 @@ export function isSensitivePath(targetPath: unknown, options: PathCheckOptions =
     }
   }
   const base = path.basename(resolved)
+  if (/^persona-token(?:\.[\da-f-]+\.tmp)?$/i.test(base)) return true
   if (SENSITIVE_BASENAME_RE.test(base)) return true
   const extraPatterns = Array.isArray(options.extraBlockedPatterns)
     ? options.extraBlockedPatterns

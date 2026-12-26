@@ -45,7 +45,7 @@ async function importClientUtils() {
   return import(dataUrl)
 }
 
-function createClientHarness(clientSrc, { fetchImpl, dshSessions = [] }) {
+function createClientHarness(clientSrc, { fetchImpl, dshSessions = [], onSettingsMutation }) {
   let loadedModule = null
   const listeners = new Map()
   let hookIdx = 0
@@ -100,7 +100,7 @@ function createClientHarness(clientSrc, { fetchImpl, dshSessions = [] }) {
         listeners.get(ev)?.delete(fn)
       },
     },
-    fetch: fetchImpl,
+    fetch: fetchImpl, AbortController,
     URL, Date, Math, Number, String, Boolean, Array, Object, Map, Set,
   })
 
@@ -154,7 +154,17 @@ function createClientHarness(clientSrc, { fetchImpl, dshSessions = [] }) {
 
   const expand = (node) => {
     if (!node || typeof node !== 'object') return node
-    if (typeof node.type === 'function') return expand(node.type({ ...node.props, children: node.children }))
+    if (typeof node.type === 'function') {
+      const props = { ...node.props, children: node.children }
+      if (onSettingsMutation && props.settingsState && props.onMutate) {
+        const mutate = props.onMutate
+        props.onMutate = (payload) => {
+          onSettingsMutation(payload)
+          return mutate(payload)
+        }
+      }
+      return expand(node.type(props))
+    }
     return { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : [] }
   }
 
@@ -545,4 +555,135 @@ test('PluginSettingsModal & 后端路由: 设置页立即归档先 dryRun 预览
   assert.equal(archiveCalls[2].action, 'archiveStale')
   assert.equal(archiveCalls[2].dryRun, undefined)
   assert.equal(archiveCalls[2].days, 7)
+})
+
+test('设置加载失败禁止保存和重置，重试成功后保存已加载的配置', async () => {
+  const client = await readFile(path.join(ROOT_DIR, 'client.js'), 'utf8')
+  const persisted = { personaUrl: 'https://persona.example.test', allowRemote: true }
+  const diagnostic = '拒绝非同源读取请求 [site=cross-site, origin=referer-untrusted, host=missing]'
+  const readResults = [
+    () => new Response('Unauthorized', { status: 401 }),
+    () => makeJsonResponse({ ok: false, error: diagnostic }, 403),
+    () => { throw new Error('private network details') },
+    () => makeJsonResponse({ ok: true, settings: persisted, tokenSource: 'none', tokenConfigured: false }),
+  ]
+  const writes = []
+  const mutations = []
+  let reads = 0
+  const fetchImpl = async (url, init = {}) => {
+    if (!url.endsWith('/settings')) return makeJsonResponse({ ok: true, sessions: [] })
+    if (init.method === 'POST') {
+      writes.push(JSON.parse(init.body))
+      return makeJsonResponse({ ok: true, settings: persisted })
+    }
+    const read = readResults[reads++]
+    assert.ok(read, '设置 GET 次数超出预期')
+    return read()
+  }
+  const harness = createClientHarness(client, { fetchImpl, onSettingsMutation: payload => mutations.push(payload) })
+  const render = () => harness.renderComponent(harness.homeComp)
+  const action = (tree, key) => collect(tree, n => n.props?.['data-action'] === key)[0].props
+  const assertBlocked = (tree, error) => {
+    const save = action(tree, 'save-settings')
+    const reset = action(tree, 'reset-settings')
+    assert.equal(save.disabled, true)
+    assert.equal(reset.disabled, true)
+    save.onClick()
+    reset.onClick()
+    assert.deepEqual(mutations, [])
+    assert.deepEqual(writes, [])
+    assert.equal(collect(tree, n => n.props?.type === 'password')[0].props.disabled, true)
+    assert.ok(collect(tree, n => n.props?.role === 'status').some(n => textOf(n).includes(`设置加载失败。请重试加载后再保存或恢复默认设置。 (${error})`)))
+    assert.ok(collect(tree, n => n.props?.role === 'status').some(n => textOf(n).includes(`无法读取令牌状态 (${error})`)))
+  }
+
+  render()
+  await harness.flushEffects()
+  action(render(), 'open-plugin-settings').onClick()
+  assertBlocked(render(), 'HTTP 401')
+  await harness.flushEffects()
+  assert.equal(reads, 2, '打开未加载的设置抽屉应触发一次 GET')
+
+  let tree = render()
+  assertBlocked(tree, `HTTP 403 (${diagnostic})`)
+  action(tree, 'retry-settings').onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  tree = render()
+  assertBlocked(tree, 'network-error')
+  assert.doesNotMatch(textOf(tree), /private network details/)
+
+  action(tree, 'retry-settings').onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  tree = render()
+  assert.equal(action(tree, 'save-settings').disabled, true, '草稿同步完成前仍应禁止提交')
+  action(tree, 'save-settings').onClick()
+  assert.deepEqual(mutations, [])
+  assert.deepEqual(writes, [])
+  await harness.flushEffects()
+  tree = render()
+  assert.equal(action(tree, 'save-settings').disabled, false)
+  assert.equal(action(tree, 'reset-settings').disabled, false)
+  assert.equal(collect(tree, n => n.props?.['data-action'] === 'retry-settings').length, 0)
+  action(tree, 'save-settings').onClick()
+  assert.equal(mutations.length, 1)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].personaUrl, persisted.personaUrl)
+  assert.equal(writes[0].allowRemote, persisted.allowRemote)
+  assert.equal(reads, 4)
+})
+
+test('设置抽屉的令牌框复用设置读取，支持保存、清除和环境变量锁定', async () => {
+  const client = await readFile(path.join(ROOT_DIR, 'client.js'), 'utf8')
+  for (const source of ['none', 'env']) {
+    const writes = []
+    let settingsReads = 0
+    let writeFailure
+    const harness = createClientHarness(client, { fetchImpl: async (url, init) => {
+      if (url.endsWith('/token')) {
+        const body = JSON.parse(init.body)
+        writes.push(body)
+        if (writeFailure) return makeJsonResponse({ ok: false, error: writeFailure }, 500)
+        return makeJsonResponse({ ok: true, tokenSource: body.token ? 'file' : 'hub.json', tokenConfigured: true })
+      }
+      if (url.endsWith('/settings')) settingsReads++
+      return makeJsonResponse({ ok: true, settings: {}, tokenSource: source, tokenConfigured: source !== 'none', sessions: [] })
+    } })
+    const render = () => harness.renderComponent(harness.homeComp)
+    render()
+    await harness.flushEffects()
+    assert.equal(settingsReads, 1, '令牌框挂载时应复用设置 GET')
+    collect(render(), n => n.props?.['data-action'] === 'open-plugin-settings')[0].props.onClick()
+    render()
+    await harness.flushEffects()
+    const input = () => collect(render(), n => n.props?.type === 'password')[0].props
+    const button = label => collect(render(), n => n.type === 'button' && textOf(n) === label)[0].props
+    assert.equal(input().autoComplete, 'off')
+    assert.equal(input().value, '')
+    assert.equal(input().disabled, source === 'env')
+    assert.equal(button('清除独立令牌').disabled, true)
+    assert.equal(button('保存令牌').disabled, true)
+    if (source === 'env') {
+      assert.match(textOf(render()), /环境变量已锁定/)
+      continue
+    }
+    input().onChange({ target: { value: ' fake-secret ' } })
+    await button('保存令牌').onClick()
+    assert.equal(input().value, '')
+    assert.match(textOf(render()), /独立凭据文件/)
+    assert.equal(button('清除独立令牌').disabled, false)
+    await button('清除独立令牌').onClick()
+    assert.match(textOf(render()), /本地 hub.json/)
+    assert.deepEqual(writes, [{ token: 'fake-secret' }, { token: '' }])
+    writeFailure = 'token-write-failed'
+    input().onChange({ target: { value: 'fake-secret' } })
+    await button('保存令牌').onClick()
+    assert.equal(input().value, '')
+    assert.match(textOf(render()), /令牌操作失败，请重试 HTTP 500 \(token-write-failed\)/)
+    writeFailure = 'Unexpected error for fake-secret'
+    input().onChange({ target: { value: 'fake-secret' } })
+    await button('保存令牌').onClick()
+    assert.match(textOf(render()), /令牌操作失败，请重试 HTTP 500/)
+    assert.doesNotMatch(textOf(render()), /fake-secret|Unexpected error/)
+    assert.equal(settingsReads, 1, '保存和清除应通过统一状态回调同步令牌来源')
+  }
 })

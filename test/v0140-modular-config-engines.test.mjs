@@ -229,7 +229,7 @@ test('v0.14.0: /api/dsh-persona-panel/settings 路由 GET/POST/PUT 同源校验�
     )
     assert.equal(okGet.status, 200)
     const getText = await okGet.text()
-    assert.ok(!getText.includes('token') && !getText.includes('DEEPSEEK_API_KEY'), '响应绝不泄露密钥字段')
+    assert.ok(!getText.includes('"token":') && !getText.includes('DEEPSEEK_API_KEY'), '响应绝不泄露密钥字段')
     const getJson = JSON.parse(getText)
     assert.equal(getJson.ok, true)
     assert.equal(getJson.settings.glassPreset, 'solid')

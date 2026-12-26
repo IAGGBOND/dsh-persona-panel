@@ -1,3 +1,4 @@
+import type { TokenSource } from '../shared/types'
 import type { DshPluginContext, TranslateFn } from './globals'
 import {
   ATTENTION_PATH,
@@ -43,8 +44,23 @@ export interface ClientSettingsState {
     erasedBuiltins: Array<Record<string, any>>
     erasedIds: string[]
   }
-  loaded: boolean
+  loaded?: boolean
+  loadError?: string
+  tokenConfigured?: boolean
+  tokenSource?: TokenSource
 }
+
+export type ClientTokenStatus = Pick<ClientSettingsState, 'tokenConfigured' | 'tokenSource'>
+
+const SETTINGS_READ_ERRORS = new Set([
+  'invalid-host',
+  'invalid-origin',
+  '拒绝无效的读取请求地址',
+  '拒绝非同源读取请求',
+  '拒绝无效的读取请求 Host',
+  '拒绝跨站读取请求',
+])
+const SETTINGS_READ_DIAGNOSTIC = / \[site=(?:cross-site|same-site|same-origin|none|invalid|missing), origin=(?:missing|(?:origin|referer)-(?:unchecked|invalid|trusted|untrusted)), host=(?:missing|unchecked|trusted|untrusted)\]$/
 
 export interface ClientRuntime {
   ctx: DshPluginContext
@@ -71,6 +87,7 @@ export interface ClientRuntime {
   refreshAttention: (opts?: { fresh?: boolean }) => Promise<any>
   useAttention: (disabled?: boolean) => any
   refreshPluginSettings: () => Promise<ClientSettingsState>
+  updatePluginTokenStatus: (status: ClientTokenStatus) => void
   mutatePluginSettings: (payload: Record<string, any>) => Promise<{ ok: boolean; data?: any; error?: string }>
   usePluginSettings: (disabled?: boolean) => ClientSettingsState
   resolveRouteLabel: (item: any, t: TranslateFn) => string
@@ -383,9 +400,12 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
           credentials: 'same-origin',
           cache: 'no-store',
         })
-        if (!res.ok) return latestSettingsState
-        const data = await res.json()
-        if (data && data.ok === true && data.settings) {
+        const data = await res.json().catch(() => null)
+        if (!res.ok) {
+          const message = typeof data?.error === 'string' ? data.error : ''
+          const error = SETTINGS_READ_ERRORS.has(message.replace(SETTINGS_READ_DIAGNOSTIC, '')) ? ` (${message})` : ''
+          notifySettings({ ...latestSettingsState, loaded: false, loadError: `HTTP ${res.status}${error}` })
+        } else if (data?.ok === true && data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) {
           const nextState: ClientSettingsState = {
             settings: { ...DEFAULT_CLIENT_SETTINGS, ...data.settings },
             persisted: data.persisted || {},
@@ -393,11 +413,17 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
             lockedByEnv: Array.isArray(data.lockedByEnv) ? data.lockedByEnv : [],
             engines: data.engines || latestSettingsState.engines,
             loaded: true,
+            tokenConfigured: data.tokenConfigured,
+            tokenSource: data.tokenSource,
           }
           notifySettings(nextState)
           return nextState
+        } else {
+          notifySettings({ ...latestSettingsState, loaded: false, loadError: `HTTP ${res.status} (invalid-response)` })
         }
-      } catch {}
+      } catch {
+        notifySettings({ ...latestSettingsState, loaded: false, loadError: 'network-error' })
+      }
       return latestSettingsState
     })()
     try {
@@ -407,9 +433,14 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     }
   }
 
+  const updatePluginTokenStatus = ({ tokenConfigured, tokenSource }: ClientTokenStatus) => {
+    notifySettings({ ...latestSettingsState, tokenConfigured, tokenSource })
+  }
+
   const mutatePluginSettings = async (
     payload: Record<string, any>,
   ): Promise<{ ok: boolean; data?: any; error?: string }> => {
+    if (latestSettingsState.loaded !== true) return { ok: false, error: latestSettingsState.loadError }
     try {
       const res = await fetch(SETTINGS_PATH, {
         method: 'POST',
@@ -423,12 +454,12 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
       }
       if (data.settings) {
         notifySettings({
+          ...latestSettingsState,
           settings: { ...DEFAULT_CLIENT_SETTINGS, ...data.settings },
           persisted: data.persisted || {},
           sources: data.sources || {},
           lockedByEnv: Array.isArray(data.lockedByEnv) ? data.lockedByEnv : [],
           engines: data.engines || latestSettingsState.engines,
-          loaded: true,
         })
       }
       return { ok: true, data }
@@ -572,6 +603,7 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     refreshAttention,
     useAttention,
     refreshPluginSettings,
+    updatePluginTokenStatus,
     mutatePluginSettings,
     usePluginSettings,
     resolveRouteLabel,

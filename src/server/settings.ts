@@ -727,7 +727,9 @@ export async function savePersistedSettings(
 ): Promise<Partial<PluginSettings>> {
   const filePath = resolveSettingsFilePath(options)
   await mkdir(path.dirname(filePath), { recursive: true })
-  const payload = JSON.stringify(nextPersisted, null, 2) + '\n'
+  const validated = validateSettingsPatch(nextPersisted, { homeDir: options.homeDir })
+  if (!validated.ok) throw new Error(validated.error)
+  const payload = JSON.stringify(validated.values, null, 2) + '\n'
   await writeFile(filePath, payload, 'utf8')
   clearSettingsCache()
   return nextPersisted
