@@ -1,6 +1,6 @@
 import type { GlassPreset } from '../../shared/types'
 import type { TranslateFn } from '../globals'
-import type { ClientSettingsState } from '../runtime'
+import type { ClientSettingsState, ClientTokenStatus } from '../runtime'
 import {
   ARCHIVE_PATH,
   BUILTIN_ENGINE_META,
@@ -9,20 +9,101 @@ import {
   DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   QUOTAS_REFRESH_INTERVAL_MS,
   ROUTES,
+  TOKEN_PATH,
 } from '../constants'
 import { resolveRouteLabel } from '../utils'
 import { ArchiveStaleConfirm } from './ArchiveStaleConfirm'
+
+const TOKEN_ERROR_CODES = new Set([
+  'method-not-allowed',
+  'invalid-host',
+  'invalid-origin',
+  'unsupported-content-type',
+  'token-locked-by-env',
+  'invalid-token',
+  'token-write-failed',
+])
+
+function PersonaTokenField({ t, isPreview, settingsState, onTokenStatusChange }: {
+  t: TranslateFn
+  isPreview: boolean
+  settingsState: ClientSettingsState
+  onTokenStatusChange: (status: ClientTokenStatus) => void
+}) {
+  const { tokenSource: source, loaded, loadError } = settingsState
+  const [value, setValue] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const [message, setMessage] = React.useState('')
+
+  const disabled = isPreview || busy || source === 'env' || loaded !== true
+  const update = async (clear: boolean) => {
+    if (disabled || (clear ? source !== 'file' : !value.trim())) return
+    setBusy(true)
+    setMessage('')
+    setValue('')
+    try {
+      const res = await fetch(TOKEN_PATH, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: clear ? '' : value.trim() }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.ok) {
+        const error = data?.error
+        if (res.status === 409 && error === 'token-locked-by-env') {
+          onTokenStatusChange({ tokenSource: 'env', tokenConfigured: true })
+        }
+        const reason = TOKEN_ERROR_CODES.has(error) ? ` (${error})` : ''
+        setMessage(`${t('settings.tokenFailed')} HTTP ${res.status}${reason}`)
+        return
+      }
+      onTokenStatusChange({ tokenSource: data.tokenSource, tokenConfigured: data.tokenConfigured })
+      setMessage(t(clear ? 'settings.tokenCleared' : 'settings.tokenSaved'))
+    } catch {
+      setMessage(`${t('settings.tokenFailed')} network-error`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return h('div', { className: 'dsh-settings-col' },
+    h('label', { className: 'dsh-settings-col' },
+      h('span', null, t('settings.token'), ' ',
+        source && h('span', { className: 'dsh-settings-env-badge' }, t('settings.tokenSource.' + source))),
+      h('input', {
+        type: 'password', autoComplete: 'off', className: 'dsh-settings-input', disabled, value,
+        onChange: (e) => { setValue(e.target.value); setMessage('') },
+      }),
+    ),
+    h('div', { className: 'dsh-settings-row' },
+      h('button', {
+        type: 'button', className: 'dsh-settings-mini-btn',
+        disabled: disabled || !value.trim(), onClick: () => update(false),
+      }, t('settings.tokenSave')),
+      h('button', {
+        type: 'button', className: 'dsh-settings-mini-btn',
+        disabled: disabled || source !== 'file', onClick: () => update(true),
+      }, t('settings.tokenClear')),
+    ),
+    !isPreview && loaded !== true && loadError
+      ? h('div', { className: 'dsh-home-feedback', role: 'status' }, `${t('settings.tokenLoadFailed')} (${loadError})`)
+      : message && h('div', { className: 'dsh-home-feedback', role: 'status' }, message),
+  )
+}
 
 export interface PluginSettingsModalProps {
   open: boolean
   onClose: () => void
   settingsState: ClientSettingsState
+  onRefresh?: () => Promise<ClientSettingsState>
+  onTokenStatusChange: (status: ClientTokenStatus) => void
   onMutate: (payload: Record<string, any>) => Promise<{ ok: boolean; data?: any; error?: string }>
   t: TranslateFn
   isPreview?: boolean
 }
 
-export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t, isPreview = false }: PluginSettingsModalProps) {
+export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, onTokenStatusChange, onMutate, t, isPreview = false }: PluginSettingsModalProps) {
   const current = settingsState?.settings || DEFAULT_CLIENT_SETTINGS
   const lockedSet = new Set(Array.isArray(settingsState?.lockedByEnv) ? settingsState.lockedByEnv : [])
   const enginesState = settingsState?.engines || { activeEngines: Object.values(BUILTIN_ENGINE_META), erasedBuiltins: [] }
@@ -44,11 +125,18 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
       : DEFAULT_CLIENT_SETTINGS.routes.map((r) => ({ ...r })),
   }))
   const [newRoute, setNewRoute] = React.useState({ id: '', path: '', labelZh: '', labelEn: '' })
+  const [draftSource, setDraftSource] = React.useState(current)
   const [newEngine, setNewEngine] = React.useState({ id: '', label: '', color: '#34d399', matchPatterns: '' })
   const [saving, setSaving] = React.useState(false)
   const [archivingStale, setArchivingStale] = React.useState(false)
   const [statusMsg, setStatusMsg] = React.useState('')
   const [archivePreview, setArchivePreview] = React.useState<any>(null)
+
+  const needsSettings = !isPreview && settingsState.loaded !== true
+  const canMutate = !isPreview && !needsSettings && draftSource === current && !saving
+  React.useEffect(() => {
+    if (open && needsSettings) void onRefresh?.()
+  }, [open, needsSettings, onRefresh])
 
   React.useEffect(() => {
     if (!open) return
@@ -69,8 +157,9 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
         ? current.routes.map((r) => ({ ...r }))
         : DEFAULT_CLIENT_SETTINGS.routes.map((r) => ({ ...r })),
     })
+    setDraftSource(current)
     setStatusMsg('')
-  }, [open, settingsState])
+  }, [open, current])
 
   if (!open) return null
 
@@ -131,7 +220,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
   }
 
   const handleSave = async () => {
-    if (isPreview || saving) return
+    if (!canMutate) return
     const staleDays = Number(draft.staleSessionArchiveDays)
     if (!Number.isInteger(staleDays) || staleDays < 1 || staleDays > 90) {
       setStatusMsg(t('settings.staleArchiveInvalid'))
@@ -201,7 +290,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
   }
 
   const handleReset = async () => {
-    if (isPreview || saving) return
+    if (!canMutate) return
     setSaving(true)
     const res = await onMutate({ action: 'reset' })
     setSaving(false)
@@ -209,7 +298,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
   }
 
   const handleAddEngine = async () => {
-    if (isPreview || saving) return
+    if (!canMutate) return
     const id = newEngine.id.trim().toLowerCase()
     if (!id) return
     setSaving(true)
@@ -232,7 +321,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
   }
 
   const handleEraseEngine = async (id: string) => {
-    if (isPreview || saving) return
+    if (!canMutate) return
     setSaving(true)
     const res = await onMutate({ action: 'eraseEngine', id })
     setSaving(false)
@@ -240,7 +329,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
   }
 
   const handleRestoreEngine = async (id: string) => {
-    if (isPreview || saving) return
+    if (!canMutate) return
     setSaving(true)
     const res = await onMutate({ action: 'restoreEngine', id })
     setSaving(false)
@@ -270,6 +359,17 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
       h(
         'div',
         { className: 'dsh-settings-body' },
+        needsSettings && h('div', { className: 'dsh-settings-row' },
+          h('div', { className: 'dsh-home-feedback', role: 'status' },
+            settingsState.loadError
+              ? `${t('settings.loadFailed')} (${settingsState.loadError})`
+              : t('settings.loading'),
+          ),
+          h('button', {
+            type: 'button', className: 'dsh-settings-mini-btn', 'data-action': 'retry-settings',
+            onClick: () => void onRefresh?.(),
+          }, t('settings.retryLoad')),
+        ),
         // 1. Basic & Glass
         h(
           'section',
@@ -520,6 +620,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
               onChange: (e) => setDraft((p) => ({ ...p, allowRemote: e.target.checked })),
             }),
           ),
+          h(PersonaTokenField, { t, isPreview, settingsState, onTokenStatusChange }),
           h(
             'label',
             { className: 'dsh-settings-col' },
@@ -564,6 +665,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
                     className: 'dsh-settings-mini-btn',
                     'data-action': 'erase-engine',
                     'data-engine-id': eng.id,
+                    disabled: !canMutate,
                     onClick: () => void handleEraseEngine(eng.id),
                   },
                   '×',
@@ -589,6 +691,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
                       className: 'dsh-settings-mini-btn',
                       'data-action': 'restore-engine',
                       'data-engine-id': eng.id,
+                      disabled: !canMutate,
                       onClick: () => void handleRestoreEngine(eng.id),
                     },
                     `+ ${eng.label || eng.id}`,
@@ -630,7 +733,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
           ),
           h(
             'button',
-            { type: 'button', className: 'dsh-settings-mini-btn', 'data-action': 'add-engine', onClick: () => void handleAddEngine() },
+            { type: 'button', className: 'dsh-settings-mini-btn', 'data-action': 'add-engine', disabled: !canMutate, onClick: () => void handleAddEngine() },
             `+ ${t('settings.engineAdd')}`,
           ),
         ),
@@ -645,7 +748,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
             type: 'button',
             className: 'dsh-settings-mini-btn',
             'data-action': 'reset-settings',
-            disabled: saving,
+            disabled: !canMutate,
             onClick: () => void handleReset(),
           },
           t('settings.reset'),
@@ -665,7 +768,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onMutate, t,
               className: 'dsh-home-launch-btn',
               'data-primary': 'true',
               'data-action': 'save-settings',
-              disabled: saving,
+              disabled: !canMutate,
               onClick: () => void handleSave(),
             },
             saving ? t('settings.saving') : t('settings.save'),

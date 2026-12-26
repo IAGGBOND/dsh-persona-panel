@@ -1,4 +1,8 @@
 const DESKTOP_PARENT_PROTOCOLS = new Set(['dsh-app:', 'dsh:', 'app:', 'electron:', 'file:'])
+const DSH_INTERNAL_HOST = 'dsh.internal'
+const DSH_INTERNAL_ORIGINS = new Set(['http://dsh.internal', 'https://dsh.internal'])
+const LOOPBACK_AUTHORITIES = ['localhost', '127.0.0.1', '[::1]']
+const REQUEST_FETCH_SITES = new Set(['cross-site', 'same-site', 'same-origin', 'none'])
 
 export interface ParsePersonaUrlOptions {
   allowRemote?: boolean
@@ -160,24 +164,98 @@ export function validateExternalBase(rawExternalBase: unknown, cfgBaseUrl: strin
   return { ok: true, baseUrl: parsed.origin }
 }
 
-export function validateReadRequest(request: RequestLike | null | undefined): RequestValidationResult {
+function matchesHostWithOptionalPort(header: string, host: string): boolean {
+  if (header === host) return true
+  if (!header.startsWith(`${host}:`)) return false
+  const port = header.slice(host.length + 1)
+  return /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535
+}
+
+function validateRequestSource(
+  request: RequestLike | null | undefined,
+  action: '读取' | '写入',
+): RequestValidationResult {
   const secFetchSite = String(request?.headers?.get?.('sec-fetch-site') || '').trim().toLowerCase()
-  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
-    return { ok: false, status: 403, error: '拒绝跨站读取请求' }
-  }
   const originHeader = String(request?.headers?.get?.('origin') || '').trim()
-  if (originHeader) {
-    let requestOrigin = ''
+  const refererHeader = String(request?.headers?.get?.('referer') || '').trim()
+  const hostHeader = String(request?.headers?.get?.('host') || '').trim().toLowerCase()
+  const callerHeader = originHeader || refererHeader
+  const callerSource = originHeader ? 'origin' : 'referer'
+  let originDiagnostic = callerHeader ? `${callerSource}-unchecked` : 'missing'
+  let hostDiagnostic = hostHeader ? 'unchecked' : 'missing'
+  let trustedLocalOrigin = false
+  // Only emit fixed categories. Headers can carry credentials in any field.
+  const siteDiagnostic = REQUEST_FETCH_SITES.has(secFetchSite) ? secFetchSite : secFetchSite ? 'invalid' : 'missing'
+  const reject = (message: string): RequestValidationResult => ({
+    ok: false,
+    status: 403,
+    error: `${message} [site=${siteDiagnostic}, origin=${originDiagnostic}, host=${hostDiagnostic}]`,
+  })
+
+  if (callerHeader || hostHeader) {
+    let url: URL
     try {
-      requestOrigin = new URL(request?.url || '').origin
+      url = new URL(request?.url || '')
     } catch {
-      requestOrigin = ''
+      return reject(`拒绝无效的${action}请求地址`)
     }
-    if (!requestOrigin || originHeader !== requestOrigin) {
-      return { ok: false, status: 403, error: '拒绝非同源读取请求' }
+    // DSH synthesizes the request URL without Cordis's actual listening port.
+    const isInternalTarget = url.hostname === DSH_INTERNAL_HOST
+    const isLocalTarget = (url.protocol === 'http:' || url.protocol === 'https:') &&
+      (isLoopbackHost(url.hostname) || isInternalTarget)
+
+    let caller: URL | undefined
+    if (callerHeader) {
+      try { caller = new URL(callerHeader) } catch {}
     }
+    const isTrustedOrigin = (source: URL): boolean => {
+      if (source.username || source.password || source.port === '0') return false
+      if (originHeader && (source.protocol === 'http:' || source.protocol === 'https:') &&
+          !/^https?:\/\/[^/?#\\\s,]+$/i.test(originHeader)) return false
+      const callerOrigin = source.origin
+      if (source.protocol === url.protocol && callerOrigin === url.origin && callerOrigin !== 'null') return true
+      if (!isLocalTarget) return false
+      if (source.protocol === 'dsh:' || source.protocol === 'app:') {
+        // WHATWG URL reports opaque custom-scheme origins as "null".
+        return source.href.startsWith(`${source.protocol}//`)
+      }
+      if (source.protocol !== 'http:' && source.protocol !== 'https:') return false
+      if (source.hostname === DSH_INTERNAL_HOST) return true
+      return isLoopbackHost(source.hostname) &&
+        (isInternalTarget || (source.protocol === url.protocol && source.port === url.port))
+    }
+    const trustedOrigin = caller !== undefined && isTrustedOrigin(caller)
+    trustedLocalOrigin = isLocalTarget && trustedOrigin
+
+    const portSuffix = url.port ? `:${url.port}` : ''
+    const effectivePort = url.port || (url.protocol === 'https:' ? '443' : '80')
+    const trustedLocalHost = isLocalTarget && (
+      matchesHostWithOptionalPort(hostHeader, DSH_INTERNAL_HOST) ||
+      LOOPBACK_AUTHORITIES.some(host => isInternalTarget
+        ? matchesHostWithOptionalPort(hostHeader, host)
+        : hostHeader === `${host}${portSuffix}` || hostHeader === `${host}:${effectivePort}`)
+    )
+    const trustedHost = url.port !== '0' && (hostHeader === url.host.toLowerCase() || trustedLocalHost)
+    if (callerHeader) {
+      originDiagnostic = `${callerSource}-${!caller ? 'invalid' : trustedOrigin ? 'trusted' : 'untrusted'}`
+    }
+    if (hostHeader) hostDiagnostic = trustedHost ? 'trusted' : 'untrusted'
+    if (callerHeader && !trustedOrigin) {
+      return reject(`拒绝非同源${action}请求`)
+    }
+    if (hostHeader && !trustedHost) {
+      return reject(`拒绝无效的${action}请求 Host`)
+    }
+  }
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none' &&
+      !(trustedLocalOrigin && REQUEST_FETCH_SITES.has(secFetchSite))) {
+    return reject(`拒绝跨站${action}请求`)
   }
   return { ok: true }
+}
+
+export function validateReadRequest(request: RequestLike | null | undefined): RequestValidationResult {
+  return validateRequestSource(request, '读取')
 }
 
 export function validateWriteRequest(request: RequestLike): RequestValidationResult {
@@ -185,23 +263,7 @@ export function validateWriteRequest(request: RequestLike): RequestValidationRes
   if (!contentType.includes('application/json')) {
     return { ok: false, status: 415, error: 'Content-Type 必须为 application/json' }
   }
-  const secFetchSite = String(request.headers.get?.('sec-fetch-site') || '').trim().toLowerCase()
-  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
-    return { ok: false, status: 403, error: '拒绝跨站写入请求' }
-  }
-  const originHeader = String(request.headers.get?.('origin') || '').trim()
-  if (originHeader) {
-    let requestOrigin = ''
-    try {
-      requestOrigin = new URL(request.url).origin
-    } catch {
-      requestOrigin = ''
-    }
-    if (!requestOrigin || originHeader !== requestOrigin) {
-      return { ok: false, status: 403, error: '拒绝非同源写入请求' }
-    }
-  }
-  return { ok: true }
+  return validateRequestSource(request, '写入')
 }
 
 export function isAllowedProxyHost(hostHeader: unknown, listenPort: number | null): boolean {
@@ -242,7 +304,7 @@ export function buildFrameAncestorsCsp(
     if (!origin || seen.has(origin)) continue
     seen.add(origin)
     list.push(origin)
-    if (origin === 'http://dsh.internal' || origin === 'https://dsh.internal') {
+    if (DSH_INTERNAL_ORIGINS.has(origin)) {
       hasDshInternal = true
     }
     try {

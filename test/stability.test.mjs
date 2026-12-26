@@ -411,6 +411,7 @@ test('P1-7: readLocalPersonaConfig 按 TTL 与 mtimeMs+size 缓存 hub.json', as
     const t0 = 1_700_000_000_000
     const c1 = await readLocalPersonaConfig({
       configPath: cfgPath,
+      tokenFile: path.join(dir, 'persona-token'),
       env: {},
       now: t0,
       cacheTtlMs: 2_000,
@@ -422,6 +423,7 @@ test('P1-7: readLocalPersonaConfig 按 TTL 与 mtimeMs+size 缓存 hub.json', as
     // TTL 内再次读取不重读文件
     const c2 = await readLocalPersonaConfig({
       configPath: cfgPath,
+      tokenFile: path.join(dir, 'persona-token'),
       env: {},
       now: t0 + 500,
       cacheTtlMs: 2_000,
@@ -433,6 +435,7 @@ test('P1-7: readLocalPersonaConfig 按 TTL 与 mtimeMs+size 缓存 hub.json', as
     // 超过 TTL 但文件 mtimeMs+size 未变，仍不重读文件
     const c3 = await readLocalPersonaConfig({
       configPath: cfgPath,
+      tokenFile: path.join(dir, 'persona-token'),
       env: {},
       now: t0 + 5_000,
       cacheTtlMs: 2_000,
@@ -445,6 +448,7 @@ test('P1-7: readLocalPersonaConfig 按 TTL 与 mtimeMs+size 缓存 hub.json', as
     await writeFile(cfgPath, JSON.stringify({ listen: '127.0.0.1:19000', token: 'tok-v2-longer' }), 'utf8')
     const c4 = await readLocalPersonaConfig({
       configPath: cfgPath,
+      tokenFile: path.join(dir, 'persona-token'),
       env: {},
       now: t0 + 10_000,
       cacheTtlMs: 2_000,

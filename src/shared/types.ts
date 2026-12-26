@@ -41,6 +41,8 @@ export interface EngineAdaptersListing {
   erasedIds: string[]
 }
 
+export type TokenSource = 'env' | 'file' | 'hub.json' | 'none'
+
 export interface PluginSettings {
   personaUrl: string
   allowRemote: boolean

@@ -18,6 +18,7 @@ import {
   SESSIONS_PATH,
   SETTINGS_FILE,
   SETTINGS_PATH,
+  TOKEN_PATH,
   TELEMETRY_PATH,
   classifySource,
   folderName,
@@ -70,8 +71,11 @@ import {
 } from './server/security'
 import {
   clearPersonaConfigCache,
+  environmentToken,
   probePersonaHealth,
   readLocalPersonaConfig,
+  readTokenStatus,
+  writePersonaToken,
 } from './server/config'
 import {
   GLASS_THEME_INJECT,
@@ -188,6 +192,7 @@ export {
   CLAUDE_QUOTA_REFRESH_PATH,
   SETTINGS_FILE,
   SETTINGS_PATH,
+  TOKEN_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
   classifySource,
   folderName,
@@ -683,6 +688,38 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
     scoped.effect(
       () =>
         register.call(fetchRegistry, {
+          path: TOKEN_PATH,
+          methods: ['POST', 'PUT'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            const headers = { 'cache-control': 'no-store' }
+            const fail = (status: number, error: string) => Response.json({ ok: false, error }, { status, headers })
+            if (!['POST', 'PUT'].includes(request.method)) return fail(405, 'method-not-allowed')
+            const check = validateWriteRequest(request)
+            if (!check.ok) return fail(check.status, check.status === 415 ? 'unsupported-content-type' : 'invalid-origin')
+            if (environmentToken()) return fail(409, 'token-locked-by-env')
+            const body = await request.json().catch(() => null) as { token?: unknown } | null
+            if (typeof body?.token !== 'string' || /[^\x21-\x7e]/.test(body.token.trim())) {
+              return fail(400, 'invalid-token')
+            }
+            try {
+              await writePersonaToken(body.token)
+              clearPersonaConfigCache()
+              clearAttentionCache()
+              clearQuotasCache()
+              return Response.json({ ok: true, ...await readTokenStatus() }, { headers })
+            } catch (err) {
+              logWarn('route.token', 'Failed to write Persona credential', { code: extractErrorCode(err) })
+              return fail(500, 'token-write-failed')
+            }
+          },
+        }),
+      'dsh-persona-panel: token route',
+    )
+
+    scoped.effect(
+      () =>
+        register.call(fetchRegistry, {
           path: SETTINGS_PATH,
           methods: ['GET', 'POST', 'PUT'],
           requestBody: 'buffered',
@@ -696,7 +733,7 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
                 )
               }
               const data = await getEffectiveSettingsState()
-              return Response.json(data, { headers: { 'cache-control': 'no-store' } })
+              return Response.json({ ...data, ...await readTokenStatus() }, { headers: { 'cache-control': 'no-store' } })
             }
 
             const writeCheck = validateWriteRequest(request)
