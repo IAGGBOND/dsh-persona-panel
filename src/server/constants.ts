@@ -2,7 +2,7 @@ import path from 'node:path'
 import { homedir, hostname } from 'node:os'
 
 export const PLUGIN_NAME = 'dsh-persona-panel-host'
-export const PLUGIN_VERSION = '0.19.1'
+export const PLUGIN_VERSION = '0.20.0'
 export const LAUNCH_PATH = '/api/dsh-persona-panel/launch'
 export const SESSIONS_PATH = '/api/dsh-persona-panel/sessions'
 export const FILE_PATH = '/api/dsh-persona-panel/file'
@@ -13,9 +13,11 @@ export const ATTENTION_PATH = '/api/dsh-persona-panel/attention'
 export const PROMOTE_PATH = '/api/dsh-persona-panel/promote'
 export const QUOTAS_PATH = '/api/dsh-persona-panel/quotas'
 export const QUOTA_PROVIDERS_PATH = '/api/dsh-persona-panel/quotas/providers'
-export const CLAUDE_QUOTA_REFRESH_PATH = '/api/dsh-persona-panel/quotas/claude/refresh'
+export const QUOTA_REFRESH_PATH = '/api/dsh-persona-panel/quotas/refresh'
 export const TOKEN_PATH = '/api/dsh-persona-panel/token'
 export const SETTINGS_PATH = '/api/dsh-persona-panel/settings'
+export const DOCS_PATH = '/api/dsh-persona-panel/docs'
+export const TODOS_PATH = '/api/dsh-persona-panel/todos'
 
 export const DEFAULT_UPSTREAM_HOST = '127.0.0.1'
 export const DEFAULT_UPSTREAM_PORT = 18660
@@ -23,14 +25,19 @@ export const DEFAULT_PROXY_PORT = 18661
 export const DEFAULT_PROXY_PORT_MAX = 18680
 export const DEFAULT_MACHINE_ID = hostname() || 'local'
 export const PROXY_AUTH_PLACEHOLDER_TOKEN = '__dsh_proxy_auth__'
+export const PROXY_LAUNCH_QUERY_PARAM = '__dsh_launch'
+export const PROXY_SESSION_COOKIE_NAME = '__dsh_proxy_sid'
+export const PROXY_CLIENT_TOKEN_PREFIX = '__dsh_ps_'
 
 export const PERSONA_HUB_CONFIG = path.join(homedir(), '.persona', 'hub.json')
 export const TELEMETRY_DIR = path.join(homedir(), '.dsh', 'data', 'dsh-persona-panel')
 export const TELEMETRY_FILE = path.join(TELEMETRY_DIR, 'telemetry.jsonl')
 export const QUOTA_PROVIDERS_FILE = path.join(TELEMETRY_DIR, 'quota-providers.json')
-export const CLAUDE_QUOTA_CACHE_FILE = path.join(homedir(), '.cache', 'dsh-persona-panel', 'claude-quota.json')
+export const QUOTAS_CACHE_FILE = path.join(TELEMETRY_DIR, 'quotas-cache.json')
 export const PERSONA_TOKEN_FILE = path.join(TELEMETRY_DIR, 'persona-token')
+export const PERSONA_TOKEN_ORIGIN_FILE = path.join(TELEMETRY_DIR, 'persona-token.origin')
 export const SETTINGS_FILE = path.join(TELEMETRY_DIR, 'settings.json')
+export const DOCS_FILE = path.join(TELEMETRY_DIR, 'doc-favorites.json')
 export const DSH_LEDGER_FILE = path.join(homedir(), '.dsh', 'data', 'dsh-home', 'ledger.json')
 
 export const MAX_TEXT_BYTES = 1024 * 1024
@@ -46,9 +53,7 @@ export const DEFAULT_PROXY_WS_CONNECT_TIMEOUT_MS = 15_000
 export const DEFAULT_PROXY_WS_IDLE_TIMEOUT_MS = 300_000
 export const DEFAULT_HUB_CONFIG_CACHE_TTL_MS = 2_000
 export const DEFAULT_ATTENTION_CACHE_TTL_MS = 5_000
-export const DEFAULT_QUOTAS_CACHE_TTL_MS = 90_000
-export const CLAUDE_QUOTA_REFRESH_COOLDOWN_MS = 60_000
-export const CLAUDE_QUOTA_FETCH_TIMEOUT_MS = 20_000
+export const DEFAULT_TODOS_CACHE_TTL_MS = 3_000
 export const MAX_PARSE_CACHE_ENTRIES = 32
 
 export const IMAGE_MIME = new Map<string, string>([

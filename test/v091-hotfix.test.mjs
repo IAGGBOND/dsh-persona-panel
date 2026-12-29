@@ -273,40 +273,52 @@ test('v0.9.1 #1: proxy 转发 HTTP / SSE / query 占位 token / WS 统一覆写�
 
   try {
     const proxyPort = await proxy.getPort()
+    const grant = proxy.issueEmbedSession()
 
-    // 1. HTML 页面不含真实 token，包含占位 token
-    const htmlRes = await fetch(`http://127.0.0.1:${proxyPort}/`, {
+    // 0. 仅凭公开常量 PROXY_AUTH_PLACEHOLDER_TOKEN 不能绕过代理会话鉴权
+    const spoofPlaceholder = await fetch(`http://127.0.0.1:${proxyPort}/`, {
       headers: { accept: 'text/html', authorization: `Bearer ${PROXY_AUTH_PLACEHOLDER_TOKEN}` },
+    })
+    assert.equal(spoofPlaceholder.status, 403)
+    assert.equal(seenHttp.length, 0)
+
+    // 1. HTML 页面通过 launch ticket 进入后不含真实 token，包含会话级代理 token 并种下 HttpOnly 会话 Cookie
+    const htmlRes = await fetch(`http://127.0.0.1:${proxyPort}/?__dsh_launch=${encodeURIComponent(grant.ticket)}`, {
+      headers: { accept: 'text/html' },
     })
     assert.equal(htmlRes.status, 200)
     const htmlText = await htmlRes.text()
     assert.ok(!htmlText.includes(realSecret), '注入页面绝不能包含真实 token')
-    assert.ok(htmlText.includes(PROXY_AUTH_PLACEHOLDER_TOKEN), '注入页面应包含占位 token')
+    assert.ok(htmlText.includes(grant.clientToken), '注入页面应写入当前会话级代理 token')
     assert.equal(seenHttp[0].auth, `Bearer ${realSecret}`)
+    assert.equal(seenHttp[0].url, '/', '__dsh_launch 一次性票据不得泄露给上游')
 
-    // 2. SSE 请求覆写 Authorization 与 query 占位 token
-    const sseRes = await fetch(`http://127.0.0.1:${proxyPort}/sse?token=${PROXY_AUTH_PLACEHOLDER_TOKEN}`, {
-      headers: { accept: 'text/event-stream', authorization: `Bearer ${PROXY_AUTH_PLACEHOLDER_TOKEN}` },
+    // 2. SSE 请求使用会话级 clientToken 覆写 Authorization 与 query 占位 token
+    const sseRes = await fetch(`http://127.0.0.1:${proxyPort}/sse?token=${grant.clientToken}`, {
+      headers: { accept: 'text/event-stream', authorization: `Bearer ${grant.clientToken}` },
     })
     assert.equal(sseRes.status, 200)
     assert.equal(await sseRes.text(), 'data: ok\n\n')
     assert.equal(seenHttp[1].auth, `Bearer ${realSecret}`)
     assert.equal(seenHttp[1].url, `/sse?token=${realSecret}`)
 
-    // 3. 图片/资源 query 占位 token 替换
-    const imgRes = await fetch(`http://127.0.0.1:${proxyPort}/img?path=a.png&token=${PROXY_AUTH_PLACEHOLDER_TOKEN}`)
+    // 3. 图片/资源携带会话 Cookie 或 clientToken 时替换 query 占位 token
+    const imgRes = await fetch(`http://127.0.0.1:${proxyPort}/img?path=a.png&token=${grant.clientToken}`, {
+      headers: { cookie: grant.cookieHeader },
+    })
     assert.equal(imgRes.status, 200)
     assert.equal(seenHttp[2].auth, `Bearer ${realSecret}`)
     assert.equal(seenHttp[2].url, `/img?path=a.png&token=${realSecret}`)
 
-    // 4. WebSocket Upgrade 覆写 Authorization 与 query 占位 token
+    // 4. WebSocket Upgrade 覆写 Authorization 与 query 会话 token
     const wsResp = await new Promise((resolve, reject) => {
       const sock = net.connect(proxyPort, '127.0.0.1', () => {
         sock.write(
-          `GET /api/v1/ws?token=${PROXY_AUTH_PLACEHOLDER_TOKEN}&cursor=42 HTTP/1.1\r\n` +
+          `GET /api/v1/ws?token=${grant.clientToken}&cursor=42 HTTP/1.1\r\n` +
           `Host: 127.0.0.1:${proxyPort}\r\n` +
           `Origin: http://127.0.0.1:${proxyPort}\r\n` +
-          `Authorization: Bearer ${PROXY_AUTH_PLACEHOLDER_TOKEN}\r\n` +
+          `Cookie: ${grant.cookieHeader}\r\n` +
+          `Authorization: Bearer ${grant.clientToken}\r\n` +
           `Upgrade: websocket\r\n` +
           `Connection: Upgrade\r\n\r\n`,
         )

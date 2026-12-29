@@ -1,4 +1,4 @@
-import type { TokenSource } from '../shared/types'
+import type { AttentionSnapshot, GlassPreset, RouteTabConfig, TokenSource } from '../shared/types'
 import type { DshPluginContext, TranslateFn } from './globals'
 import {
   ATTENTION_PATH,
@@ -16,6 +16,7 @@ import {
   folderName,
   formatDeliveryQuote,
   insertTextIntoDshComposer,
+  normalizeClientGlassPreset,
   readSavedRoute,
   saveRoute,
 } from './utils'
@@ -84,13 +85,15 @@ export interface ClientRuntime {
   setSharedRoute: (nextPath: string, nextKey?: string, nextCwd?: string, opts?: { userInitiated?: boolean }) => void
   notifyObservedRoute: (nextPath: string) => void
   openExternalSession: (routePath: string, key?: string, cwd?: string, opts?: { userInitiated?: boolean }) => void
-  refreshAttention: (opts?: { fresh?: boolean }) => Promise<any>
-  useAttention: (disabled?: boolean) => any
+  refreshAttention: (opts?: { fresh?: boolean }) => Promise<AttentionSnapshot | null>
+  useAttention: (disabled?: boolean) => AttentionSnapshot | null
   refreshPluginSettings: () => Promise<ClientSettingsState>
   updatePluginTokenStatus: (status: ClientTokenStatus) => void
   mutatePluginSettings: (payload: Record<string, any>) => Promise<{ ok: boolean; data?: any; error?: string }>
   usePluginSettings: (disabled?: boolean) => ClientSettingsState
-  resolveRouteLabel: (item: any, t: TranslateFn) => string
+  setPreviewGlassPreset: (preset: GlassPreset | null, ownerId?: string) => void
+  usePreviewGlassPreset: (disabled?: boolean) => GlassPreset | null
+  resolveRouteLabel: (item: Partial<RouteTabConfig> & { id: string }, t: TranslateFn) => string
   promoteToPersonaTask: (payload: any, t: TranslateFn) => Promise<{ ok: boolean; mode?: string; message: string }>
   quoteDeliveryToDsh: (delivery: any, t: TranslateFn) => Promise<{ ok: boolean; inserted?: boolean; message: string }>
 }
@@ -270,8 +273,8 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     } catch {}
   }
 
-  let attentionSnapshot: any = null
-  const attentionListeners = new Set<(snap: any) => void>()
+  let attentionSnapshot: AttentionSnapshot | null = null
+  const attentionListeners = new Set<(snap: AttentionSnapshot | null) => void>()
   let attentionReqSeq = 0
   let attentionAbort: AbortController | null = null
   const notifyAttention = () => {
@@ -305,11 +308,11 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     }
   }
 
-  function useAttention(disabled = false) {
-    const [snap, setSnap] = React.useState<any>(() => attentionSnapshot)
+  function useAttention(disabled = false): AttentionSnapshot | null {
+    const [snap, setSnap] = React.useState<AttentionSnapshot | null>(() => attentionSnapshot)
     React.useEffect(() => {
       if (disabled) return () => {}
-      const onUpdate = (next: any) => setSnap(next)
+      const onUpdate = (next: AttentionSnapshot | null) => setSnap(next)
       attentionListeners.add(onUpdate)
       if (attentionSnapshot) setSnap(attentionSnapshot)
       let timer: number | null = null
@@ -486,7 +489,48 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     return state
   }
 
-  const resolveRouteLabel = (item: any, t: TranslateFn): string => {
+  let previewGlassPreset: GlassPreset | null = null
+  let previewGlassOwner: string | null = null
+  const previewGlassListeners = new Set<(preset: GlassPreset | null) => void>()
+
+  const setPreviewGlassPreset = (preset: GlassPreset | null, ownerId?: string) => {
+    if (preset === null) {
+      if (ownerId && previewGlassOwner && previewGlassOwner !== ownerId) {
+        return
+      }
+      previewGlassOwner = null
+      if (previewGlassPreset === null) return
+      previewGlassPreset = null
+    } else {
+      const next = normalizeClientGlassPreset(preset)
+      if (ownerId) {
+        previewGlassOwner = ownerId
+      }
+      if (previewGlassPreset === next) return
+      previewGlassPreset = next
+    }
+    for (const fn of previewGlassListeners) {
+      try {
+        fn(previewGlassPreset)
+      } catch {}
+    }
+  }
+
+  const usePreviewGlassPreset = (disabled = false): GlassPreset | null => {
+    const [val, setVal] = React.useState<GlassPreset | null>(() => (disabled ? null : previewGlassPreset))
+    React.useEffect(() => {
+      if (disabled) return () => {}
+      const onUpdate = (next: GlassPreset | null) => setVal(next)
+      previewGlassListeners.add(onUpdate)
+      setVal(previewGlassPreset)
+      return () => {
+        previewGlassListeners.delete(onUpdate)
+      }
+    }, [disabled])
+    return val
+  }
+
+  const resolveRouteLabel = (item: Partial<RouteTabConfig> & { id: string }, t: TranslateFn): string => {
     const builtin = ROUTES.find((r) => r.id === item.id)
     if (builtin && builtin.labelKey && item.builtin) {
       return t(builtin.labelKey)
@@ -606,6 +650,8 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     updatePluginTokenStatus,
     mutatePluginSettings,
     usePluginSettings,
+    setPreviewGlassPreset,
+    usePreviewGlassPreset,
     resolveRouteLabel,
     promoteToPersonaTask,
     quoteDeliveryToDsh,

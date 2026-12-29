@@ -12,6 +12,7 @@ import {
   folderName,
 } from './constants'
 import { readLocalPersonaConfig, type PersonaConfig } from './config'
+import { sanitizeHttpUrl } from './security'
 import { extractErrorCode, logWarn, type LogOptions } from './logger'
 import {
   isNoiseExternalSession,
@@ -96,28 +97,38 @@ export function clearAttentionCache(): void {
   attentionCache.clear()
 }
 
-function parseTimestamp(value: unknown): number {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
+export function parseTimestamp(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value > 0 ? value : 0
   if (typeof value === 'string' && value.trim()) {
     const ms = Date.parse(value)
-    if (Number.isFinite(ms)) return ms
+    if (Number.isFinite(ms) && ms > 0) return ms
   }
   return 0
 }
 
-function clipText(value: unknown, maxLen = 200): string {
+export function clipText(value: unknown, maxLen = 200): string {
   if (typeof value !== 'string') return ''
   const compact = value.replace(/\s+/g, ' ').trim()
   if (!compact) return ''
   return compact.length > maxLen ? `${compact.slice(0, maxLen - 1)}…` : compact
 }
 
-function computeTodoProgress(todo: Record<string, unknown>): number | null {
+export function computeTodoProgress(todo: Record<string, unknown>): number | null {
   if (todo?.done_at) return 100
   const child = todo?.child_summary as { total?: unknown; done?: unknown } | undefined
   if (child && typeof child.total === 'number' && child.total > 0) {
     const done = typeof child.done === 'number' ? child.done : 0
     return Math.max(0, Math.min(100, Math.round((done / child.total) * 100)))
+  }
+  const supProgress = (todo?.supervision as { progress?: { step?: unknown; steps?: unknown } } | undefined)?.progress
+  if (
+    supProgress &&
+    typeof supProgress.steps === 'number' &&
+    supProgress.steps > 0 &&
+    typeof supProgress.step === 'number' &&
+    supProgress.step >= 0
+  ) {
+    return Math.max(0, Math.min(100, Math.round((supProgress.step / supProgress.steps) * 100)))
   }
   const stage = typeof todo?.stage === 'string' ? todo.stage.trim().toLowerCase() : ''
   if (stage && stage in STAGE_PROGRESS) {
@@ -126,7 +137,7 @@ function computeTodoProgress(todo: Record<string, unknown>): number | null {
   return null
 }
 
-function todoNeedsAttention(todo: Record<string, unknown>): { kind: string; reason: string } | null {
+export function todoNeedsAttention(todo: Record<string, unknown>): { kind: string; reason: string } | null {
   if (!todo || todo.done_at || todo.cancelled_at) return null
   const ask = todo.ask as Record<string, unknown> | undefined
   if (ask) {
@@ -138,8 +149,34 @@ function todoNeedsAttention(todo: Record<string, unknown>): { kind: string; reas
     return { kind: 'todo-review', reason: clipText(todo.notes_preview || '', 140) }
   }
   const primaryWait = (todo.primary_wait || todo.wait) as Record<string, unknown> | undefined
-  if (primaryWait && (primaryWait.owner === true || primaryWait.who === 'owner' || primaryWait.kind === 'owner' || primaryWait.kind === 'approval' || primaryWait.kind === 'decision')) {
+  if (
+    primaryWait &&
+    !primaryWait.resolved_at &&
+    primaryWait.active !== false &&
+    (primaryWait.owner === true ||
+      primaryWait.who === 'owner' ||
+      primaryWait.kind === 'owner' ||
+      primaryWait.kind === 'approval' ||
+      primaryWait.kind === 'decision')
+  ) {
     return { kind: 'todo-wait', reason: clipText(primaryWait.reason || primaryWait.summary || primaryWait.label || '', 140) }
+  }
+  const waitingKind = typeof todo.waiting_kind === 'string' ? todo.waiting_kind.trim() : ''
+  if (waitingKind === 'owner_decision' || waitingKind === 'owner_action') {
+    return {
+      kind: 'todo-wait',
+      reason: clipText(todo.waiting_on || todo.notes_preview || '', 140),
+    }
+  }
+  const supervision = todo.supervision as Record<string, unknown> | undefined
+  const supState = typeof supervision?.state === 'string' ? supervision.state.trim().toLowerCase() : ''
+  if (supState === 'needs_you' || supState === 'needs_user') {
+    const reviews = Array.isArray(supervision?.reviews) ? (supervision.reviews as Array<Record<string, unknown>>) : []
+    const lastReview = reviews.length > 0 ? reviews[reviews.length - 1] : undefined
+    return {
+      kind: 'todo-review',
+      reason: clipText(lastReview?.reason || lastReview?.note || todo.notes_preview || '', 140),
+    }
   }
   const orphaned = todo.orphaned as Record<string, unknown> | undefined
   if (orphaned || todo.start_error) {
@@ -148,7 +185,7 @@ function todoNeedsAttention(todo: Record<string, unknown>): { kind: string; reas
   return null
 }
 
-interface TodoAgentEntry {
+export interface TodoAgentEntry {
   released_at?: unknown
   dismissed_at?: unknown
   session_id?: string
@@ -157,13 +194,13 @@ interface TodoAgentEntry {
   agent?: string
 }
 
-interface SessionStatusIndex {
+export interface SessionStatusIndex {
   byRoute: Map<string, string>
   byMachineSession: Map<string, string>
   bySessionId: Map<string, string>
 }
 
-interface ResolvedTodoAgent {
+export interface ResolvedTodoAgent {
   entry: TodoAgentEntry
   sessionRoute: string
   liveStatus: string | undefined
@@ -174,7 +211,7 @@ function normalizeSessionStatus(status: unknown, archived?: boolean): string {
   return typeof status === 'string' ? status.trim().toLowerCase() : ''
 }
 
-function buildSessionStatusIndex(rawSessions: RawPersonaSession[]): SessionStatusIndex {
+export function buildSessionStatusIndex(rawSessions: RawPersonaSession[]): SessionStatusIndex {
   const byRoute = new Map<string, string>()
   const byMachineSession = new Map<string, string>()
   const bySessionId = new Map<string, string>()
@@ -223,7 +260,7 @@ function lookupAgentSessionStatus(
   return undefined
 }
 
-function hasTodoWait(todo: Record<string, unknown>): boolean {
+export function hasTodoWait(todo: Record<string, unknown>): boolean {
   for (const candidate of [todo?.primary_wait, todo?.wait]) {
     if (!candidate) continue
     if (typeof candidate === 'string' && candidate.trim()) return true
@@ -236,7 +273,7 @@ function hasTodoWait(todo: Record<string, unknown>): boolean {
   return false
 }
 
-function pickTodoRoute(
+export function pickTodoRoute(
   todo: Record<string, unknown>,
   sessionStatusIndex: SessionStatusIndex,
   tasksKernel = false,
@@ -274,7 +311,7 @@ function pickTodoRoute(
   }
 }
 
-function resolveTodoStatus({
+export function resolveTodoStatus({
   todo,
   attn,
   boundAgents,
@@ -447,7 +484,7 @@ function normalizeAttentionPayload({
         title,
         project,
         summary,
-        prUrl: typeof todo.pr_url === 'string' ? todo.pr_url : '',
+        prUrl: sanitizeHttpUrl(todo.pr_url),
         doneBy: typeof todo.done_by === 'string' ? todo.done_by : '',
         route: todoRoute,
         doneAt,
@@ -530,7 +567,7 @@ function normalizeAttentionPayload({
     tracker.ingestRawSessions(rawSessions)
   }
   let mainWorking = false
-  const engineCounts: Record<string, number> = { persona: 0, agy: 0, codex: 0, claude: 0 }
+  const engineCounts: Record<string, number> = { persona: 0, agy: 0, codex: 0 }
   for (const s of rawSessions) {
     if (!s || !s.session_id || s.archived === true) continue
     const rawTitle = typeof s.title === 'string' ? s.title.trim() : ''
@@ -683,7 +720,7 @@ export async function getAttentionSnapshot(
         onlineMachines: 0,
         totalMachines: 0,
         detectedEngines: [],
-        activeEngines: { persona: 0, agy: 0, codex: 0, claude: 0 },
+        activeEngines: { persona: 0, agy: 0, codex: 0 },
         mainWorking: false,
         baseUrl: cfg.baseUrl,
         error: 'remote-upstream-blocked',
@@ -714,7 +751,7 @@ export async function getAttentionSnapshot(
         onlineMachines: 0,
         totalMachines: 0,
         detectedEngines: [],
-        activeEngines: { persona: 0, agy: 0, codex: 0, claude: 0 },
+        activeEngines: { persona: 0, agy: 0, codex: 0 },
         mainWorking: false,
         baseUrl: cfg.baseUrl,
         error: 'unauthenticated',
@@ -783,7 +820,7 @@ export async function getAttentionSnapshot(
         onlineMachines: 0,
         totalMachines: 0,
         detectedEngines: [],
-        activeEngines: { persona: 0, agy: 0, codex: 0, claude: 0 },
+        activeEngines: { persona: 0, agy: 0, codex: 0 },
         mainWorking: false,
         baseUrl: cfg.baseUrl,
         error: errorCode,

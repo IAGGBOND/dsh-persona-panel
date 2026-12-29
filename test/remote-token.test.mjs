@@ -110,7 +110,12 @@ test('credential route and settings expose only status, enforce write checks and
       [internal, { host: 'localhost:1', origin: 'http://localhost:65535' }, 200],
       [internal, { host: '[::1]', origin: 'https://localhost' }, 200],
       [internal, { host: '127.0.0.1', origin: 'dsh://desktop' }, 200],
+      [internal, { host: '127.0.0.1:52619', origin: 'dsh-app://app' }, 200],
+      [internal, { host: '127.0.0.1:52619', referer: 'dsh-app://app/' }, 200],
+      [internal, { host: '127.0.0.1:52619', referer: 'dsh-app://app/index.html' }, 200],
+      [internal, { host: 'localhost', origin: 'electron://app' }, 200],
       [internal, { host: 'localhost', origin: 'app://desktop' }, 200],
+      [internal, { host: '127.0.0.1:52619', referer: 'file:///Users/test/evil.html' }, 403],
       [internal, { host: 'evil.example:54321' }, 403],
       [internal, { host: '127.0.0.1:99999' }, 403],
       [internal, { host: '[::1]:0' }, 403],
@@ -153,6 +158,8 @@ test('credential route and settings expose only status, enforce write checks and
     await getSettings({ origin: 'http://dsh.internal:51363' })
     await getSettings({ referer: 'http://localhost:51363/settings?local=1', 'sec-fetch-site': 'same-site' })
     await getSettings({ ...crossSite, origin: 'dsh://desktop' })
+    await getSettings({ ...crossSite, origin: 'dsh-app://app' })
+    await getSettings({ referer: 'dsh-app://app/', host: '127.0.0.1:51363' })
     await getSettings({ referer: 'app://desktop/settings', 'sec-fetch-site': 'same-site' })
     await getSettings({ ...crossSite, origin: 'http://dsh.internal', referer: 'https://evil.example/' })
 
@@ -176,13 +183,39 @@ test('credential route and settings expose only status, enforce write checks and
     const origin = `http://${requestHost}:3000`
     assert.deepEqual(await call(TOKEN_PATH, 'PUT', body, 200, { host: `${host}:3000`, origin }, origin),
       { ok: true, tokenConfigured: true, tokenSource: 'file' })
-    assert.equal(await readFile(file, 'utf8'), 'file-secret')
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+      version: 1,
+      token: 'file-secret',
+      origin: 'loopback',
+    })
   }
   await check('file')
+  // Local loopback-bound file token must NOT leak to a remote upstream
+  const remoteUnbound = await readLocalPersonaConfig({ settings: { personaUrl: 'https://hub.example.org', allowRemote: true } })
+  assert.equal(remoteUnbound.baseUrl, 'https://hub.example.org')
+  assert.equal(remoteUnbound.token, null)
+  assert.equal(remoteUnbound.tokenSource, 'none')
+
+  // Saving token bound to https://hub.example.org matches that exact origin only
+  assert.deepEqual(
+    await call(TOKEN_PATH, 'PUT', { token: ' file-secret ', personaUrl: 'https://hub.example.org' }),
+    { ok: true, tokenConfigured: true, tokenSource: 'file' },
+  )
   const remote = await readLocalPersonaConfig({ settings: { personaUrl: 'https://hub.example.org', allowRemote: true } })
   assert.equal(remote.baseUrl, 'https://hub.example.org')
   assert.equal(remote.token, 'file-secret')
   assert.equal(remote.tokenSource, 'file')
+
+  // Switching to a different remote origin must NOT reuse hub.example.org's token
+  const otherRemote = await readLocalPersonaConfig({ settings: { personaUrl: 'https://hub-two.example.org', allowRemote: true } })
+  assert.equal(otherRemote.token, null)
+  assert.equal(otherRemote.tokenSource, 'none')
+
+  // Non-HTTPS remote URLs are rejected on token write and never receive tokens
+  assert.equal(
+    (await call(TOKEN_PATH, 'PUT', { token: 'file-secret', personaUrl: 'http://hub.example.org' }, 400)).error,
+    'remote-https-required',
+  )
   if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600)
   if (process.platform !== 'win32') await chmod(file, 0o644)
   await call(TOKEN_PATH, 'POST', { token: 'rotated-secret' })
@@ -203,7 +236,7 @@ test('credential route and settings expose only status, enforce write checks and
       Object.defineProperty(process, 'platform', platform)
     }
     assert.equal(chmodMock.mock.callCount(), 0)
-    assert.equal(await readFile(file, 'utf8'), 'windows-secret')
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).token, 'windows-secret')
   })
   for (const code of ['ENOSYS', 'EOPNOTSUPP']) {
     await t.test(`${code} from FileHandle.chmod permits saving`, { skip: process.platform === 'win32' }, async (t) => {
@@ -212,7 +245,7 @@ test('credential route and settings expose only status, enforce write checks and
       })
       await call(TOKEN_PATH, 'PUT', { token: 'fallback-secret' })
       assert.equal(chmodMock.mock.callCount(), 1)
-      assert.equal(await readFile(file, 'utf8'), 'fallback-secret')
+      assert.equal(JSON.parse(await readFile(file, 'utf8')).token, 'fallback-secret')
       assert.equal((await stat(file)).mode & 0o777, 0o600)
     })
   }
@@ -235,7 +268,7 @@ test('credential route and settings expose only status, enforce write checks and
       level: 'warn', scope: 'dsh-persona-panel', stage: 'route.token',
       message: 'Failed to write Persona credential', code: 'EACCES',
     })
-    assert.equal(await readFile(file, 'utf8'), 'rotated-secret')
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).token, 'rotated-secret')
     assert.equal((await readdir(dir)).some(name => name.endsWith('.tmp')), false)
   })
   for (const suffix of ['', '.deadbeef.tmp']) {
@@ -251,7 +284,7 @@ test('credential route and settings expose only status, enforce write checks and
     await check('env')
     await call(TOKEN_PATH, 'PUT', body, 409)
     await call(TOKEN_PATH, 'PUT', { token: '' }, 409)
-    assert.equal(await readFile(file, 'utf8'), 'rotated-secret')
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).token, 'rotated-secret')
     delete process.env[key]
   }
   await mkdir(path.dirname(hub), { recursive: true })

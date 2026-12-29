@@ -85,6 +85,9 @@ export function isSessionStaleForArchive(
   if (item.archived === true) return false
   const rawTitle = typeof item.title === 'string' ? item.title.trim() : ''
   if (item.assistant === true && rawTitle === 'Persona') return false
+  if (isInternalAssistantSession(item as RawPersonaSession) || isSubagentSession(item as RawPersonaSession)) return false
+  if ('internalAssistant' in item && item.internalAssistant === true) return false
+  if ('isSubagent' in item && item.isSubagent === true) return false
   const status = typeof item.status === 'string' ? item.status.trim().toLowerCase() : ''
   if (status === 'working' || status === 'waiting') return false
 

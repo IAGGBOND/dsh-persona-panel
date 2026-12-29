@@ -101,7 +101,7 @@ test('v0.22.0-beta.1 attention snapshot and promote route use /tasks/:id when Hu
 })
 
 test('v0.22.0-beta.1 glass theme protects sticky status bars and turn-capsule from L0 transparency ghosting across all presets', () => {
-  for (const preset of ['smoky', 'clear', 'solid']) {
+  for (const preset of ['smoky', 'clear', 'solid', 'midnight', 'obsidian']) {
     const css = buildGlassThemeInject(preset)
     const tokens = GLASS_THEME_PRESETS[preset]
 
@@ -110,13 +110,15 @@ test('v0.22.0-beta.1 glass theme protects sticky status bars and turn-capsule fr
     assert.ok(css.includes('.bg-canvas:not(.sticky)'), `${preset}: L0 should exclude .sticky from .bg-canvas`)
     assert.ok(css.includes('.bg-page\\\\/95:not(.sticky)') || css.includes('.bg-page\\/95:not(.sticky)'), `${preset}: L0 should exclude .sticky from .bg-page/95`)
 
-    // L2 covers sticky bg-page/bg-canvas bars and live TurnStatusCapsule using preset l2Bg/l2Blur
+    // L2 covers sticky bg-page/bg-canvas bars and live TurnStatusCapsule using unified CSS variables backed by preset l2Bg/l2Blur
     assert.ok(css.includes('.sticky:is(.bg-page, .bg-canvas,'), `${preset}: L2 should style sticky bg-page/bg-canvas bars`)
     assert.ok(css.includes('.turn-capsule:not([data-surface="plain"])'), `${preset}: L2 should style non-plain .turn-capsule`)
     assert.ok(css.includes('.turn-capsule.sticky'), `${preset}: L2 should style sticky .turn-capsule`)
-    assert.ok(css.includes(`color-mix(in srgb, var(--status-working) 10%, ${tokens.l2Bg})`), `${preset}: warm glow capsule should mix with preset l2Bg`)
-    assert.ok(css.includes(`background-color: ${tokens.l2Bg} !important;`), `${preset}: should emit preset l2Bg`)
-    assert.ok(css.includes(`backdrop-filter: ${tokens.l2Blur} !important;`), `${preset}: should emit preset l2Blur`)
+    assert.ok(css.includes(`--dsh-l2-bg: ${tokens.l2Bg} !important;`), `${preset}: should declare --dsh-l2-bg token`)
+    assert.ok(css.includes(`--dsh-l2-blur: ${tokens.l2Blur} !important;`), `${preset}: should declare --dsh-l2-blur token`)
+    assert.ok(css.includes(`color-mix(in srgb, var(--status-working) 10%, var(--dsh-l2-bg, ${tokens.l2Bg}))`), `${preset}: warm glow capsule should mix with --dsh-l2-bg`)
+    assert.ok(css.includes(`background-color: var(--dsh-l2-bg, ${tokens.l2Bg}) !important;`), `${preset}: should emit unified var(--dsh-l2-bg)`)
+    assert.ok(css.includes(`backdrop-filter: var(--dsh-l2-blur, ${tokens.l2Blur}) !important;`), `${preset}: should emit unified var(--dsh-l2-blur)`)
 
     // Anti-double-blur drops nested backdrop-filter inside header, .sticky, and [data-chat-dock]
     assert.ok(

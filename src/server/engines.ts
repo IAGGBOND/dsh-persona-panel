@@ -49,13 +49,6 @@ export const BUILTIN_ENGINES: readonly EngineAdapterDef[] = Object.freeze([
     builtin: true,
   }),
   Object.freeze({
-    id: 'claude',
-    label: 'Claude',
-    color: '#f97316',
-    matchPatterns: ['claude*'],
-    builtin: true,
-  }),
-  Object.freeze({
     id: 'pi',
     label: 'Pi',
     color: '#34d399',
@@ -106,7 +99,8 @@ export const BUILTIN_ENGINES: readonly EngineAdapterDef[] = Object.freeze([
   }),
 ])
 
-export const LEGACY_SOURCE_IDS = Object.freeze(['dsh', 'agy', 'codex', 'claude', 'persona'] as const)
+export const LEGACY_SOURCE_IDS = Object.freeze(['dsh', 'agy', 'codex', 'persona'] as const)
+const REMOVED_ENGINE_RE = /^claude(?:[-_].*)?$/i
 
 export interface EngineRegistryOptions {
   onChange?: () => void
@@ -404,6 +398,7 @@ export function createEngineRegistry(options: EngineRegistryOptions = {}): Engin
       ?.trim().toLowerCase()
 
     if (rawAgent) {
+      if (REMOVED_ENGINE_RE.test(rawAgent)) return null
       // 1. Custom engines first (higher priority than built-ins)
       for (const engine of customMap.values()) {
         if (erasedIds.has(engine.id)) continue

@@ -210,7 +210,6 @@ export async function buildCrossEngineAnalytics(
         dshTokens: 0,
         agyTokens: 0,
         codexTokens: 0,
-        claudeTokens: 0,
         personaTokens: 0,
         tokensBySource: {},
         totalTokens: 0,
@@ -250,6 +249,7 @@ export async function buildCrossEngineAnalytics(
     const ts = Number(rec?.ts) || 0
     if (cutoffMs > 0 && ts < cutoffMs) continue
     const rawSrc = typeof rec?.source === 'string' ? rec.source.trim().toLowerCase() : ''
+    if (rawSrc === 'claude' || rawSrc.startsWith('claude-') || rawSrc.startsWith('claude_')) continue
     const src = (rawSrc && rawSrc !== 'other' ? normalizeDynamicEngineId(rawSrc) : null) || 'persona'
     const srcBucket = ensureSource(src)
     const model = typeof rec?.model === 'string' && rec.model.trim() ? rec.model.trim() : resolveEngineMeta(src).label
@@ -299,7 +299,6 @@ export async function buildCrossEngineAnalytics(
       if (src === 'dsh') day.dshTokens += deltaTokens
       else if (src === 'agy') day.agyTokens += deltaTokens
       else if (src === 'codex') day.codexTokens += deltaTokens
-      else if (src === 'claude') day.claudeTokens += deltaTokens
       else if (src === 'persona') day.personaTokens += deltaTokens
     }
 

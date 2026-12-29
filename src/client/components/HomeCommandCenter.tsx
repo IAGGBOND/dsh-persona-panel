@@ -1,37 +1,29 @@
+import type { GlassPreset } from '../../shared/types'
 import { HubTools } from './HubTools'
+import { HomeDocsCard } from './HomeDocsCard'
+import { HomeQuotasCard } from './HomeQuotasCard'
+import { HomeTodosCard } from './HomeTodosCard'
 import type { TranslateFn } from '../globals'
 import type { ClientRuntime } from '../runtime'
+import { useHasActiveTodoUndo } from '../todo-controller'
 import {
-  ANALYTICS_PATH,
-  ANALYTICS_ROUTE,
-  BUILTIN_ENGINE_META,
-  CLAUDE_QUOTA_REFRESH_PATH,
   DEFAULT_CLIENT_SETTINGS,
-  DEFAULT_HOME_SECTIONS,
   HOME_DELIVERIES_DEFAULT_LIMIT,
   HOME_TASKS_DEFAULT_LIMIT,
-  PANEL_ID,
-  PROMOTE_PATH,
   QUOTA_PROVIDERS_PATH,
+  QUOTA_REFRESH_PATH,
   QUOTAS_PATH,
   QUOTAS_REFRESH_INTERVAL_MS,
 } from '../constants'
 import {
-  formatClockTime,
-  formatCodexWindowLabel,
-  formatCurrencyAmount,
-  formatDeliveryQuote,
-  formatQuotaResetDetail,
-  formatQuotaUnavailableReason,
+  buildDocsRoute,
   formatRelative,
   formatSourceLabel,
-  formatTokens,
   getGreetingKey,
-  getQuotaTone,
-  groupAntigravityWindows,
+  normalizeClientGlassPreset,
+  normalizeHomeSections,
   resolveEngineStyle,
 } from '../utils'
-import { QuotaRefreshIcon } from '../markdown'
 import { AnalyticsDashboard } from './AnalyticsDashboard'
 import { PluginSettingsModal } from './PluginSettingsModal'
 
@@ -48,6 +40,8 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
     nav,
     useAttention,
     usePluginSettings,
+    usePreviewGlassPreset,
+    setPreviewGlassPreset,
     refreshPluginSettings,
     updatePluginTokenStatus,
     mutatePluginSettings,
@@ -57,7 +51,10 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
   } = runtime
   const isPreview = Boolean(preview)
   const liveAttention = useAttention(isPreview)
+  const hasActiveTodoUndo = useHasActiveTodoUndo(isPreview)
   const pluginSettingsState = usePluginSettings(isPreview)
+  const livePreviewGlass = usePreviewGlassPreset(isPreview)
+  const [localPreviewGlass, setLocalPreviewGlass] = React.useState<GlassPreset | null>(null)
   const effectiveSettingsState = preview?.settings || preview?.engines
     ? {
         ...pluginSettingsState,
@@ -66,7 +63,11 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
       }
     : pluginSettingsState
   const effectiveSettings = effectiveSettingsState.settings || DEFAULT_CLIENT_SETTINGS
+  const activeGlassPreset = normalizeClientGlassPreset(
+    (isPreview ? localPreviewGlass : livePreviewGlass) || effectiveSettings.glassPreset,
+  )
   const [settingsOpen, setSettingsOpen] = React.useState(Boolean(preview?.settingsOpen))
+  const [hubToolsOpen, setHubToolsOpen] = React.useState(Boolean(preview?.hubToolsOpen))
   const [telemetryOpen, setTelemetryOpen] = React.useState(false)
   const [tasksExpanded, setTasksExpanded] = React.useState(false)
   const [deliveriesExpanded, setDeliveriesExpanded] = React.useState(false)
@@ -75,8 +76,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
   const [feedback, setFeedback] = React.useState('')
   const [quotas, setQuotas] = React.useState<any>(null)
   const [quotasLoading, setQuotasLoading] = React.useState(false)
-  const [claudeRefreshing, setClaudeRefreshing] = React.useState(false)
-  const [claudeNotice, setClaudeNotice] = React.useState<{ tone: 'info' | 'warn' | 'error'; text: string } | null>(null)
+  const [refreshingProviders, setRefreshingProviders] = React.useState<Record<string, boolean>>({})
   const [quotaManageOpen, setQuotaManageOpen] = React.useState(Boolean(preview?.manageOpen))
   const [quotaAddFormOpen, setQuotaAddFormOpen] = React.useState(Boolean(preview?.addFormOpen))
   const [quotaMutating, setQuotaMutating] = React.useState(false)
@@ -92,9 +92,9 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
   })
   const [nowTick, setNowTick] = React.useState(() => Date.now())
   const feedbackTimerRef = React.useRef<number | null>(null)
-  const claudeNoticeTimerRef = React.useRef<number | null>(null)
   const mountedRef = React.useRef(true)
   const quotasReqSeqRef = React.useRef(0)
+  const providerReqSeqRef = React.useRef<Record<string, number>>({})
 
   React.useEffect(() => {
     mountedRef.current = true
@@ -104,27 +104,181 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
         window.clearTimeout(feedbackTimerRef.current)
         feedbackTimerRef.current = null
       }
-      if (claudeNoticeTimerRef.current !== null) {
-        window.clearTimeout(claudeNoticeTimerRef.current)
-        claudeNoticeTimerRef.current = null
-      }
     }
   }, [])
 
-  const loadQuotas = React.useCallback(async (fresh = false) => {
+  const mergeIncomingQuotasSnapshot = React.useCallback((prev: any, incoming: any) => {
+    if (!prev || !Array.isArray(prev.providers) || !Array.isArray(incoming?.providers)) {
+      return incoming
+    }
+    const prevById = new Map<string, any>()
+    for (const item of prev.providers) {
+      const id = String(item?.id || item?.provider || '')
+      if (id) prevById.set(id, item)
+    }
+    let maxUpdatedAt = Number(incoming?.generatedAt) || 0
+    const mergedProviders = incoming.providers.map((inc: any) => {
+      const id = String(inc?.id || inc?.provider || '')
+      const prevItem = id ? prevById.get(id) : null
+      if (!prevItem) return inc
+      if (!inc?.available && inc?.reason === 'pending' && (prevItem.available || prevItem.reason !== 'pending')) {
+        const ts = Number(prevItem.updatedAt) || 0
+        if (ts > maxUpdatedAt) maxUpdatedAt = ts
+        return prevItem
+      }
+      if (prevItem.available && !inc?.available && !inc?.erased) {
+        const ts = Number(prevItem.updatedAt) || 0
+        if (ts > maxUpdatedAt) maxUpdatedAt = ts
+        return {
+          ...prevItem,
+          cached: true,
+          stale: true,
+          refreshing: Boolean(inc?.refreshing),
+          lastError: (typeof inc?.reason === 'string' && inc.reason) || prevItem.lastError || 'unavailable',
+        }
+      }
+      const prevTs = Number(prevItem.updatedAt) || 0
+      const incTs = Number(inc?.updatedAt) || 0
+      if (prevTs > incTs) {
+        if (prevTs > maxUpdatedAt) maxUpdatedAt = prevTs
+        return prevItem
+      }
+      if (prevItem.stale && !inc?.stale && prevTs > 0 && prevTs >= incTs) {
+        return {
+          ...inc,
+          stale: true,
+          ...(prevItem.lastError ? { lastError: prevItem.lastError } : {}),
+        }
+      }
+      if (incTs > maxUpdatedAt) maxUpdatedAt = incTs
+      return inc
+    })
+    const byId = new Map<string, any>(mergedProviders.map((p: any) => [String(p?.id || p?.provider || ''), p]))
+    return {
+      ...incoming,
+      providers: mergedProviders,
+      ...(byId.has('dsh') ? { dsh: byId.get('dsh') } : {}),
+      ...(byId.has('codex') ? { codex: byId.get('codex') } : {}),
+      ...(byId.has('antigravity') ? { antigravity: byId.get('antigravity') } : {}),
+      generatedAt: maxUpdatedAt || incoming.generatedAt,
+      anyAvailable: mergedProviders.some((p: any) => Boolean(p?.available)),
+    }
+  }, [])
+
+  const patchSingleProviderQuota = React.useCallback((providerId: string, nextItem: any) => {
+    if (!providerId || !nextItem || typeof nextItem !== 'object') return
+    setQuotas((prev: any) => {
+      const prevProviders = Array.isArray(prev?.providers) ? prev.providers : []
+      let replaced = false
+      const nextProviders = prevProviders.map((item: any) => {
+        if ((item?.id || item?.provider) === providerId) {
+          replaced = true
+          if (item?.available && !nextItem?.available && !nextItem?.erased) {
+            return {
+              ...item,
+              cached: true,
+              stale: true,
+              refreshing: false,
+              lastError: (typeof nextItem?.reason === 'string' && nextItem.reason) || item.lastError || 'unavailable',
+            }
+          }
+          const prevTs = Number(item?.updatedAt) || 0
+          const nextTs = Number(nextItem?.updatedAt) || 0
+          if (prevTs > 0 && nextTs > 0 && nextTs < prevTs) {
+            return { ...item, refreshing: false }
+          }
+          const merged = { ...item, ...nextItem, refreshing: false }
+          if (!nextItem.stale && !nextItem.lastError) {
+            delete merged.lastError
+          }
+          return merged
+        }
+        return item
+      })
+      if (!replaced) {
+        nextProviders.push({ ...nextItem, refreshing: false })
+      }
+      const matched = nextProviders.find((item: any) => (item?.id || item?.provider) === providerId) || { ...nextItem, refreshing: false }
+      const nextTopLevel: Record<string, any> = {}
+      if (providerId === 'dsh' || providerId === 'codex' || providerId === 'antigravity') {
+        nextTopLevel[providerId] = matched
+      }
+      const nextUpdatedAt = typeof matched.updatedAt === 'number' && Number.isFinite(matched.updatedAt)
+        ? matched.updatedAt
+        : Date.now()
+      return {
+        ...(prev || { ok: true, hideUnavailable: false, erasedIds: [] }),
+        ...nextTopLevel,
+        providers: nextProviders,
+        generatedAt: Math.max(Number(prev?.generatedAt) || 0, nextUpdatedAt),
+        anyAvailable: nextProviders.some((p: any) => Boolean(p?.available)),
+      }
+    })
+  }, [])
+
+  const refreshSingleProvider = React.useCallback(async (providerId: string) => {
+    if (isPreview || !providerId) return
+    const seq = (providerReqSeqRef.current[providerId] || 0) + 1
+    providerReqSeqRef.current[providerId] = seq
+    setRefreshingProviders((prev) => ({ ...prev, [providerId]: true }))
+    try {
+      const res = await fetch(QUOTA_REFRESH_PATH, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ provider: providerId }),
+      })
+      if (!res.ok) return
+      const body = await res.json().catch(() => null)
+      if (!mountedRef.current || providerReqSeqRef.current[providerId] !== seq) return
+      if (body && body.ok === true && body.quota && typeof body.quota === 'object') {
+        patchSingleProviderQuota(providerId, body.quota)
+        setNowTick(Date.now())
+      }
+    } catch {
+      // Gracefully ignore when single provider refresh fails; backend preserves previous cache
+    } finally {
+      if (mountedRef.current && providerReqSeqRef.current[providerId] === seq) {
+        setRefreshingProviders((prev) => {
+          if (!prev[providerId]) return prev
+          const next = { ...prev }
+          delete next[providerId]
+          return next
+        })
+      }
+    }
+  }, [isPreview, patchSingleProviderQuota])
+
+  const refreshAllProviders = React.useCallback((providerIds: string[]) => {
+    if (isPreview) return
+    for (const id of providerIds) {
+      if (id) void refreshSingleProvider(id)
+    }
+  }, [isPreview, refreshSingleProvider])
+
+  const loadQuotas = React.useCallback(async (triggerRefresh = true) => {
     if (isPreview) return
     const seq = ++quotasReqSeqRef.current
     setQuotasLoading(true)
     try {
-      const res = await fetch(fresh ? `${QUOTAS_PATH}?fresh=1` : QUOTAS_PATH, {
+      // 1. Instant cached snapshot render (no blocking wait for slow providers)
+      const res = await fetch(QUOTAS_PATH, {
         credentials: 'same-origin',
         cache: 'no-store',
       })
       if (!res.ok) return
       const body = await res.json()
-      if (mountedRef.current && seq === quotasReqSeqRef.current && body && body.ok === true) {
-        setQuotas(body)
+      if (!mountedRef.current || seq !== quotasReqSeqRef.current) return
+      if (body && body.ok === true) {
+        setQuotas((prev: any) => mergeIncomingQuotasSnapshot(prev, body))
         setNowTick(Date.now())
+        if (triggerRefresh) {
+          const ids = Array.isArray(body.providers)
+            ? body.providers.map((p: any) => String(p?.id || p?.provider || '')).filter(Boolean)
+            : ['antigravity', 'codex', 'dsh']
+          refreshAllProviders(ids)
+        }
       }
     } catch {
       // Gracefully ignore when quota endpoint is unavailable
@@ -133,16 +287,16 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
         setQuotasLoading(false)
       }
     }
-  }, [isPreview])
+  }, [isPreview, mergeIncomingQuotasSnapshot, refreshAllProviders])
 
-  // Mount-immediate fetch + configurable silent refresh + 30s countdown tick
+  // Mount-immediate snapshot + independent per-provider refresh + visibility return refresh + periodic silent refresh
   const quotasIntervalMs = Math.max(15_000, Math.min(3_600_000, Number(effectiveSettings.quotasRefreshIntervalMs) || QUOTAS_REFRESH_INTERVAL_MS))
   React.useEffect(() => {
     if (isPreview) return () => {}
-    void loadQuotas(false)
+    void loadQuotas(true)
     const pollTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      void loadQuotas(false)
+      void loadQuotas(true)
     }, quotasIntervalMs)
     const tickTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
@@ -151,6 +305,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
     const onVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') {
         setNowTick(Date.now())
+        void loadQuotas(true)
       }
     }
     if (typeof document !== 'undefined') {
@@ -180,7 +335,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
         needsYou: [{ id: 'preview-1', kind: 'interaction', title: 'Approve PR merge', summary: 'dsh-persona-panel', route: '/inbox', updatedAt: Date.now() }],
         activeTasks: [{ id: 'preview-t1', title: 'v0.12.0 Home Quota Cards', project: 'dsh-persona-panel', status: 'working', stage: 'develop', progress: 65, source: 'persona', route: '/todos', updatedAt: Date.now() }],
         recentDeliveries: [{ id: 'preview-d1', title: 'v0.11.1 Native Command Home', summary: 'Glass home & Electron CSP', route: '/todos', doneAt: Date.now() }],
-        health: { online: true, proxyOnline: true, latencyMs: 14, onlineMachines: 1, totalMachines: 1, activeEngines: { persona: 1, agy: 1, codex: 0, claude: 0 } },
+        health: { online: true, proxyOnline: true, latencyMs: 14, onlineMachines: 1, totalMachines: 1, activeEngines: { persona: 1, agy: 1, codex: 0 } },
       })
     : liveAttention
 
@@ -289,154 +444,6 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
     }
   }
 
-  const renderQuotaWindowRow = (key: string, label: string, remainingPercent: unknown, resetsAt: unknown) => {
-    const pct = Math.max(0, Math.min(100, Number.isFinite(Number(remainingPercent)) ? Number(remainingPercent) : 0))
-    const tone = getQuotaTone(pct)
-    const exhausted = tone === 'exhausted'
-    const resetDetail = formatQuotaResetDetail(resetsAt, t, { now: nowTick, exhausted })
-    const barWidth = exhausted ? 0 : (tone === 'low' ? Math.max(4, pct) : pct)
-    return h(
-      'div',
-      { key, className: 'dsh-home-quota-win', 'data-tone': tone },
-      h(
-        'div',
-        { className: 'dsh-home-quota-win-head' },
-        h(
-          'span',
-          { className: 'dsh-home-quota-win-label' },
-          h('span', null, label),
-          exhausted &&
-            h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
-          tone === 'low' &&
-            h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'low' }, t('home.quotaLow')),
-        ),
-        h(
-          'span',
-          { className: 'dsh-home-quota-win-meta' },
-          resetDetail && h('span', { className: 'dsh-home-quota-reset' }, resetDetail),
-          h('span', { className: 'dsh-home-quota-pct' }, t('home.quotaRemaining').replace('{percent}', String(pct))),
-        ),
-      ),
-      h(
-        'div',
-        {
-          className: 'dsh-home-quota-bar',
-          'data-tone': tone,
-          'data-low': pct <= 20 ? 'true' : 'false',
-          'data-exhausted': exhausted ? 'true' : 'false',
-        },
-        h('span', { style: { width: `${barWidth}%` } }),
-      ),
-    )
-  }
-
-  const worstWindowsTone = (windows: any[]) => {
-    let worst = 'normal'
-    for (const win of Array.isArray(windows) ? windows : []) {
-      const tone = getQuotaTone(win?.remainingPercent)
-      if (tone === 'exhausted') return 'exhausted'
-      if (tone === 'low') worst = 'low'
-    }
-    return worst
-  }
-
-  const showClaudeNotice = React.useCallback((tone: 'info' | 'warn' | 'error', text: string) => {
-    if (!mountedRef.current) return
-    setClaudeNotice({ tone, text })
-    if (claudeNoticeTimerRef.current !== null) window.clearTimeout(claudeNoticeTimerRef.current)
-    claudeNoticeTimerRef.current = window.setTimeout(() => {
-      claudeNoticeTimerRef.current = null
-      if (mountedRef.current) setClaudeNotice(null)
-    }, 5000)
-  }, [])
-
-  const handleRefreshClaudeQuota = React.useCallback(async () => {
-    if (isPreview || claudeRefreshing) return
-    setClaudeRefreshing(true)
-    setClaudeNotice(null)
-    try {
-      const res = await fetch(CLAUDE_QUOTA_REFRESH_PATH, {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: { 'content-type': 'application/json' },
-        body: '{}',
-      })
-      const body = await res.json().catch(() => null)
-      if (!mountedRef.current) return
-
-      const nextClaude = body?.quota && typeof body.quota === 'object' ? body.quota : null
-      if (nextClaude && nextClaude.available) {
-        const updatedAt = typeof body?.updatedAt === 'number'
-          ? body.updatedAt
-          : (typeof nextClaude.updatedAt === 'number' ? nextClaude.updatedAt : Date.now())
-        const patchedClaude = {
-          id: 'claude',
-          provider: 'claude',
-          label: t('home.quotaClaude'),
-          accentColor: '#f97316',
-          builtin: true,
-          kind: 'windows',
-          ...nextClaude,
-          updatedAt,
-        }
-        setQuotas((prev: any) => {
-          if (!prev || typeof prev !== 'object') {
-            return {
-              ok: true,
-              generatedAt: Date.now(),
-              anyAvailable: true,
-              claude: patchedClaude,
-              providers: [patchedClaude],
-            }
-          }
-          const prevProviders = Array.isArray(prev.providers) ? prev.providers : []
-          let replaced = false
-          const nextProviders = prevProviders.map((item: any) => {
-            if ((item?.id || item?.provider) === 'claude') {
-              replaced = true
-              return { ...item, ...patchedClaude }
-            }
-            return item
-          })
-          if (!replaced && prevProviders.length > 0) {
-            nextProviders.push(patchedClaude)
-          }
-          return {
-            ...prev,
-            claude: { ...(prev.claude || {}), ...patchedClaude },
-            ...(Array.isArray(prev.providers) ? { providers: nextProviders } : {}),
-            anyAvailable: true,
-          }
-        })
-        setNowTick(Date.now())
-      }
-
-      if (typeof body?.cooldownRemainingSec === 'number' && body.cooldownRemainingSec > 0) {
-        showClaudeNotice(
-          'info',
-          t('home.quotaClaudeCooldown').replace('{sec}', String(body.cooldownRemainingSec)),
-        )
-        return
-      }
-
-      if (!res.ok || body?.ok === false) {
-        const reason = typeof body?.reason === 'string' ? body.reason : ''
-        if (reason === 'timeout') {
-          showClaudeNotice('warn', t('home.quotaTimeout'))
-        } else if (reason === 'bad-response') {
-          showClaudeNotice('error', t('home.quotaClaudeBadResponse'))
-        } else {
-          showClaudeNotice('warn', t('home.quotaClaudeRefreshFailed'))
-        }
-      }
-    } catch {
-      showClaudeNotice('warn', t('home.quotaClaudeRefreshFailed'))
-    } finally {
-      if (mountedRef.current) setClaudeRefreshing(false)
-    }
-  }, [claudeRefreshing, isPreview, showClaudeNotice, t])
-
   const mutateQuotaProviders = React.useCallback(async (payload: any) => {
     if (isPreview || quotaMutating) return { ok: false }
     setQuotaMutating(true)
@@ -507,614 +514,54 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
     }
   }
 
-  const renderQuotaCards = () => {
-    const initialLoading = !effectiveQuotas && quotasLoading
-    const builtinMeta: Record<string, any> = {
-      antigravity: { id: 'antigravity', label: t('home.quotaAntigravity'), accentColor: '#5eead4', builtin: true, kind: 'windows' },
-      codex: { id: 'codex', label: t('home.quotaCodex'), accentColor: '#a78bfa', builtin: true, kind: 'windows' },
-      claude: { id: 'claude', label: t('home.quotaClaude'), accentColor: '#f97316', builtin: true, kind: 'windows' },
-      dsh: { id: 'dsh', label: t('home.quotaDsh'), accentColor: '#60a5fa', builtin: true, kind: 'money' },
-    }
-
-    const rawProviders = Array.isArray(effectiveQuotas?.providers)
-      ? effectiveQuotas.providers
-      : [
-          { ...builtinMeta.antigravity, ...(effectiveQuotas?.antigravity || { available: false, provider: 'antigravity' }) },
-          { ...builtinMeta.codex, ...(effectiveQuotas?.codex || { available: false, provider: 'codex' }) },
-          ...(effectiveQuotas?.claude ? [{ ...builtinMeta.claude, ...effectiveQuotas.claude }] : []),
-          { ...builtinMeta.dsh, ...(effectiveQuotas?.dsh || { available: false, provider: 'dsh' }) },
-        ]
-
-    const hideUnavailable = effectiveQuotas?.hideUnavailable === true
-    const erasedIds = Array.isArray(effectiveQuotas?.erasedIds) ? effectiveQuotas.erasedIds : []
-    const erasedBuiltins = ['antigravity', 'codex', 'claude', 'dsh']
-      .filter((id) => erasedIds.includes(id))
-      .map((id) => builtinMeta[id])
-
-    let hiddenUnconfiguredCount = 0
-    const visibleProviders = initialLoading
-      ? rawProviders
-      : rawProviders.filter((item: any) => {
-          const isUnconfigured = !item?.available && (item?.reason === 'not-installed' || item?.reason === 'not-configured')
-          if (hideUnavailable && isUnconfigured) {
-            hiddenUnconfiguredCount += 1
-            return false
-          }
-          return true
-        })
-
-    const computeItemTone = (item: any) => {
-      if (!item?.available) return 'normal'
-      if (Array.isArray(item.windows) && item.windows.length > 0) {
-        return worstWindowsTone(item.windows)
-      }
-      if (item.kind === 'money' && typeof item.total === 'number') {
-        return item.total <= 0 ? 'exhausted' : (item.total < 5 ? 'low' : 'normal')
-      }
-      if (item.kind === 'percent' && typeof item.remainingPercent === 'number') {
-        return getQuotaTone(item.remainingPercent)
-      }
-      return 'normal'
-    }
-
-    const itemTones = visibleProviders.map(computeItemTone)
-    const sectionDotTone = itemTones.includes('exhausted')
-      ? 'alert'
-      : (itemTones.includes('low') ? 'warn' : 'quota')
-
-    const renderDotStyle = (accentColor: unknown) => {
-      if (typeof accentColor === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u.test(accentColor)) {
-        return { background: accentColor, boxShadow: `0 0 8px ${accentColor}8c` }
-      }
-      return undefined
-    }
-
-    const renderProviderCard = (item: any, idx: number) => {
-      const id = String(item?.id || item?.provider || `provider-${idx}`)
-      const tone = computeItemTone(item)
-      const displayLabel = builtinMeta[id]?.label || item?.label || id
-      const kind = item?.kind || builtinMeta[id]?.kind || 'metric'
-      const isAntigravity = id === 'antigravity'
-      const isCodex = id === 'codex'
-      const isClaude = id === 'claude'
-      const hasWindows = Boolean(item?.available && Array.isArray(item.windows) && item.windows.length > 0)
-      const isMoney = Boolean(item?.available && kind === 'money' && typeof item.total === 'number')
-      const isPercent = Boolean(item?.available && kind === 'percent' && typeof item.remainingPercent === 'number')
-      const isMetric = Boolean(item?.available && !hasWindows && !isMoney && !isPercent && typeof item.value === 'number')
-
-      let badgeNode = null
-      if (isAntigravity) {
-        badgeNode = tone === 'exhausted'
-          ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted'))
-          : tone === 'low'
-            ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'low' }, t('home.quotaLow'))
-            : h('span', { className: 'dsh-home-quota-pill' }, 'AGY')
-      } else if (isCodex || isClaude) {
-        const planBadge = item?.plan ? String(item.plan).trim().toUpperCase() : ''
-        const sourceBadge = isClaude && typeof item?.source === 'string' && item.source.trim() !== ''
-          ? item.source.trim().toUpperCase()
-          : ''
-        badgeNode = h(
-          React.Fragment,
-          null,
-          tone === 'exhausted' &&
-            h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
-          planBadge &&
-            h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'plan' }, planBadge),
-          sourceBadge
-            ? h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'source' }, sourceBadge)
-            : (!planBadge && h('span', { className: 'dsh-home-quota-pill' }, isClaude ? 'HUB' : 'CLI')),
-          isClaude &&
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dsh-home-quota-card-refresh-btn',
-                'data-action': 'refresh-claude-quota',
-                'data-loading': claudeRefreshing ? 'true' : 'false',
-                title: claudeRefreshing ? t('home.quotaClaudeRefreshing') : t('home.quotaClaudeRefresh'),
-                'aria-label': claudeRefreshing ? t('home.quotaClaudeRefreshing') : t('home.quotaClaudeRefresh'),
-                disabled: isPreview || claudeRefreshing,
-                onClick: () => void handleRefreshClaudeQuota(),
-              },
-              h(QuotaRefreshIcon as any, { spinning: claudeRefreshing }),
-            ),
-        )
-      } else if (kind === 'money') {
-        badgeNode = h(
-          React.Fragment,
-          null,
-          tone === 'exhausted' &&
-            h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
-          h('span', { className: 'dsh-home-quota-pill' }, isMoney && item.currency ? item.currency : (id === 'dsh' ? 'API' : t('home.quotasCustomBadge'))),
-        )
-      } else {
-        badgeNode = h(
-          React.Fragment,
-          null,
-          tone === 'exhausted' &&
-            h('span', { className: 'dsh-home-quota-pill', 'data-tone': 'exhausted' }, t('home.quotaExhausted')),
-          h('span', { className: 'dsh-home-quota-pill' }, item.unit || t('home.quotasCustomBadge')),
-        )
-      }
-
-      let bodyContent = null
-      if (initialLoading) {
-        bodyContent = h('div', { className: 'dsh-home-quota-empty' }, t('home.quotaCardLoading'))
-      } else if (!item?.available) {
-        bodyContent = h('div', { className: 'dsh-home-quota-empty' }, formatQuotaUnavailableReason(item?.reason, t))
-      } else if (isAntigravity && hasWindows) {
-        const agyGroups = groupAntigravityWindows(item.windows)
-        bodyContent = agyGroups.map((grp) =>
-          h(
-            'div',
-            { key: grp.group, className: 'dsh-home-quota-group' },
-            h('div', { className: 'dsh-home-quota-group-title' }, grp.group),
-            grp.windows.map((win: any, wIdx: number) =>
-              renderQuotaWindowRow(
-                `${grp.group}-${win.id}-${wIdx}`,
-                win.id === 'weekly' ? t('home.windowWeekly') : t('home.windowFiveHour'),
-                win.remainingPercent,
-                win.resetsAt,
-              ),
-            ),
-          ),
-        )
-      } else if (hasWindows) {
-        bodyContent = item.windows.map((win: any, wIdx: number) =>
-          renderQuotaWindowRow(
-            `${win.id || wIdx}-${wIdx}`,
-            (isCodex || isClaude) ? formatCodexWindowLabel(win, t) : (win.label || win.id || String(wIdx + 1)),
-            win.remainingPercent,
-            win.resetsAt,
-          ),
-        )
-      } else if (isMoney) {
-        const toppedUp = typeof item.toppedUp === 'number' && Number.isFinite(item.toppedUp) ? item.toppedUp : null
-        const granted = typeof item.granted === 'number' && Number.isFinite(item.granted) ? item.granted : null
-        const hasWalletBreakdown = toppedUp !== null || granted !== null
-        const walletSum = Math.max(0, (toppedUp ?? 0) + (granted ?? 0))
-        const topupRatio = walletSum > 0 ? Math.round(((toppedUp ?? 0) / walletSum) * 100) : 0
-        const grantRatio = walletSum > 0 ? Math.max(0, 100 - topupRatio) : 0
-        bodyContent = h(
-          React.Fragment,
-          null,
-          h(
-            'div',
-            { className: 'dsh-home-quota-balance-hero' },
-            h('span', { className: 'dsh-home-quota-balance-caption' }, t('home.quotaAvailableTotal')),
-            h('span', { className: 'dsh-home-quota-amount' }, formatCurrencyAmount(item.currency, item.total)),
-          ),
-          hasWalletBreakdown && walletSum > 0 &&
-            h(
-              'div',
-              { className: 'dsh-home-quota-wallet-bar', 'aria-hidden': 'true' },
-              topupRatio > 0 && h('span', { className: 'dsh-home-quota-wallet-seg-topup', style: { width: `${topupRatio}%` } }),
-              grantRatio > 0 && h('span', { className: 'dsh-home-quota-wallet-seg-grant', style: { width: `${grantRatio}%` } }),
-            ),
-          hasWalletBreakdown &&
-            h(
-              'div',
-              { className: 'dsh-home-quota-sub' },
-              `${t('home.quotaToppedUp')} ${formatCurrencyAmount(item.currency, toppedUp ?? 0)} · ${t('home.quotaGranted')} ${formatCurrencyAmount(item.currency, granted ?? 0)}`,
-            ),
-          !hasWalletBreakdown && typeof item.secondaryValue === 'number' &&
-            h(
-              'div',
-              { className: 'dsh-home-quota-sub' },
-              `${t('home.quotasMetricSecondary')} ${formatCurrencyAmount(item.currency, item.secondaryValue)}`,
-            ),
-        )
-      } else if (isPercent) {
-        const pct = Math.max(0, Math.min(100, Math.round(item.remainingPercent)))
-        bodyContent = h(
-          React.Fragment,
-          null,
-          renderQuotaWindowRow(`${id}-pct`, item.unit || displayLabel, pct, item.resetsAt),
-          typeof item.secondaryValue === 'number' &&
-            h(
-              'div',
-              { className: 'dsh-home-quota-sub' },
-              `${t('home.quotasMetricSecondary')}: ${item.secondaryValue}${item.unit ? ` ${item.unit}` : ''}`,
-            ),
-        )
-      } else if (isMetric) {
-        bodyContent = h(
-          React.Fragment,
-          null,
-          h(
-            'div',
-            { className: 'dsh-home-quota-balance-hero' },
-            item.unit && h('span', { className: 'dsh-home-quota-balance-caption' }, item.unit),
-            h('span', { className: 'dsh-home-quota-amount' }, `${item.value}${item.unit ? ` ${item.unit}` : ''}`),
-          ),
-          typeof item.secondaryValue === 'number' &&
-            h(
-              'div',
-              { className: 'dsh-home-quota-sub' },
-              `${t('home.quotasMetricSecondary')}: ${item.secondaryValue}${item.unit ? ` ${item.unit}` : ''}`,
-            ),
-        )
-      } else {
-        bodyContent = h('div', { className: 'dsh-home-quota-empty' }, formatQuotaUnavailableReason(item?.reason, t))
-      }
-
-      return h(
-        'article',
-        {
-          key: id,
-          className: 'dsh-home-quota-card',
-          'data-provider': id,
-          'data-kind': kind,
-          'data-tone': tone,
-        },
-        h(
-          'div',
-          { className: 'dsh-home-quota-top' },
-          h(
-            'span',
-            { className: 'dsh-home-quota-brand' },
-            h('span', {
-              className: 'dsh-home-quota-dot',
-              'data-provider': id,
-              style: !builtinMeta[id] ? renderDotStyle(item?.accentColor) : undefined,
-            }),
-            h('span', { className: 'dsh-home-quota-name' }, displayLabel),
-          ),
-          h(
-            'span',
-            { className: 'dsh-home-quota-badges' },
-            badgeNode,
-            quotaManageOpen &&
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-home-quota-erase-btn',
-                  'data-action': 'erase-quota-provider',
-                  'data-provider-id': id,
-                  title: t('home.quotasEraseTitle'),
-                  disabled: isPreview || quotaMutating,
-                  onClick: () => void mutateQuotaProviders({ action: 'erase', id }),
-                },
-                t('home.quotasErase'),
-              ),
-          ),
-        ),
-        h(
-          'div',
-          { className: 'dsh-home-quota-body' },
-          bodyContent,
-          isClaude && (item?.updatedAt || claudeNotice || claudeRefreshing) &&
-            h(
-              'div',
-              { className: 'dsh-home-quota-card-foot', 'data-role': 'claude-quota-footer' },
-              item?.updatedAt &&
-                h(
-                  'span',
-                  { className: 'dsh-home-quota-card-updated' },
-                  t('home.quotasUpdatedAt').replace('{time}', formatClockTime(item.updatedAt)),
-                ),
-              claudeRefreshing
-                ? h('span', { className: 'dsh-home-quota-card-notice', 'data-tone': 'info' }, t('home.quotaClaudeRefreshing'))
-                : (claudeNotice &&
-                    h(
-                      'span',
-                      { className: 'dsh-home-quota-card-notice', 'data-tone': claudeNotice.tone, role: 'status' },
-                      claudeNotice.text,
-                    )),
-            ),
-        ),
-      )
-    }
-
-    const renderedCards = visibleProviders.map(renderProviderCard)
-    const countAttr = renderedCards.length <= 4 ? String(renderedCards.length) : 'many'
-
-    const updatedClock = effectiveQuotas?.generatedAt ? formatClockTime(effectiveQuotas.generatedAt) : ''
-    const updatedLabel = quotasLoading
-      ? t('home.quotasRefreshing')
-      : (updatedClock ? t('home.quotasUpdatedAt').replace('{time}', updatedClock) : '')
-
-    return h(
-      'section',
-      { key: 'quotas', className: 'dsh-home-glass dsh-home-quotas-section', 'data-module': 'provider-quotas', 'data-section-id': 'quotas' },
-      h(
-        'div',
-        { className: 'dsh-home-quotas-head' },
-        h(
-          'span',
-          { className: 'dsh-home-quotas-title' },
-          h('span', { className: 'dsh-home-panel-dot', 'data-tone': sectionDotTone }),
-          h('span', null, t('home.quotasTitle')),
-          hiddenUnconfiguredCount > 0 &&
-            h(
-              'span',
-              { className: 'dsh-home-quotas-hidden-pill', 'data-hidden-count': String(hiddenUnconfiguredCount) },
-              t('home.quotasHiddenCount').replace('{count}', String(hiddenUnconfiguredCount)),
-            ),
-        ),
-        h(
-          'div',
-          { className: 'dsh-home-quotas-tools' },
-          updatedLabel && h('span', { className: 'dsh-home-quotas-updated' }, updatedLabel),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsh-home-quotas-manage-btn',
-              'data-action': 'toggle-manage-quotas',
-              'data-active': quotaManageOpen ? 'true' : 'false',
-              onClick: () => {
-                setQuotaManageOpen((prev) => !prev)
-                setQuotaFormError('')
-              },
-            },
-            quotaManageOpen ? t('home.quotasManageDone') : t('home.quotasManage'),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsh-home-quotas-refresh-btn',
-              'data-action': 'refresh-quotas',
-              disabled: isPreview || quotasLoading,
-              onClick: () => void loadQuotas(true),
-            },
-            h(QuotaRefreshIcon as any, { spinning: quotasLoading }),
-            h('span', null, t('home.quotasRefresh')),
-          ),
-        ),
-      ),
-      quotaManageOpen &&
-        h(
-          'div',
-          { className: 'dsh-home-quotas-manage-bar', 'data-panel': 'quota-manage' },
-          h(
-            'div',
-            { className: 'dsh-home-quotas-manage-row' },
-            h(
-              'label',
-              { className: 'dsh-home-quotas-switch' },
-              h('input', {
-                type: 'checkbox',
-                'data-action': 'toggle-hide-unavailable',
-                checked: hideUnavailable,
-                disabled: isPreview || quotaMutating,
-                onChange: (ev) =>
-                  void mutateQuotaProviders({
-                    action: 'set-preferences',
-                    hideUnavailable: Boolean(ev.target.checked),
-                  }),
-              }),
-              h('span', null, t('home.quotasAutoHide')),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dsh-home-quotas-manage-btn',
-                'data-action': 'toggle-add-quota-form',
-                'data-active': quotaAddFormOpen ? 'true' : 'false',
-                onClick: () => {
-                  setQuotaAddFormOpen((prev) => !prev)
-                  setQuotaFormError('')
-                },
-              },
-              t('home.quotasAddCustomToggle'),
-            ),
-          ),
-          erasedBuiltins.length > 0 &&
-            h(
-              'div',
-              { className: 'dsh-home-quotas-restore-row', 'data-panel': 'quota-restore' },
-              h('span', null, `${t('home.quotasRestoreBuiltins')}:`),
-              erasedBuiltins.map((meta) =>
-                h(
-                  'button',
-                  {
-                    key: meta.id,
-                    type: 'button',
-                    className: 'dsh-home-quotas-restore-chip',
-                    'data-action': 'restore-quota-provider',
-                    'data-provider-id': meta.id,
-                    disabled: isPreview || quotaMutating,
-                    onClick: () => void mutateQuotaProviders({ action: 'add', id: meta.id }),
-                  },
-                  `+ ${meta.label}`,
-                ),
-              ),
-            ),
-          quotaAddFormOpen &&
-            h(
-              'form',
-              {
-                className: 'dsh-home-quotas-form',
-                'data-panel': 'quota-add-form',
-                onSubmit: handleSubmitCustomQuota,
-              },
-              h(
-                'div',
-                { className: 'dsh-home-quotas-field' },
-                h('label', null, t('home.quotasFormLabel')),
-                h('input', {
-                  type: 'text',
-                  className: 'dsh-home-quotas-input',
-                  value: customForm.label,
-                  placeholder: t('home.quotasFormLabelPh'),
-                  onChange: (ev: any) => setCustomForm((prev) => ({ ...prev, label: ev.target.value })),
-                }),
-              ),
-              h(
-                'div',
-                { className: 'dsh-home-quotas-field' },
-                h('label', null, t('home.quotasFormMode')),
-                h(
-                  'select',
-                  {
-                    className: 'dsh-home-quotas-input',
-                    value: customForm.displayMode,
-                    onChange: (ev: any) => setCustomForm((prev) => ({ ...prev, displayMode: ev.target.value })),
-                  },
-                  h('option', { value: 'money' }, t('home.quotasModeMoney')),
-                  h('option', { value: 'percent' }, t('home.quotasModePercent')),
-                  h('option', { value: 'metric' }, t('home.quotasModeMetric')),
-                ),
-              ),
-              h(
-                'div',
-                { className: 'dsh-home-quotas-field', 'data-wide': 'true' },
-                h('label', null, t('home.quotasFormUrl')),
-                h('input', {
-                  type: 'url',
-                  className: 'dsh-home-quotas-input',
-                  value: customForm.url,
-                  placeholder: t('home.quotasFormUrlPh'),
-                  onChange: (ev: any) => setCustomForm((prev) => ({ ...prev, url: ev.target.value })),
-                }),
-              ),
-              h(
-                'div',
-                { className: 'dsh-home-quotas-field' },
-                h('label', null, t('home.quotasFormEnv')),
-                h('input', {
-                  type: 'text',
-                  className: 'dsh-home-quotas-input',
-                  value: customForm.apiKeyEnv,
-                  placeholder: t('home.quotasFormEnvPh'),
-                  onChange: (ev: any) => setCustomForm((prev) => ({ ...prev, apiKeyEnv: ev.target.value })),
-                }),
-              ),
-              h(
-                'div',
-                { className: 'dsh-home-quotas-field' },
-                h('label', null, t('home.quotasFormValuePath')),
-                h('input', {
-                  type: 'text',
-                  className: 'dsh-home-quotas-input',
-                  value: customForm.valuePath,
-                  placeholder: t('home.quotasFormValuePathPh'),
-                  onChange: (ev: any) => setCustomForm((prev) => ({ ...prev, valuePath: ev.target.value })),
-                }),
-              ),
-              h(
-                'div',
-                { className: 'dsh-home-quotas-field' },
-                h('label', null, t('home.quotasFormCurrency')),
-                h('input', {
-                  type: 'text',
-                  className: 'dsh-home-quotas-input',
-                  value: customForm.currency,
-                  placeholder: t('home.quotasFormCurrencyPh'),
-                  onChange: (ev: any) => setCustomForm((prev) => ({ ...prev, currency: ev.target.value })),
-                }),
-              ),
-              h(
-                'div',
-                { className: 'dsh-home-quotas-field' },
-                h('label', null, t('home.quotasFormColor')),
-                h('input', {
-                  type: 'text',
-                  className: 'dsh-home-quotas-input',
-                  value: customForm.accentColor,
-                  placeholder: '#f472b6',
-                  onChange: (ev) => setCustomForm((prev) => ({ ...prev, accentColor: ev.target.value })),
-                }),
-              ),
-              h(
-                'div',
-                { className: 'dsh-home-quotas-form-actions' },
-                quotaFormError && h('span', { className: 'dsh-home-quotas-form-error' }, quotaFormError),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dsh-home-quotas-manage-btn',
-                    onClick: () => {
-                      setQuotaAddFormOpen(false)
-                      setQuotaFormError('')
-                    },
-                  },
-                  t('home.quotasFormCancel'),
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'submit',
-                    className: 'dsh-home-quotas-refresh-btn',
-                    'data-action': 'submit-custom-quota',
-                    disabled: isPreview || quotaMutating,
-                  },
-                  quotaMutating ? t('home.quotasFormSubmitting') : t('home.quotasFormSubmit'),
-                ),
-              ),
-            ),
-        ),
-      renderedCards.length === 0
-        ? h(
-            'div',
-            { className: 'dsh-home-quotas-empty-bar', 'data-count': '0' },
-            h(
-              'span',
-              null,
-              hiddenUnconfiguredCount > 0
-                ? t('home.quotasEmptyHidden').replace('{count}', String(hiddenUnconfiguredCount))
-                : t('home.quotasEmptyTitle'),
-            ),
-            h(
-              'div',
-              { className: 'dsh-home-quotas-empty-actions' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-home-quotas-manage-btn',
-                  'data-action': 'empty-manage-quotas',
-                  onClick: () => setQuotaManageOpen(true),
-                },
-                t('home.quotasManage'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-home-quotas-refresh-btn',
-                  'data-action': 'empty-add-quota',
-                  onClick: () => {
-                    setQuotaManageOpen(true)
-                    setQuotaAddFormOpen(true)
-                  },
-                },
-                t('home.quotasAddSource'),
-              ),
-            ),
-          )
-        : h(
-            'div',
-            {
-              className: 'dsh-home-quotas-grid',
-              'data-count': countAttr,
-              'data-visible-count': String(renderedCards.length),
-            },
-            renderedCards,
-          ),
-    )
-  }
+  const renderQuotaCards = () =>
+    h(HomeQuotasCard, {
+      key: 'quotas',
+      t,
+      isPreview,
+      effectiveQuotas,
+      quotasLoading,
+      refreshingProviders,
+      nowTick,
+      quotaManageOpen,
+      setQuotaManageOpen,
+      quotaAddFormOpen,
+      setQuotaAddFormOpen,
+      quotaMutating,
+      quotaFormError,
+      setQuotaFormError,
+      customForm,
+      setCustomForm,
+      onRefreshSingleProvider: (id) => void refreshSingleProvider(id),
+      onRefreshAllProviders: refreshAllProviders,
+      onLoadQuotas: (trigger = true) => void loadQuotas(trigger),
+      onMutateQuotaProviders: mutateQuotaProviders,
+      onSubmitCustomQuota: handleSubmitCustomQuota,
+    })
 
   const personaOffline = Boolean(
     preview?.attention
       ? preview.attention.online === false
-      : (data && (data.online === false || data.health?.online === false)),
+      : (data && ((data as any).online === false || data.health?.online === false)),
   )
   const hidePersonaSections = personaOffline && effectiveSettings.autoHidePersonaSectionsWhenOffline !== false
-  const homeSectionsConfig = Array.isArray(effectiveSettings.homeSections) && effectiveSettings.homeSections.length > 0
-    ? effectiveSettings.homeSections
-    : DEFAULT_HOME_SECTIONS
+  const homeSectionsConfig = normalizeHomeSections(effectiveSettings.homeSections)
 
-  const personaOnlyIds = new Set(['needsYou', 'tasks', 'deliveries'])
+  const personaOnlyIds = new Set(['needsYou', 'todos', 'tasks', 'deliveries'])
   const activeHomeSectionIds = homeSectionsConfig
-    .filter((s: any) => s && s.enabled !== false && (!hidePersonaSections || !personaOnlyIds.has(s.id)))
-    .map((s: any) => s.id)
+    .filter(
+      (s) =>
+        s &&
+        s.enabled !== false &&
+        (!hidePersonaSections || !personaOnlyIds.has(s.id) || (s.id === 'todos' && hasActiveTodoUndo)),
+    )
+    .map((s) => s.id)
+
+  const hasHubTools = Boolean(
+    !hidePersonaSections &&
+      health?.online &&
+      (health.upgrade || (Array.isArray(health.capabilities) && health.capabilities.length > 0)),
+  )
 
   return h(
     'div',
@@ -1122,111 +569,150 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
       className: 'dsh-home-shell',
       'data-screen': 'command-center',
       'data-standalone': standalone ? 'true' : 'false',
-      'data-glass-preset': effectiveSettings.glassPreset || 'smoky',
+      'data-glass-preset': activeGlassPreset,
       'data-persona-offline-compact': hidePersonaSections ? 'true' : 'false',
     },
     h(
       'div',
       { className: 'dsh-home-inner' },
-      // Top Command Bar: Greeting + Live Health Pills + Single-Row Dual-Track Launch + Settings
+      // Top Command Bar: Single-Row Greeting + Compact Health Pills + Collapsible HubTools + Wider Quick Launch + Settings
       h(
         'header',
         { className: 'dsh-home-glass dsh-home-topbar' },
         h(
           'div',
-          { className: 'dsh-home-topbar-left', 'data-module': 'system-health' },
-          h('span', { className: 'dsh-home-greeting' }, `${t(getGreetingKey())} · ${t('home.title')}`),
+          { className: 'dsh-home-topbar-main' },
           h(
             'div',
-            { className: 'dsh-home-health-pills' },
-            hidePersonaSections &&
-              h(
-                'span',
-                { className: 'dsh-home-health-pill dsh-home-local-pill', 'data-pill': 'persona-local-mode' },
-                h('span', { className: 'dsh-att-dot', 'data-state': 'offline' }),
-                t('home.personaOfflineLocalMode'),
-              ),
-            !hidePersonaSections &&
-              h(
-                'span',
-                { className: 'dsh-home-health-pill' },
-                h('span', { className: 'dsh-att-dot', 'data-state': hubState }),
-                `${t('home.healthHub')} ${health?.hubVersion || ''} ${hubStatusLabel}`,
-                typeof health?.latencyMs === 'number' && ` ${t('home.healthLatency').replace('{ms}', String(health.latencyMs))}`,
-              ),
-            !hidePersonaSections &&
-              h(
-                'span',
-                { className: 'dsh-home-health-pill' },
-                h('span', { className: 'dsh-att-dot', 'data-state': health?.proxyOnline !== false ? 'online' : 'offline' }),
-                `${t('home.healthProxy')} ${health?.proxyOnline !== false ? t('home.healthOk') : t('home.healthDown')}`,
-              ),
-            !hidePersonaSections &&
-              h(
-                'span',
-                { className: 'dsh-home-health-pill' },
-                `${t('home.healthMachines')} ${health?.onlineMachines ?? 0}/${health?.totalMachines ?? 0}`,
-              ),
+            { className: 'dsh-home-topbar-left', 'data-module': 'system-health' },
+            h('span', { className: 'dsh-home-greeting' }, `${t(getGreetingKey())} · ${t('home.title')}`),
             h(
-              'span',
-              { className: 'dsh-home-health-pill' },
-              activeEngineNames.join(' · '),
+              'div',
+              { className: 'dsh-home-health-pills' },
+              hidePersonaSections &&
+                h(
+                  'span',
+                  { className: 'dsh-home-health-pill dsh-home-local-pill', 'data-pill': 'persona-local-mode' },
+                  h('span', { className: 'dsh-att-dot', 'data-state': 'offline' }),
+                  t('home.personaOfflineLocalMode'),
+                ),
+              !hidePersonaSections &&
+                h(
+                  'span',
+                  { className: 'dsh-home-health-pill' },
+                  h('span', { className: 'dsh-att-dot', 'data-state': hubState }),
+                  `${t('home.healthHub')} ${health?.hubVersion || ''} ${hubStatusLabel}`,
+                  typeof health?.latencyMs === 'number' && ` · ${t('home.healthLatency').replace('{ms}', String(health.latencyMs))}`,
+                  health?.proxyOnline === false && ` · ${t('home.healthProxy')} ${t('home.healthDown')}`,
+                ),
+              !hidePersonaSections &&
+                (typeof health?.onlineMachines === 'number' || typeof health?.totalMachines === 'number') &&
+                h(
+                  'span',
+                  { className: 'dsh-home-health-pill' },
+                  `${health?.onlineMachines ?? 0}/${health?.totalMachines ?? 0} · ${activeEngineNames.join('/')}`,
+                ),
+              hidePersonaSections &&
+                h(
+                  'span',
+                  { className: 'dsh-home-health-pill' },
+                  activeEngineNames.join(' · '),
+                ),
+              hasHubTools &&
+                !health?.upgrade &&
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-home-hub-toggle',
+                    'data-action': 'toggle-hub-tools',
+                    'aria-expanded': hubToolsOpen,
+                    onClick: () => setHubToolsOpen((v) => !v),
+                  },
+                  `${t('home.hubToolsToggle')} ${hubToolsOpen ? '▴' : '▾'}`,
+                ),
             ),
           ),
-        ),
-        h(
-          'div',
-          { className: 'dsh-home-topbar-right', 'data-module': 'dual-track-launch' },
           h(
-            'form',
-            { className: 'dsh-home-launch-form', onSubmit: handleQuickDshSubmit },
-            h('input', {
-              type: 'text',
-              className: 'dsh-home-launch-input',
-              value: quickInput,
-              placeholder: t('home.launchPlaceholder'),
-              disabled: isPreview || dispatching,
-              onChange: (e: any) => setQuickInput(e.target.value),
-            }),
+            'div',
+            { className: 'dsh-home-topbar-right', 'data-module': 'dual-track-launch' },
             h(
-              'button',
-              {
-                type: 'button',
-                className: 'dsh-home-launch-btn',
-                'data-primary': 'true',
+              'form',
+              { className: 'dsh-home-launch-form', onSubmit: handleQuickDshSubmit },
+              h('input', {
+                type: 'text',
+                className: 'dsh-home-launch-input',
+                value: quickInput,
+                placeholder: t('home.launchPlaceholder'),
                 disabled: isPreview || dispatching,
-                onClick: () => void handleDispatchPersonaTask(),
-              },
-              t('home.launchSubmit'),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'dsh-home-settings-btn',
-                'data-action': 'open-plugin-settings',
-                onClick: () => setSettingsOpen(true),
-              },
-              `⚙ ${t('settings.open')}`,
+                onChange: (e: any) => setQuickInput(e.target.value),
+              }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-home-launch-btn',
+                  'data-primary': 'true',
+                  disabled: isPreview || dispatching,
+                  onClick: () => void handleDispatchPersonaTask(),
+                },
+                t('home.launchSubmit'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-home-settings-btn',
+                  'data-action': 'open-plugin-settings',
+                  onClick: () => setSettingsOpen(true),
+                },
+                `⚙ ${t('settings.open')}`,
+              ),
             ),
           ),
         ),
+        hasHubTools &&
+          (hubToolsOpen || Boolean(health?.upgrade)) &&
+          h(
+            'div',
+            { className: 'dsh-home-hub-drawer', 'data-panel': 'hub-tools-drawer' },
+            h(HubTools, { health, t, open: openExternalSession }),
+          ),
       ),
-      !isPreview && health?.online && (health.upgrade || health.capabilities?.length > 0) &&
-        h(HubTools, { health, t, open: openExternalSession }),
       feedback && h('div', { className: 'dsh-home-feedback', role: 'status' }, feedback),
       (() => {
         const renderSectionById = (id: string) => {
           if (id === 'quotas') return renderQuotaCards()
           if (id === 'needsYou') {
+            if (needsYou.length === 0) {
+              return h(
+                'section',
+                {
+                  key: 'needsYou',
+                  className: 'dsh-home-glass dsh-home-needs-slim',
+                  'data-module': 'needs-decision',
+                  'data-section-id': 'needsYou',
+                  'data-alert': 'false',
+                  'data-clean': 'true',
+                },
+                h(
+                  'span',
+                  { className: 'dsh-home-needs-slim-left' },
+                  h('span', { className: 'dsh-home-needs-slim-check', 'aria-hidden': 'true' }, '✓'),
+                  h('span', null, `${t('home.needsTitle')} · ${t('home.needsAllClear')}`),
+                ),
+                h('span', { className: 'dsh-home-needs-slim-pill' }, '0'),
+              )
+            }
             return h(
               'section',
               {
                 key: 'needsYou',
-                className: 'dsh-home-glass dsh-home-panel',
+                className: 'dsh-home-glass dsh-home-panel dsh-home-needs-banner',
                 'data-module': 'needs-decision',
                 'data-section-id': 'needsYou',
-                'data-alert': needsYou.length > 0 ? 'true' : 'false',
+                'data-alert': 'true',
+                'data-clean': 'false',
               },
               h(
                 'div',
@@ -1239,51 +725,59 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
                 ),
                 h(
                   'span',
-                  { className: 'dsh-att-sec-badge', 'data-alert': needsYou.length > 0 ? 'true' : 'false' },
+                  { className: 'dsh-att-sec-badge', 'data-alert': 'true' },
                   String(needsYou.length),
                 ),
               ),
               h(
                 'div',
                 { className: 'dsh-home-stack' },
-                needsYou.length === 0
-                  ? h(
+                needsYou.map((item: any) =>
+                  h(
+                    'div',
+                    { key: item.id, className: 'dsh-home-needs-card' },
+                    h(
                       'div',
-                      { className: 'dsh-home-empty-clean' },
-                      h('span', { className: 'dsh-home-empty-check', 'aria-hidden': 'true' }, '✓'),
-                      h('span', null, t('home.emptyNeedsClean')),
-                    )
-                  : needsYou.map((item: any) =>
+                      { className: 'dsh-home-item-main' },
                       h(
                         'div',
-                        { key: item.id, className: 'dsh-home-needs-card' },
-                        h(
-                          'div',
-                          { className: 'dsh-home-item-main' },
-                          h(
-                            'div',
-                            { className: 'dsh-home-item-top' },
-                            h('span', { className: 'dsh-unified-ws-badge', 'data-source': 'persona', style: resolveEngineStyle('persona') }, kindBadgeLabel(item.kind)),
-                            h('span', { className: 'dsh-home-item-title' }, item.title),
-                          ),
-                          (item.summary || item.project) &&
-                            h('span', { className: 'dsh-home-item-sub' }, item.summary || item.project),
-                        ),
-                        item.updatedAt > 0 &&
-                          h('span', { className: 'dsh-home-item-time' }, formatRelative(item.updatedAt, t)),
-                        h(
-                          'button',
-                          {
-                            type: 'button',
-                            className: 'dsh-home-action-btn',
-                            onClick: () => !isPreview && openExternalSession(item.route, item.id),
-                          },
-                          t('home.handleNow'),
-                        ),
+                        { className: 'dsh-home-item-top' },
+                        h('span', { className: 'dsh-unified-ws-badge', 'data-source': 'persona', style: resolveEngineStyle('persona') }, kindBadgeLabel(item.kind)),
+                        h('span', { className: 'dsh-home-item-title' }, item.title),
                       ),
+                      (item.summary || item.project) &&
+                        h('span', { className: 'dsh-home-item-sub' }, item.summary || item.project),
                     ),
+                    item.updatedAt > 0 &&
+                      h('span', { className: 'dsh-home-item-time' }, formatRelative(item.updatedAt, t)),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-home-action-btn',
+                        onClick: () => !isPreview && openExternalSession(item.route, item.id),
+                      },
+                      t('home.handleNow'),
+                    ),
+                  ),
+                ),
               ),
             )
+          }
+          if (id === 'todos') {
+            return h(HomeTodosCard, {
+              key: 'todos',
+              t,
+              isPreview,
+              previewSnapshot: preview?.todosSnapshot || null,
+              onOpenPersonaRoute: (routePath, key = '', cwd = '') => {
+                openExternalSession(routePath, key, cwd)
+              },
+              onOpenSettings: () => setSettingsOpen(true),
+              onMutationSynced: () => {
+                void runtime.refreshAttention({ fresh: true })
+              },
+            })
           }
           if (id === 'tasks') {
             return h(
@@ -1298,7 +792,11 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
                   h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'active' }),
                   t('home.tasksTitle'),
                 ),
-                h('span', { className: 'dsh-att-sec-badge' }, String(activeTasks.length)),
+                h(
+                  'span',
+                  { className: 'dsh-home-panel-head-right' },
+                  h('span', { className: 'dsh-att-sec-badge' }, String(activeTasks.length)),
+                ),
               ),
               h(
                 'div',
@@ -1372,6 +870,20 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
               ),
             )
           }
+          if (id === 'docs') {
+            return h(HomeDocsCard, {
+              key: 'docs',
+              t,
+              isPreview,
+              previewDocs: Array.isArray(preview?.docs) ? preview.docs : null,
+              onOpenDoc: (docPath?: string) => {
+                openExternalSession(
+                  buildDocsRoute(docPath),
+                  docPath ? `doc:${docPath}` : 'persona:docs',
+                )
+              },
+            })
+          }
           if (id === 'deliveries') {
             return h(
               'section',
@@ -1385,7 +897,11 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
                   h('span', { className: 'dsh-home-panel-dot', 'data-tone': 'done' }),
                   t('home.deliveriesTitle'),
                 ),
-                h('span', { className: 'dsh-att-sec-badge' }, String(recentDeliveries.length)),
+                h(
+                  'span',
+                  { className: 'dsh-home-panel-head-right' },
+                  h('span', { className: 'dsh-att-sec-badge' }, String(recentDeliveries.length)),
+                ),
               ),
               h(
                 'div',
@@ -1448,29 +964,34 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
           return null
         }
 
+        const workspaceSet = new Set(['todos', 'tasks', 'docs'])
         const out = []
         for (let i = 0; i < activeHomeSectionIds.length; i++) {
           const id = activeHomeSectionIds[i]
-          if (
-            id === 'needsYou' &&
-            activeHomeSectionIds[i + 1] === 'tasks' &&
-            activeHomeSectionIds[i + 2] === 'deliveries'
-          ) {
-            out.push(
-              h(
-                'div',
-                { key: 'persona-columns', className: 'dsh-home-columns' },
-                renderSectionById('needsYou'),
+          if (workspaceSet.has(id)) {
+            const run: string[] = []
+            let j = i
+            while (j < activeHomeSectionIds.length && workspaceSet.has(activeHomeSectionIds[j])) {
+              run.push(activeHomeSectionIds[j])
+              j += 1
+            }
+            const rightIds = run.filter((x) => x === 'tasks' || x === 'docs')
+            if (run[0] === 'todos' && rightIds.length > 0) {
+              out.push(
                 h(
                   'div',
-                  { className: 'dsh-home-right-col' },
-                  renderSectionById('tasks'),
-                  renderSectionById('deliveries'),
+                  { key: 'main-workspace-columns', className: 'dsh-home-columns', 'data-layout': 'main-workspace' },
+                  h('div', { className: 'dsh-home-left-col' }, renderSectionById('todos')),
+                  h(
+                    'div',
+                    { className: 'dsh-home-right-col' },
+                    rightIds.map((rid) => renderSectionById(rid)),
+                  ),
                 ),
-              ),
-            )
-            i += 2
-            continue
+              )
+              i = j - 1
+              continue
+            }
           }
           if (id === 'analytics') {
             out.push(
@@ -1499,7 +1020,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
                 ),
                 telemetryOpen &&
                   !isPreview &&
-                  h(AnalyticsDashboard, { t, compact: true }),
+                  h(AnalyticsDashboard, { t, compact: true, glassPreset: activeGlassPreset }),
               ),
             )
             continue
@@ -1517,6 +1038,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
       onRefresh: refreshPluginSettings,
       onTokenStatusChange: updatePluginTokenStatus,
       onMutate: mutatePluginSettings,
+      onPreviewGlassPreset: isPreview ? setLocalPreviewGlass : setPreviewGlassPreset,
       t,
       isPreview,
     }),

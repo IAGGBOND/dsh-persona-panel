@@ -199,7 +199,8 @@ test('sessions: 超期未运行旧会话筛选与一键归档（含 dryRun、默
     { session_id: 'waiting-old', machine_id: 'm1', agent: 'codex', title: 'Old Waiting', status: 'waiting', updated_at: new Date(now - 10 * DAY_MS).toISOString() },
     { session_id: 'fresh-done', machine_id: 'm1', agent: 'codex', title: 'Fresh Done', status: 'done', updated_at: new Date(now - 2 * DAY_MS).toISOString() },
     { session_id: 'stale-4d-done', machine_id: 'm1', agent: 'codex', title: 'Stale 4d', status: 'done', updated_at: new Date(now - 4 * DAY_MS).toISOString() },
-    { session_id: 'stale-8d-asst', machine_id: 'm1', assistant: true, title: '后台督办', status: 'idle', updated_at: new Date(now - 8 * DAY_MS).toISOString() },
+    { session_id: 'stale-8d-asst', machine_id: 'm1', assistant: true, title: '旧散问助手对话', status: 'idle', updated_at: new Date(now - 8 * DAY_MS).toISOString() },
+    { session_id: 'stale-8d-supervisor', machine_id: 'm1', assistant: true, title: '后台督办', status: 'idle', updated_at: new Date(now - 8 * DAY_MS).toISOString() },
     { session_id: 'stale-conflict', machine_id: 'm1', agent: 'agy', title: 'Conflict 5d', status: 'offline', updated_at: new Date(now - 5 * DAY_MS).toISOString() },
     { session_id: 'already-arch', machine_id: 'm1', agent: 'codex', title: 'Archived', status: 'done', archived: true, updated_at: new Date(now - 20 * DAY_MS).toISOString() },
     { session_id: 'no-ts', machine_id: 'm1', agent: 'codex', title: 'No timestamp', status: 'done' },
@@ -213,6 +214,7 @@ test('sessions: 超期未运行旧会话筛选与一键归档（含 dryRun、默
     assert.equal(isSessionStaleForArchive(rawSessions[3], 3, now), false)
     assert.equal(isSessionStaleForArchive(rawSessions[4], 3, now), true)
     assert.equal(isSessionStaleForArchive(rawSessions[5], 3, now), true)
+    assert.equal(isSessionStaleForArchive(rawSessions[6], 3, now), false)
 
     const stale3 = filterStaleSessions(rawSessions, 3, now)
     assert.deepEqual(stale3.map((s) => s.session_id), ['stale-4d-done', 'stale-8d-asst', 'stale-conflict'])
@@ -614,7 +616,7 @@ test('client UI: 侧栏「长任务 · 进行中」净化、子 Agent/后台督�
 })
 
 test('boot-inject: 子 Agent 详情浮层（[data-side-panel]）L3 高不透明玻璃容器与吸顶步骤头部防叠字全预设覆盖', () => {
-  for (const preset of ['smoky', 'clear', 'solid']) {
+  for (const preset of ['smoky', 'clear', 'solid', 'midnight', 'obsidian']) {
     const css = buildGlassThemeInject(preset)
     const tokens = GLASS_THEME_PRESETS[preset]
 
@@ -628,11 +630,12 @@ test('boot-inject: 子 Agent 详情浮层（[data-side-panel]）L3 高不透明�
       `${preset}: L0 .bg-canvas 应排除 L3 浮层容器`,
     )
 
-    // 2. L3 浮层规则纳入 [data-side-panel] / [role="alertdialog"] / [aria-modal="true"]，并设置 --page / background-color 为 l3Surface
+    // 2. L3 浮层规则纳入 [data-side-panel] / [role="alertdialog"] / [aria-modal="true"]，并通过统一 CSS 变量 --dsh-l3-surface 设置 --page / background-color
     assert.ok(css.includes('[data-side-panel],'), `${preset}: L3 应包含 [data-side-panel]`)
     assert.ok(css.includes('[aria-modal="true"],'), `${preset}: L3 应包含 [aria-modal="true"]`)
-    assert.ok(css.includes(`--page: ${tokens.l3Surface} !important;`), `${preset}: L3 容器应覆写 --page 为 l3Surface`)
-    assert.ok(css.includes(`background-color: ${tokens.l3Surface} !important;`), `${preset}: L3 容器应设置高不透明 l3Surface`)
+    assert.ok(css.includes(`--dsh-l3-surface: ${tokens.l3Surface} !important;`), `${preset}: 应声明 --dsh-l3-surface 变量`)
+    assert.ok(css.includes(`--page: var(--dsh-l3-surface, ${tokens.l3Surface}) !important;`), `${preset}: L3 容器应覆写 --page 为 --dsh-l3-surface`)
+    assert.ok(css.includes(`background-color: var(--dsh-l3-surface, ${tokens.l3Surface}) !important;`), `${preset}: L3 容器应设置高不透明 --dsh-l3-surface`)
 
     // 3. Anti-double-blur 覆盖 [data-side-panel]，防止浮层内部出现双层模糊接缝
     assert.ok(
@@ -642,8 +645,8 @@ test('boot-inject: 子 Agent 详情浮层（[data-side-panel]）L3 高不透明�
 
     // 4. 展开步骤列表后的吸顶状态条（WorkGroup pin/stuck + 浮层内 .sticky/[data-work-head]）强制高不透明底色与 z-index
     assert.ok(css.includes('[data-chat-scroll] [data-work-group][data-pin]'), `${preset}: 应覆盖 WorkGroup pin 吸顶头`)
-    assert.ok(css.includes(`--work-head-fill: ${tokens.l2Bg} !important;`), `${preset}: 主对话 WorkGroup 吸顶头应使用 l2Bg`)
-    assert.ok(css.includes(`--work-head-fill: ${tokens.l3Surface} !important;`), `${preset}: 浮层内 WorkGroup 吸顶头应使用 l3Surface`)
+    assert.ok(css.includes(`--work-head-fill: var(--dsh-l2-bg, ${tokens.l2Bg}) !important;`), `${preset}: 主对话 WorkGroup 吸顶头应使用 --dsh-l2-bg`)
+    assert.ok(css.includes(`--work-head-fill: var(--dsh-l3-surface, ${tokens.l3Surface}) !important;`), `${preset}: 浮层内 WorkGroup 吸顶头应使用 --dsh-l3-surface`)
     assert.ok(
       css.includes('[data-chat-scroll] [data-work-group][data-stuck] > button.turn-capsule:is(*, :hover, :active)'),
       `${preset}: 应覆盖 stuck 状态的 turn-capsule 吸顶头背景`,

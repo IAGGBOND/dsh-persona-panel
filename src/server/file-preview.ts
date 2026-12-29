@@ -47,7 +47,7 @@ function getHomeVariants(homeDirOverride: string | null | undefined = null): str
   return out
 }
 
-function isRootOrHomeDir(targetPath: string, options: PathCheckOptions = {}): boolean {
+export function isRootOrHomeDir(targetPath: string, options: PathCheckOptions = {}): boolean {
   const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
   const resolved = path.resolve(targetPath)
   if (path.parse(resolved).root === resolved) return true
@@ -126,7 +126,7 @@ export function isSensitivePath(targetPath: unknown, options: PathCheckOptions =
     }
   }
   const base = path.basename(resolved)
-  if (/^persona-token(?:\.[\da-f-]+\.tmp)?$/i.test(base)) return true
+  if (/^persona-token(?:\.origin)?(?:\.[\da-f-]+\.tmp)?$/i.test(base)) return true
   if (SENSITIVE_BASENAME_RE.test(base)) return true
   const extraPatterns = Array.isArray(options.extraBlockedPatterns)
     ? options.extraBlockedPatterns
@@ -135,13 +135,13 @@ export function isSensitivePath(targetPath: unknown, options: PathCheckOptions =
   return false
 }
 
-function hasParentTraversal(rawRelPath: unknown): boolean {
+export function hasParentTraversal(rawRelPath: unknown): boolean {
   if (typeof rawRelPath !== 'string') return true
   const segments = rawRelPath.split(/[\\/]+/)
   return segments.some((seg) => seg === '..')
 }
 
-async function canonicalizePathForCheck(targetPath: string): Promise<string> {
+export async function canonicalizePathForCheck(targetPath: string): Promise<string> {
   const resolved = path.resolve(targetPath)
   try {
     return await realpath(resolved)
@@ -162,7 +162,7 @@ async function canonicalizePathForCheck(targetPath: string): Promise<string> {
   }
 }
 
-function isPathWithinAnyRoot(
+export function isPathWithinAnyRoot(
   targetReal: string,
   allowedRoots: readonly string[],
   caseInsensitive = DEFAULT_CASE_INSENSITIVE,
@@ -209,10 +209,38 @@ export async function resolveAllowedRoots(
   return roots
 }
 
-function parseConfiguredAllowedRoots(env: NodeJS.ProcessEnv = process.env): string[] {
+export function parseConfiguredAllowedRoots(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = typeof env?.DSH_PERSONA_ALLOWED_ROOTS === 'string' ? env.DSH_PERSONA_ALLOWED_ROOTS.trim() : ''
   if (!raw) return []
   return raw.split(path.delimiter).map((s) => s.trim()).filter(Boolean)
+}
+
+export async function resolveEffectiveAllowedRoots(options: ServeLocalFileOptions = {}): Promise<string[]> {
+  const caseInsensitive = options.caseInsensitive ?? DEFAULT_CASE_INSENSITIVE
+  const homeDir = options.homeDir || homedir()
+  const effectiveSettings = options.settings || getEffectiveSettingsSync({
+    env: options.env || process.env,
+    settingsFile: options.settingsFile,
+    homeDir,
+  })
+  const extraBlockedPatterns = Array.isArray(options.extraBlockedPatterns)
+    ? options.extraBlockedPatterns
+    : effectiveSettings.extraBlockedPatterns
+  const checkOpts: PathCheckOptions = { caseInsensitive, homeDir, extraBlockedPatterns, env: options.env, settingsFile: options.settingsFile }
+  const rawRoots: string[] = []
+  if (Array.isArray(options.allowedRoots)) {
+    rawRoots.push(...options.allowedRoots)
+  } else {
+    if (typeof options.getAllowedRoots === 'function') {
+      const dynamicRoots = await options.getAllowedRoots()
+      if (Array.isArray(dynamicRoots)) rawRoots.push(...dynamicRoots)
+    }
+    if (Array.isArray(effectiveSettings.allowedRoots)) {
+      rawRoots.push(...effectiveSettings.allowedRoots)
+    }
+    rawRoots.push(...parseConfiguredAllowedRoots(options.env || process.env))
+  }
+  return resolveAllowedRoots(rawRoots, checkOpts)
 }
 
 export async function readDshLedgerCwds(
@@ -306,20 +334,7 @@ export async function serveLocalFile(
     : (effectiveSettings.maxImageBytes || MAX_IMAGE_BYTES)
   const checkOpts: PathCheckOptions = { caseInsensitive, homeDir, extraBlockedPatterns }
 
-  const rawRoots: string[] = []
-  if (Array.isArray(options.allowedRoots)) {
-    rawRoots.push(...options.allowedRoots)
-  } else {
-    if (typeof options.getAllowedRoots === 'function') {
-      const dynamicRoots = await options.getAllowedRoots()
-      if (Array.isArray(dynamicRoots)) rawRoots.push(...dynamicRoots)
-    }
-    if (Array.isArray(effectiveSettings.allowedRoots)) {
-      rawRoots.push(...effectiveSettings.allowedRoots)
-    }
-    rawRoots.push(...parseConfiguredAllowedRoots(options.env || process.env))
-  }
-  const allowedRoots = await resolveAllowedRoots(rawRoots, checkOpts)
+  const allowedRoots = await resolveEffectiveAllowedRoots(options)
 
   let resolved = rawPath
   let isRelative = false

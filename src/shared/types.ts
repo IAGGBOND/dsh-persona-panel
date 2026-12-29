@@ -1,6 +1,6 @@
-export type GlassPreset = 'smoky' | 'clear' | 'solid'
+export type GlassPreset = 'smoky' | 'clear' | 'solid' | 'midnight' | 'obsidian'
 
-export type HomeSectionId = 'quotas' | 'needsYou' | 'tasks' | 'deliveries' | 'analytics'
+export type HomeSectionId = 'needsYou' | 'quotas' | 'todos' | 'tasks' | 'docs' | 'deliveries' | 'analytics'
 
 export interface HomeSectionConfig {
   id: HomeSectionId
@@ -54,6 +54,7 @@ export interface PluginSettings {
   maxImageBytes: number
   autoLanding: boolean
   autoHidePersonaSectionsWhenOffline: boolean
+  hidePersonaPixel: boolean
   quotasRefreshIntervalMs: number
   staleSessionArchiveDays: number
   homeSections: HomeSectionConfig[]
@@ -61,6 +62,15 @@ export interface PluginSettings {
   glassPreset: GlassPreset
   customEngines: EngineAdapterDef[]
   erasedEngineIds: string[]
+}
+
+export interface DocFavoriteItem {
+  path: string
+  name: string
+  title: string
+  exists: boolean
+  size?: number
+  mtimeMs?: number
 }
 
 export type SettingKey = keyof PluginSettings
@@ -136,6 +146,10 @@ export interface ProviderQuotaResult {
   plan?: string
   source?: string
   updatedAt?: number
+  cached?: boolean
+  refreshing?: boolean
+  stale?: boolean
+  lastError?: string
   currency?: string
   total?: number
   granted?: number | null
@@ -147,12 +161,14 @@ export interface ProviderQuotaResult {
   windows?: QuotaWindowItem[]
 }
 
-export interface ClaudeQuotaRefreshResult {
+export interface ProviderQuotaRefreshResult {
   ok: boolean
-  quota: ProviderQuotaResult
+  status: number
+  providerId: string
+  quota?: ProviderQuotaResult
   updatedAt?: number
-  cooldownRemainingSec?: number
   cached?: boolean
+  refreshFailed?: boolean
   reason?: string
   error?: string
 }
@@ -166,7 +182,6 @@ export interface QuotasSnapshot {
   dsh: ProviderQuotaResult
   codex: ProviderQuotaResult
   antigravity: ProviderQuotaResult
-  claude: ProviderQuotaResult
   anyAvailable: boolean
 }
 
@@ -273,7 +288,6 @@ export interface AnalyticsDailyRow {
   dshTokens: number
   agyTokens: number
   codexTokens: number
-  claudeTokens: number
   personaTokens: number
   tokensBySource: Record<string, number>
   totalTokens: number
@@ -409,3 +423,128 @@ export interface HubOverview {
   profiles?: { signedIn: number; total: number }
   launchers: Array<{ engine: string; modelCount?: number; peakUsed?: number }>
 }
+
+export type TodoAgentStatusBadge =
+  | 'needs_you'
+  | 'working'
+  | 'waiting_external'
+  | 'paused'
+  | 'idle'
+  | 'done'
+
+export type TodoDueKind = 'due_at' | 'due_date' | 'wait_until' | 'none'
+
+export interface ProjectedTodoItem {
+  id: string
+  title: string
+  done: boolean
+  doneAt: number
+  doneDateKey: string
+  doneTimeLabel: string
+  doneBy: 'ai' | 'user' | 'unknown'
+  summary: string
+  project: string
+  dueAt: string
+  dueDate: string
+  effectiveDueMs: number
+  dueDateKey: string
+  dueTimeLabel: string
+  dueKind: TodoDueKind
+  isOverdue: boolean
+  overdueDays: number
+  priority: string
+  itemType: string
+  needsYou: boolean
+  needsYouKind: string
+  needsYouReason: string
+  agentBadge: TodoAgentStatusBadge
+  agentSource: string
+  stage: string
+  progress: number | null
+  prUrl: string
+  route: string
+  sessionRoute: string
+  cwd: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface TodoDueGroup {
+  dateKey: string
+  isToday: boolean
+  isTomorrow: boolean
+  isPastDay: boolean
+  overdueCount: number
+  items: ProjectedTodoItem[]
+}
+
+export interface TodoProjectGroup {
+  project: string
+  isUngrouped: boolean
+  items: ProjectedTodoItem[]
+}
+
+export interface TodoCompletedGroup {
+  dateKey: string
+  isToday: boolean
+  defaultExpanded: boolean
+  items: ProjectedTodoItem[]
+}
+
+export interface TodoProjectionHealth {
+  online: boolean
+  authenticated: boolean
+  status: 'online' | 'offline' | 'blocked' | 'unauthenticated'
+  tasksKernel: boolean
+  personalTodosModule: boolean
+  baseUrl: string
+  error?: string
+}
+
+export interface TodoProjectionSnapshot {
+  ok: true
+  stale: boolean
+  degraded: boolean
+  degradedReason?: string
+  updatedAt: number
+  cachedAt: number | null
+  timeZone: string
+  todayDateKey: string
+  tomorrowDateKey: string
+  counts: {
+    totalOpen: number
+    needsYou: number
+    overdue: number
+    dueScheduled: number
+    unscheduled: number
+    completedTotal: number
+    completedToday: number
+  }
+  needsYouItems: ProjectedTodoItem[]
+  dueGroups: TodoDueGroup[]
+  projectGroups: TodoProjectGroup[]
+  completedGroups: TodoCompletedGroup[]
+  markdownSnapshot: string
+  health: TodoProjectionHealth
+}
+
+export interface TodoMutationSuccessResult {
+  ok: true
+  status: number
+  action: 'create' | 'toggle' | 'snooze' | 'setDue'
+  todoId: string
+  dueAt?: string
+  dueDate?: string
+  done?: boolean
+  mode?: 'personal-todos' | 'todos'
+  snapshot?: TodoProjectionSnapshot
+}
+
+export interface TodoMutationErrorResult {
+  ok: false
+  status: number
+  error: string
+  code?: string
+}
+
+export type TodoMutationResult = TodoMutationSuccessResult | TodoMutationErrorResult

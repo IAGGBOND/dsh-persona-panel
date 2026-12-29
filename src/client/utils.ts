@@ -1,8 +1,12 @@
 import type * as ReactNS from 'react'
+import type { GlassPreset, HomeSectionConfig, HomeSectionId } from '../shared/types'
 import type { DshPluginContext, TranslateFn } from './globals'
 import {
   AUTO_LANDING_KEY,
   BUILTIN_ENGINE_META,
+  DEFAULT_HOME_SECTIONS,
+  DOCS_ROUTE,
+  GLASS_PRESET_IDS,
   PREVIEW_WIDTH_KEY,
   ROUTE_STORAGE_KEY,
   ROUTES,
@@ -12,6 +16,58 @@ import {
 } from './constants'
 
 // === 4. Pure Utilities ===
+export function normalizeClientGlassPreset(raw: unknown): GlassPreset {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+  return (GLASS_PRESET_IDS as readonly string[]).includes(clean) ? (clean as GlassPreset) : 'smoky'
+}
+
+export function normalizeClientSafePath(rawPath: unknown): string | null {
+  if (typeof rawPath !== 'string') return null
+  const trimmed = rawPath.trim()
+  if (!trimmed || trimmed.length > 2048) return null
+  if (/[\x00-\x1f\x7f\\]/.test(trimmed)) return null
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null
+  try {
+    const sentinel = 'http://127.0.0.1:1'
+    const parsed = new URL(trimmed, sentinel)
+    if (
+      parsed.origin !== sentinel ||
+      parsed.protocol !== 'http:' ||
+      parsed.hostname !== '127.0.0.1' ||
+      parsed.port !== '1' ||
+      parsed.username ||
+      parsed.password ||
+      !parsed.pathname.startsWith('/') ||
+      parsed.pathname.startsWith('//')
+    ) {
+      return null
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`
+  } catch {
+    return null
+  }
+}
+
+export function isClientLoopbackHost(host: unknown): boolean {
+  if (typeof host !== 'string' || !host.trim()) return false
+  const clean = host.trim().replace(/^\[|\]$/g, '').toLowerCase()
+  return clean === '127.0.0.1' || clean === 'localhost' || clean === '::1'
+}
+
+export function resolveTrustedProxyOrigin(rawUrl: unknown): string {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return ''
+  try {
+    const parsed = new URL(rawUrl.trim())
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    if (parsed.username || parsed.password) return ''
+    if (!isClientLoopbackHost(parsed.hostname)) return ''
+    const portNum = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80)
+    if (!Number.isInteger(portNum) || portNum <= 0 || portNum > 65535) return ''
+    return parsed.origin
+  } catch {
+    return ''
+  }
+}
 export function readSavedRoute(): string {
   try {
     const saved = window.localStorage.getItem(ROUTE_STORAGE_KEY)
@@ -436,6 +492,123 @@ export function resolveRouteLabel(item: any, t: TranslateFn): string {
   return isEn ? (item.labelEn || item.labelZh || item.id) : (item.labelZh || item.labelEn || item.id)
 }
 
+export function getRoutePathname(routePath: unknown): string {
+  if (typeof routePath !== 'string') return ''
+  const trimmed = routePath.trim()
+  if (!trimmed) return ''
+  const qIdx = trimmed.indexOf('?')
+  const hIdx = trimmed.indexOf('#')
+  const cutIdx = qIdx >= 0 && hIdx >= 0 ? Math.min(qIdx, hIdx) : (qIdx >= 0 ? qIdx : hIdx)
+  return cutIdx >= 0 ? trimmed.slice(0, cutIdx) : trimmed
+}
+
+export function buildDocsRoute(docPath?: string): string {
+  const clean = typeof docPath === 'string' ? docPath.trim() : ''
+  if (!clean) return DOCS_ROUTE
+  return `${DOCS_ROUTE}?path=${encodeURIComponent(clean)}`
+}
+
+export function extractDocsRouteTargetPath(routePath: unknown): string {
+  if (typeof routePath !== 'string') return ''
+  const trimmed = routePath.trim()
+  if (getRoutePathname(trimmed) !== DOCS_ROUTE) return ''
+  const qIdx = trimmed.indexOf('?')
+  if (qIdx < 0) return ''
+  const hIdx = trimmed.indexOf('#', qIdx)
+  const search = hIdx >= 0 ? trimmed.slice(qIdx + 1, hIdx) : trimmed.slice(qIdx + 1)
+  try {
+    return (new URLSearchParams(search).get('path') || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+export function shortenDocPath(rawPath: unknown): string {
+  if (typeof rawPath !== 'string') return ''
+  const trimmed = rawPath.trim()
+  if (!trimmed) return ''
+  const homeMatch = trimmed.match(/^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)([/\\].*)$/)
+  const normalized = homeMatch ? `~${homeMatch[1].replace(/\\/g, '/')}` : trimmed.replace(/\\/g, '/')
+  const parts = normalized.split('/').filter(Boolean)
+  if (normalized.startsWith('~/') && parts.length > 4) {
+    return `~/${parts[1]}/…/${parts[parts.length - 1]}`
+  }
+  if (!normalized.startsWith('~/') && parts.length > 4) {
+    return `/${parts[0]}/…/${parts[parts.length - 2]}/${parts[parts.length - 1]}`
+  }
+  return normalized
+}
+
+export function normalizeHomeSections(raw: unknown): HomeSectionConfig[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return DEFAULT_HOME_SECTIONS.map((s) => ({ ...s }))
+  }
+  const validSet = new Set<string>(DEFAULT_HOME_SECTIONS.map((s) => s.id))
+  const items: HomeSectionConfig[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const obj = entry as Record<string, unknown>
+    const id = typeof obj.id === 'string' ? obj.id.trim() : ''
+    if (!validSet.has(id) || seen.has(id)) continue
+    seen.add(id)
+    items.push({ id: id as HomeSectionId, enabled: obj.enabled !== false })
+  }
+  if (items.length === 0) {
+    return DEFAULT_HOME_SECTIONS.map((s) => ({ ...s }))
+  }
+
+  const insertMissing = (def: HomeSectionConfig, defIdx: number) => {
+    if (def.id === 'todos') {
+      for (const anchor of ['tasks', 'docs', 'deliveries', 'analytics'] as const) {
+        const idx = items.findIndex((x) => x.id === anchor)
+        if (idx >= 0) {
+          items.splice(idx, 0, { ...def })
+          return
+        }
+      }
+      items.push({ ...def })
+      return
+    }
+    if (def.id === 'docs') {
+      for (const afterAnchor of ['tasks', 'todos'] as const) {
+        const idx = items.findIndex((x) => x.id === afterAnchor)
+        if (idx >= 0) {
+          items.splice(idx + 1, 0, { ...def })
+          return
+        }
+      }
+      for (const beforeAnchor of ['deliveries', 'analytics'] as const) {
+        const idx = items.findIndex((x) => x.id === beforeAnchor)
+        if (idx >= 0) {
+          items.splice(idx, 0, { ...def })
+          return
+        }
+      }
+      items.push({ ...def })
+      return
+    }
+    for (let k = defIdx + 1; k < DEFAULT_HOME_SECTIONS.length; k++) {
+      const nextId = DEFAULT_HOME_SECTIONS[k].id
+      const idx = items.findIndex((x) => x.id === nextId)
+      if (idx >= 0) {
+        items.splice(idx, 0, { ...def })
+        return
+      }
+    }
+    items.push({ ...def })
+  }
+
+  for (let i = 0; i < DEFAULT_HOME_SECTIONS.length; i++) {
+    const def = DEFAULT_HOME_SECTIONS[i]
+    if (!seen.has(def.id)) {
+      seen.add(def.id)
+      insertMissing(def, i)
+    }
+  }
+  return items
+}
+
 export function isSidebarNoiseSession(item: any): boolean {
   if (!item || typeof item !== 'object') return false
   if (item.isSubagent === true || item.is_subagent === true) return true
@@ -553,6 +726,7 @@ export function isClientSessionStale(
 ): boolean {
   if (!item || typeof item !== 'object') return false
   if (item.archived === true) return false
+  if (isSidebarNoiseSession(item)) return false
   if (isActiveSidebarStatus(item.status)) return false
   const updatedAt = Number(item.updatedAt) || 0
   if (updatedAt <= 0) return false

@@ -3,21 +3,29 @@ import {
   ANALYTICS_PATH,
   ARCHIVE_PATH,
   ATTENTION_PATH,
-  CLAUDE_QUOTA_CACHE_FILE,
-  CLAUDE_QUOTA_REFRESH_PATH,
   DEFAULT_MACHINE_ID,
+  DOCS_FILE,
+  DOCS_PATH,
   FILE_PATH,
   LAUNCH_PATH,
   PLUGIN_NAME,
   PLUGIN_VERSION,
+  PERSONA_TOKEN_FILE,
+  PERSONA_TOKEN_ORIGIN_FILE,
   PROMOTE_PATH,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
+  PROXY_CLIENT_TOKEN_PREFIX,
+  PROXY_LAUNCH_QUERY_PARAM,
+  PROXY_SESSION_COOKIE_NAME,
+  QUOTAS_CACHE_FILE,
   QUOTAS_PATH,
   QUOTA_PROVIDERS_FILE,
   QUOTA_PROVIDERS_PATH,
+  QUOTA_REFRESH_PATH,
   SESSIONS_PATH,
   SETTINGS_FILE,
   SETTINGS_PATH,
+  TODOS_PATH,
   TOKEN_PATH,
   TELEMETRY_PATH,
   classifySource,
@@ -60,11 +68,17 @@ import {
   validateSettingsPatch,
 } from './server/settings'
 import {
+  buildFrameAncestorsCsp,
+  buildProxyHtmlCsp,
   formatHostHeader,
+  isAllowedProxyHttpSource,
   isLoopbackHost,
   normalizeHttpOrigin,
   normalizeParentOrigin,
+  normalizeSafeRelativePath,
   parsePersonaUrl,
+  resolveTrustedParentOriginsFromRequest,
+  sanitizeHttpUrl,
   validateExternalBase,
   validateReadRequest,
   validateWriteRequest,
@@ -75,6 +89,8 @@ import {
   probePersonaHealth,
   readLocalPersonaConfig,
   readTokenStatus,
+  resolveCanonicalTokenScope,
+  resolveEnvTokenScope,
   writePersonaToken,
 } from './server/config'
 import {
@@ -115,11 +131,15 @@ import {
   promoteDshSession,
 } from './server/attention'
 import {
+  AGY_CLI_TIMEOUT_MS,
+  AGY_HUB_TIMEOUT_MS,
+  AGY_TOTAL_BUDGET_MS,
   addQuotaProvider,
   clearQuotasCache,
   createQuotaRegistry,
   eraseQuotaProvider,
   extractSafeJsonPath,
+  getProviderQuotaSnapshot,
   getQuotaProvidersState,
   getQuotasSnapshot,
   handleQuotaProvidersMutation,
@@ -129,19 +149,15 @@ import {
   parseAntigravityUsage,
   parseAntigravityUsageJson,
   parseCodexRateLimits,
-  parsePersonaClaudeQuota,
+  parsePersonaAntigravityQuota,
   parsePlatformBalance,
   readAntigravityQuota,
-  readClaudeQuota,
-  readClaudeQuotaCache,
-  refreshClaudeQuota,
-  resetClaudeRefreshCooldown,
-  resolveClaudeQuotaCachePath,
+  refreshProviderQuota,
   resolveDeepSeekKeys,
+  resolveQuotasCachePath,
   restoreQuotaProvider,
   saveQuotaProvidersConfig,
   validateCustomHttpProvider,
-  validateSanitizedClaudeQuotaPayload,
   type QuotaHostContextLike,
 } from './server/quotas'
 import { rewriteUpstreamPathWithToken, startGlassProxy } from './server/proxy'
@@ -151,6 +167,37 @@ import {
   resolveAllowedRoots,
   serveLocalFile,
 } from './server/file-preview'
+import {
+  DEFAULT_DOC_FAVORITES,
+  computeDocRevision,
+  handleDocsMutation,
+  listFavoriteDocs,
+  loadFavoriteDocsConfig,
+  readFavoriteDoc,
+  reorderFavoriteDocs,
+  resolveDocsFilePath,
+  saveFavoriteDocsConfig,
+  toggleFavoriteDocCheckbox,
+  validateFavoriteDocPath,
+} from './server/docs'
+import {
+  addDaysToDateKey,
+  clearTodosCache,
+  diffCalendarDays,
+  endOfDayInTimeZone,
+  extractTodoSummary,
+  formatClockInTimeZone,
+  formatDateKeyInTimeZone,
+  getTodoProjectionSnapshot,
+  handleTodosMutation,
+  inferProjectFromTitle,
+  isValidDateKey,
+  isValidTimeZone,
+  projectTodosPayload,
+  renderTodoProjectionMarkdown,
+  resolveSafeTimeZone,
+  validateTodoId,
+} from './server/todos'
 import { extractErrorCode, logWarn } from './server/logger'
 
 export interface CordisRouteConfig {
@@ -185,15 +232,23 @@ export {
   ANALYTICS_PATH,
   ATTENTION_PATH,
   PROMOTE_PATH,
+  QUOTAS_CACHE_FILE,
   QUOTAS_PATH,
   QUOTA_PROVIDERS_FILE,
   QUOTA_PROVIDERS_PATH,
-  CLAUDE_QUOTA_CACHE_FILE,
-  CLAUDE_QUOTA_REFRESH_PATH,
+  QUOTA_REFRESH_PATH,
   SETTINGS_FILE,
   SETTINGS_PATH,
+  DOCS_FILE,
+  DOCS_PATH,
+  TODOS_PATH,
   TOKEN_PATH,
+  PERSONA_TOKEN_FILE,
+  PERSONA_TOKEN_ORIGIN_FILE,
   PROXY_AUTH_PLACEHOLDER_TOKEN,
+  PROXY_CLIENT_TOKEN_PREFIX,
+  PROXY_LAUNCH_QUERY_PARAM,
+  PROXY_SESSION_COOKIE_NAME,
   classifySource,
   folderName,
   BUILTIN_ENGINES,
@@ -229,6 +284,12 @@ export {
   validateSettingsPatch,
   validateRoutePath,
   normalizeHttpOrigin,
+  normalizeSafeRelativePath,
+  sanitizeHttpUrl,
+  buildFrameAncestorsCsp,
+  buildProxyHtmlCsp,
+  resolveTrustedParentOriginsFromRequest,
+  isAllowedProxyHttpSource,
   isLoopbackHost,
   formatHostHeader,
   parsePersonaUrl,
@@ -237,6 +298,9 @@ export {
   validateWriteRequest,
   clearPersonaConfigCache,
   readLocalPersonaConfig,
+  resolveCanonicalTokenScope,
+  resolveEnvTokenScope,
+  writePersonaToken,
   GLASS_THEME_VARS,
   GLASS_THEME_PRESETS,
   GLASS_THEME_INJECT,
@@ -263,11 +327,15 @@ export {
   getAttentionSnapshot,
   buildPromoteDraft,
   promoteDshSession,
+  AGY_CLI_TIMEOUT_MS,
+  AGY_HUB_TIMEOUT_MS,
+  AGY_TOTAL_BUDGET_MS,
   addQuotaProvider,
   clearQuotasCache,
   createQuotaRegistry,
   eraseQuotaProvider,
   extractSafeJsonPath,
+  getProviderQuotaSnapshot,
   getQuotaProvidersState,
   getQuotasSnapshot,
   handleQuotaProvidersMutation,
@@ -276,25 +344,48 @@ export {
   parseAccountBalance,
   parsePlatformBalance,
   parseCodexRateLimits,
-  parsePersonaClaudeQuota,
   parseAntigravityUsage,
   parseAntigravityUsageJson,
+  parsePersonaAntigravityQuota,
   readAntigravityQuota,
-  readClaudeQuota,
-  readClaudeQuotaCache,
-  refreshClaudeQuota,
-  resetClaudeRefreshCooldown,
-  resolveClaudeQuotaCachePath,
+  refreshProviderQuota,
   resolveDeepSeekKeys,
+  resolveQuotasCachePath,
   restoreQuotaProvider,
   saveQuotaProvidersConfig,
   validateCustomHttpProvider,
-  validateSanitizedClaudeQuotaPayload,
   rewriteUpstreamPathWithToken,
   startGlassProxy,
   isSensitivePath,
   resolveAllowedRoots,
   serveLocalFile,
+  DEFAULT_DOC_FAVORITES,
+  computeDocRevision,
+  resolveDocsFilePath,
+  validateFavoriteDocPath,
+  loadFavoriteDocsConfig,
+  saveFavoriteDocsConfig,
+  listFavoriteDocs,
+  readFavoriteDoc,
+  reorderFavoriteDocs,
+  toggleFavoriteDocCheckbox,
+  handleDocsMutation,
+  addDaysToDateKey,
+  clearTodosCache,
+  diffCalendarDays,
+  endOfDayInTimeZone,
+  extractTodoSummary,
+  formatClockInTimeZone,
+  formatDateKeyInTimeZone,
+  getTodoProjectionSnapshot,
+  handleTodosMutation,
+  inferProjectFromTitle,
+  isValidDateKey,
+  isValidTimeZone,
+  projectTodosPayload,
+  renderTodoProjectionMarkdown,
+  resolveSafeTimeZone,
+  validateTodoId,
 }
 
 export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unknown> = {}): void {
@@ -327,10 +418,38 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
       () =>
         register.call(fetchRegistry, {
           path: LAUNCH_PATH,
-          methods: ['POST'],
+          methods: ['GET', 'POST'],
           requestBody: 'buffered',
           fetch: async (request) => {
-            const writeCheck = validateWriteRequest(request)
+            // Read-only health & proxy-origin probe (never mints launch tickets or consumes session slots)
+            if (request.method === 'GET') {
+              const readCheck = validateReadRequest(request)
+              if (!readCheck.ok) {
+                return Response.json(
+                  { ok: false, error: readCheck.error },
+                  { status: readCheck.status, headers: { 'cache-control': 'no-store' } },
+                )
+              }
+              const cfg = await readLocalPersonaConfig()
+              const online = await probePersonaHealth(cfg)
+              const listenPort = await proxy.getPort()
+              const proxyOrigin = listenPort !== null ? `http://127.0.0.1:${listenPort}` : ''
+              return Response.json(
+                {
+                  ok: true,
+                  probeOnly: true,
+                  authenticated: cfg.token !== null,
+                  online,
+                  proxyOrigin,
+                  baseUrl: cfg.baseUrl,
+                  upstreamBase: cfg.baseUrl,
+                  machineId: DEFAULT_MACHINE_ID,
+                },
+                { headers: { 'cache-control': 'no-store' } },
+              )
+            }
+
+            const writeCheck = validateWriteRequest(request, { requireSourceHeader: true })
             if (!writeCheck.ok) {
               return Response.json(
                 { ok: false, error: writeCheck.error },
@@ -340,17 +459,24 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
             const cfg = await readLocalPersonaConfig()
             let targetPath = '/a'
             let rawExternalBase: unknown = ''
-            let rawParentOrigin = ''
+            let probeOnly = false
             try {
               const body = await request.json() as Record<string, unknown>
-              if (typeof body?.path === 'string' && body.path.startsWith('/') && !body.path.startsWith('//')) {
-                targetPath = body.path
+              if (body?.probeOnly === true) {
+                probeOnly = true
+              }
+              if (body?.path !== undefined && body?.path !== null && body?.path !== '') {
+                const safe = normalizeSafeRelativePath(body.path)
+                if (!safe) {
+                  return Response.json(
+                    { ok: false, error: '无效的启动路径' },
+                    { status: 400, headers: { 'cache-control': 'no-store' } },
+                  )
+                }
+                targetPath = safe
               }
               if (body?.externalBase !== undefined) {
                 rawExternalBase = body.externalBase
-              }
-              if (typeof body?.parentOrigin === 'string') {
-                rawParentOrigin = body.parentOrigin
               }
             } catch (err) {
               logWarn('route.launch', 'Ignored malformed JSON body on launch route', {
@@ -368,24 +494,49 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
             }
             const externalBase = extCheck.baseUrl
 
-            const reqOrigin = normalizeParentOrigin(request.headers.get('origin') || '') || normalizeParentOrigin(request.url)
-            if (reqOrigin) {
-              proxy.registerParentOrigin(reqOrigin)
-            }
-            const clientParentOrigin = normalizeParentOrigin(rawParentOrigin)
-            if (clientParentOrigin) {
-              proxy.registerParentOrigin(clientParentOrigin)
-            }
-
             const token = cfg.token
             const online = await probePersonaHealth(cfg)
-            const proxyPort = await proxy.getPort()
-            const embedBase = proxyPort !== null ? `http://127.0.0.1:${proxyPort}` : externalBase
+            if (probeOnly) {
+              const listenPort = await proxy.getPort()
+              const proxyOrigin = listenPort !== null ? `http://127.0.0.1:${listenPort}` : ''
+              return Response.json(
+                {
+                  ok: true,
+                  probeOnly: true,
+                  authenticated: token !== null,
+                  online,
+                  proxyOrigin,
+                  baseUrl: cfg.baseUrl,
+                  upstreamBase: cfg.baseUrl,
+                  machineId: DEFAULT_MACHINE_ID,
+                },
+                { headers: { 'cache-control': 'no-store' } },
+              )
+            }
+
+            for (const trustedOrigin of resolveTrustedParentOriginsFromRequest(request)) {
+              proxy.registerParentOrigin(trustedOrigin)
+            }
+
             const suffix = targetPath === '/' ? '' : targetPath
+            const listenPort = await proxy.getPort()
+            const expectedProxyOrigin = listenPort !== null ? `http://127.0.0.1:${listenPort}` : ''
+            const launchSession = await proxy.issueLaunchSession(targetPath)
+            let verifiedProxyUrl = ''
+            if (launchSession?.url && expectedProxyOrigin) {
+              try {
+                const parsedLaunch = new URL(launchSession.url)
+                if (parsedLaunch.origin === expectedProxyOrigin) {
+                  verifiedProxyUrl = parsedLaunch.toString()
+                }
+              } catch {}
+            }
+            const embedUrl = verifiedProxyUrl || `${externalBase}${suffix}`
 
             return Response.json(
               {
-                url: `${embedBase}${suffix}`,
+                url: embedUrl,
+                ...(verifiedProxyUrl && launchSession?.bridgeToken ? { bridgeToken: launchSession.bridgeToken } : {}),
                 externalUrl: `${externalBase}${suffix}`,
                 authenticated: token !== null,
                 online,
@@ -584,10 +735,19 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
               )
             }
             const url = new URL(request.url)
-            const bypassCache = url.searchParams.get('fresh') === '1'
-            const data = url.searchParams.get('hub') === '1'
-              ? await readHubOverview(await readLocalPersonaConfig())
-              : await getQuotasSnapshot({ ctx, bypassCache })
+            if (url.searchParams.get('hub') === '1') {
+              const data = await readHubOverview(await readLocalPersonaConfig())
+              return Response.json(data, { headers: { 'cache-control': 'no-store' } })
+            }
+            const providerId = url.searchParams.get('provider')?.trim() || ''
+            if (providerId) {
+              const result = await getProviderQuotaSnapshot(providerId, { ctx })
+              return Response.json(result, {
+                status: result.status || (result.ok ? 200 : 400),
+                headers: { 'cache-control': 'no-store' },
+              })
+            }
+            const data = await getQuotasSnapshot({ ctx, bypassCache: false })
             return Response.json(data, { headers: { 'cache-control': 'no-store' } })
           },
         }),
@@ -597,7 +757,7 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
     scoped.effect(
       () =>
         register.call(fetchRegistry, {
-          path: CLAUDE_QUOTA_REFRESH_PATH,
+          path: QUOTA_REFRESH_PATH,
           methods: ['POST'],
           requestBody: 'buffered',
           fetch: async (request) => {
@@ -608,15 +768,24 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
                 { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
               )
             }
-            const result = await refreshClaudeQuota()
-            const status = result.ok ? 200 : (result.reason === 'timeout' ? 504 : 502)
+            const url = new URL(request.url)
+            let providerId = url.searchParams.get('provider')?.trim() || ''
+            if (!providerId) {
+              try {
+                const body = await request.json() as Record<string, unknown>
+                providerId = typeof body?.provider === 'string'
+                  ? body.provider.trim()
+                  : (typeof body?.id === 'string' ? body.id.trim() : '')
+              } catch {}
+            }
+            const result = await refreshProviderQuota(providerId, { ctx })
             return Response.json(result, {
-              status,
+              status: result.status || (result.ok ? 200 : 400),
               headers: { 'cache-control': 'no-store' },
             })
           },
         }),
-      'dsh-persona-panel: claude quota refresh route',
+      'dsh-persona-panel: quota refresh route',
     )
 
     scoped.effect(
@@ -698,18 +867,30 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
             const check = validateWriteRequest(request)
             if (!check.ok) return fail(check.status, check.status === 415 ? 'unsupported-content-type' : 'invalid-origin')
             if (environmentToken()) return fail(409, 'token-locked-by-env')
-            const body = await request.json().catch(() => null) as { token?: unknown } | null
+            const body = await request.json().catch(() => null) as { token?: unknown; personaUrl?: unknown } | null
             if (typeof body?.token !== 'string' || /[^\x21-\x7e]/.test(body.token.trim())) {
               return fail(400, 'invalid-token')
             }
+            if (body?.personaUrl !== undefined && typeof body.personaUrl !== 'string') {
+              return fail(400, 'invalid-persona-url')
+            }
+            const boundOrigin = typeof body?.personaUrl === 'string' ? body.personaUrl.trim() : undefined
             try {
-              await writePersonaToken(body.token)
+              await writePersonaToken(body.token, boundOrigin !== undefined ? { boundOrigin } : {})
               clearPersonaConfigCache()
               clearAttentionCache()
+              clearTodosCache()
               clearQuotasCache()
-              return Response.json({ ok: true, ...await readTokenStatus() }, { headers })
+              const statusOpts = boundOrigin !== undefined
+                ? { settings: { ...getEffectiveSettingsSync(), personaUrl: boundOrigin, ...(boundOrigin ? { allowRemote: true } : {}) } }
+                : {}
+              return Response.json({ ok: true, ...await readTokenStatus(statusOpts) }, { headers })
             } catch (err) {
-              logWarn('route.token', 'Failed to write Persona credential', { code: extractErrorCode(err) })
+              const code = extractErrorCode(err)
+              if (code === 'remote-https-required' || code === 'invalid-url' || code === 'unsupported-protocol' || code === 'credentials-in-url' || code === 'missing-host' || code === 'invalid-port') {
+                return fail(400, code)
+              }
+              logWarn('route.token', 'Failed to write Persona credential', { code })
               return fail(500, 'token-write-failed')
             }
           },
@@ -762,6 +943,7 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
               onChange: () => {
                 clearPersonaConfigCache()
                 clearAttentionCache()
+                clearTodosCache()
                 clearAnalyticsCache()
                 clearQuotasCache()
               },
@@ -773,6 +955,138 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
           },
         }),
       'dsh-persona-panel: settings route',
+    )
+
+    scoped.effect(
+      () =>
+        register.call(fetchRegistry, {
+          path: DOCS_PATH,
+          methods: ['GET', 'POST', 'DELETE'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            if (request.method === 'GET') {
+              const readCheck = validateReadRequest(request)
+              if (!readCheck.ok) {
+                return Response.json(
+                  { ok: false, error: readCheck.error },
+                  { status: readCheck.status, headers: { 'cache-control': 'no-store' } },
+                )
+              }
+              const url = new URL(request.url)
+              const docPath = url.searchParams.get('path')
+              if (docPath !== null && docPath.trim() !== '') {
+                const res = await readFavoriteDoc(docPath, { getAllowedRoots })
+                return Response.json(res, {
+                  status: res.ok ? 200 : res.status,
+                  headers: { 'cache-control': 'no-store' },
+                })
+              }
+              const list = await listFavoriteDocs({ getAllowedRoots })
+              return Response.json(list, { headers: { 'cache-control': 'no-store' } })
+            }
+
+            const writeCheck = validateWriteRequest(request)
+            if (!writeCheck.ok) {
+              return Response.json(
+                { ok: false, error: writeCheck.error },
+                { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+
+            if (request.method === 'DELETE') {
+              const url = new URL(request.url)
+              let docPath = url.searchParams.get('path') || ''
+              if (!docPath) {
+                try {
+                  const body = await request.json() as Record<string, unknown>
+                  docPath = typeof body?.path === 'string' ? body.path : ''
+                } catch {}
+              }
+              const result = await handleDocsMutation({ action: 'remove', path: docPath }, { getAllowedRoots })
+              return Response.json(result, {
+                status: ('status' in result && result.status) ? result.status : (result.ok ? 200 : 400),
+                headers: { 'cache-control': 'no-store' },
+              })
+            }
+
+            let body: Record<string, unknown> | null = null
+            try {
+              body = await request.json() as Record<string, unknown>
+            } catch (err) {
+              logWarn('route.docs', 'Rejected malformed JSON body on docs route', {
+                route: DOCS_PATH,
+                code: extractErrorCode(err),
+              })
+              return Response.json(
+                { ok: false, error: '无效的 JSON 请求体' },
+                { status: 400, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+            const result = await handleDocsMutation(body || {}, { getAllowedRoots })
+            return Response.json(result, {
+              status: ('status' in result && result.status) ? result.status : (result.ok ? 200 : 400),
+              headers: { 'cache-control': 'no-store' },
+            })
+          },
+        }),
+      'dsh-persona-panel: docs route',
+    )
+
+    scoped.effect(
+      () =>
+        register.call(fetchRegistry, {
+          path: TODOS_PATH,
+          methods: ['GET', 'POST'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            if (request.method === 'GET') {
+              const readCheck = validateReadRequest(request)
+              if (!readCheck.ok) {
+                return Response.json(
+                  { ok: false, error: readCheck.error },
+                  { status: readCheck.status, headers: { 'cache-control': 'no-store' } },
+                )
+              }
+              const url = new URL(request.url)
+              const bypassCache = url.searchParams.get('fresh') === '1'
+              const tzParam = url.searchParams.get('tz') || undefined
+              const data = await getTodoProjectionSnapshot({
+                bypassCache,
+                timeZone: tzParam,
+                tracker,
+              })
+              return Response.json(data, { headers: { 'cache-control': 'no-store' } })
+            }
+
+            const writeCheck = validateWriteRequest(request)
+            if (!writeCheck.ok) {
+              return Response.json(
+                { ok: false, error: writeCheck.error },
+                { status: writeCheck.status, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+
+            let body: Record<string, unknown> | null = null
+            try {
+              body = await request.json() as Record<string, unknown>
+            } catch (err) {
+              logWarn('route.todos', 'Rejected malformed JSON body on todos route', {
+                route: TODOS_PATH,
+                code: extractErrorCode(err),
+              })
+              return Response.json(
+                { ok: false, error: '无效的 JSON 请求体' },
+                { status: 400, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+            const result = await handleTodosMutation(body || {}, { tracker })
+            return Response.json(result, {
+              status: result.status || (result.ok ? 200 : 400),
+              headers: { 'cache-control': 'no-store' },
+            })
+          },
+        }),
+      'dsh-persona-panel: todos route',
     )
 
     scoped.effect(

@@ -126,7 +126,7 @@ test('P2-Cleanup: 移除死代码 readLocalPersonaToken、合并重复辅助函�
   // 验证统一后的 classifySource 与 folderName 行为
   assert.equal(classifySource({ agent: 'codex-cli' }), 'codex')
   assert.equal(classifySource({ agent: 'antigravity-desktop' }), 'agy')
-  assert.equal(classifySource({ agent: 'claude-code' }), 'claude')
+  assert.equal(classifySource({ agent: 'claude-code' }), null)
   assert.equal(classifySource({ assistant: true }, { includePersona: true }), 'persona')
   assert.equal(classifySource({ assistant: true }, { includePersona: false }), null)
   assert.equal(folderName('/Users/alice/repo/demo/'), 'demo')

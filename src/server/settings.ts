@@ -40,13 +40,23 @@ export const MIN_STALE_SESSION_ARCHIVE_DAYS = 1
 export const MAX_STALE_SESSION_ARCHIVE_DAYS = 90
 export const DEFAULT_STALE_SESSION_ARCHIVE_DAYS = 3
 
-export const GLASS_PRESETS = Object.freeze(['smoky', 'clear', 'solid'] as const)
-export const HOME_SECTION_IDS = Object.freeze(['quotas', 'needsYou', 'tasks', 'deliveries', 'analytics'] as const)
+export const GLASS_PRESETS = Object.freeze(['smoky', 'clear', 'solid', 'midnight', 'obsidian'] as const)
+export const HOME_SECTION_IDS = Object.freeze([
+  'needsYou',
+  'quotas',
+  'todos',
+  'tasks',
+  'docs',
+  'deliveries',
+  'analytics',
+] as const)
 
 export const DEFAULT_HOME_SECTIONS: readonly HomeSectionConfig[] = Object.freeze([
-  Object.freeze({ id: 'quotas' as HomeSectionId, enabled: true }),
   Object.freeze({ id: 'needsYou' as HomeSectionId, enabled: true }),
+  Object.freeze({ id: 'quotas' as HomeSectionId, enabled: true }),
+  Object.freeze({ id: 'todos' as HomeSectionId, enabled: true }),
   Object.freeze({ id: 'tasks' as HomeSectionId, enabled: true }),
+  Object.freeze({ id: 'docs' as HomeSectionId, enabled: true }),
   Object.freeze({ id: 'deliveries' as HomeSectionId, enabled: true }),
   Object.freeze({ id: 'analytics' as HomeSectionId, enabled: true }),
 ])
@@ -58,6 +68,8 @@ export const DEFAULT_ROUTES: readonly RouteTabConfig[] = Object.freeze([
   Object.freeze({ id: 'inbox', path: '/inbox', labelZh: '收件箱', labelEn: 'Inbox', enabled: true, builtin: true }),
   Object.freeze({ id: 'new', path: '/j/new', labelZh: '新对话', labelEn: 'New chat', enabled: true, builtin: true }),
   Object.freeze({ id: 'analytics', path: '/__analytics__', labelZh: '统计', labelEn: 'Stats', enabled: true, builtin: true }),
+  Object.freeze({ id: 'todos', path: '/__todos__', labelZh: '待办', labelEn: 'Todos', enabled: true, builtin: true }),
+  Object.freeze({ id: 'docs', path: '/__docs__', labelZh: '文档', labelEn: 'Docs', enabled: true, builtin: true }),
 ])
 
 const ROUTE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
@@ -74,6 +86,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   maxImageBytes: MAX_IMAGE_BYTES,
   autoLanding: true,
   autoHidePersonaSectionsWhenOffline: true,
+  hidePersonaPixel: false,
   quotasRefreshIntervalMs: DEFAULT_QUOTAS_REFRESH_MS,
   staleSessionArchiveDays: DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   homeSections: DEFAULT_HOME_SECTIONS,
@@ -85,6 +98,30 @@ export const DEFAULT_SETTINGS = Object.freeze({
 
 const SETTING_KEYS = Object.freeze(Object.keys(DEFAULT_SETTINGS) as SettingKey[])
 const BUILTIN_ROUTE_IDS = new Set(DEFAULT_ROUTES.map((r) => r.id))
+const BUILTIN_ROUTES_BY_ID = new Map(DEFAULT_ROUTES.map((r) => [r.id, r]))
+const SETTINGS_SCHEMA_VERSION = 2
+
+function getPersistedSchemaVersion(obj: unknown): number {
+  if (!obj || typeof obj !== 'object') return 0
+  const rec = obj as Record<string, unknown> & { __schemaVersion?: number }
+  if (typeof rec.__schemaVersion === 'number' && Number.isFinite(rec.__schemaVersion)) {
+    return rec.__schemaVersion
+  }
+  if (typeof rec.schemaVersion === 'number' && Number.isFinite(rec.schemaVersion)) {
+    return rec.schemaVersion
+  }
+  return 1
+}
+
+function tagSchemaVersion<T extends object>(target: T, version = SETTINGS_SCHEMA_VERSION): T {
+  Object.defineProperty(target, '__schemaVersion', {
+    value: version,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  })
+  return target
+}
 
 export interface SettingsFileOptions extends LogOptions {
   env?: NodeJS.ProcessEnv
@@ -99,6 +136,7 @@ export interface ValidateSettingsPatchOptions {
   strict?: boolean
   homeDir?: string
   currentSettings?: Partial<PluginSettings>
+  migrateLegacyRoutes?: boolean
 }
 
 export type ValidateFieldResult<T = unknown> =
@@ -184,6 +222,7 @@ function cloneDefaultSettings(): PluginSettings {
     maxImageBytes: DEFAULT_SETTINGS.maxImageBytes,
     autoLanding: DEFAULT_SETTINGS.autoLanding,
     autoHidePersonaSectionsWhenOffline: DEFAULT_SETTINGS.autoHidePersonaSectionsWhenOffline,
+    hidePersonaPixel: DEFAULT_SETTINGS.hidePersonaPixel,
     quotasRefreshIntervalMs: DEFAULT_SETTINGS.quotasRefreshIntervalMs,
     staleSessionArchiveDays: DEFAULT_SETTINGS.staleSessionArchiveDays,
     homeSections: DEFAULT_HOME_SECTIONS.map((s) => ({ ...s })),
@@ -366,17 +405,70 @@ function validateHomeSections(
     return { ok: false, error: 'homeSections 必须为数组或有序对象' }
   }
 
-  for (const def of DEFAULT_HOME_SECTIONS) {
-    if (!seen.has(def.id)) {
+  const insertMissingSection = (def: HomeSectionConfig, defIdx: number) => {
+    if (def.id === 'todos') {
+      for (const anchor of ['tasks', 'docs', 'deliveries', 'analytics'] as const) {
+        const idx = items.findIndex((x) => x.id === anchor)
+        if (idx >= 0) {
+          items.splice(idx, 0, { ...def })
+          return
+        }
+      }
       items.push({ ...def })
+      return
+    }
+    if (def.id === 'docs') {
+      for (const afterAnchor of ['tasks', 'todos'] as const) {
+        const idx = items.findIndex((x) => x.id === afterAnchor)
+        if (idx >= 0) {
+          items.splice(idx + 1, 0, { ...def })
+          return
+        }
+      }
+      for (const beforeAnchor of ['deliveries', 'analytics'] as const) {
+        const idx = items.findIndex((x) => x.id === beforeAnchor)
+        if (idx >= 0) {
+          items.splice(idx, 0, { ...def })
+          return
+        }
+      }
+      items.push({ ...def })
+      return
+    }
+    for (let k = defIdx + 1; k < DEFAULT_HOME_SECTIONS.length; k++) {
+      const nextId = DEFAULT_HOME_SECTIONS[k].id
+      const idx = items.findIndex((x) => x.id === nextId)
+      if (idx >= 0) {
+        items.splice(idx, 0, { ...def })
+        return
+      }
+    }
+    items.push({ ...def })
+  }
+
+  for (let i = 0; i < DEFAULT_HOME_SECTIONS.length; i++) {
+    const def = DEFAULT_HOME_SECTIONS[i]
+    if (!seen.has(def.id)) {
+      seen.add(def.id)
+      insertMissingSection(def, i)
     }
   }
   return { ok: true, value: items }
 }
 
+function allocateDisambiguatedCustomRouteId(baseId: string, usedIds: Set<string>): string {
+  const stem = `custom-${baseId}`.slice(0, 28)
+  if (!usedIds.has(stem) && !BUILTIN_ROUTE_IDS.has(stem)) return stem
+  for (let i = 2; i <= 99; i++) {
+    const candidate = `${stem}-${i}`.slice(0, 32)
+    if (!usedIds.has(candidate) && !BUILTIN_ROUTE_IDS.has(candidate)) return candidate
+  }
+  return `custom-route-${Date.now() % 10000}`
+}
+
 function validateRoutes(
   raw: unknown,
-  { strict = false }: { strict?: boolean } = {},
+  { strict = false, migrateLegacy = false }: { strict?: boolean; migrateLegacy?: boolean } = {},
 ): ValidateFieldResult<RouteTabConfig[]> {
   if (!Array.isArray(raw)) {
     return { ok: false, error: 'routes 必须为数组' }
@@ -389,18 +481,23 @@ function validateRoutes(
       continue
     }
     const obj = entry as Record<string, unknown>
-    const id = typeof obj.id === 'string' ? obj.id.trim().toLowerCase() : ''
+    let id = typeof obj.id === 'string' ? obj.id.trim().toLowerCase() : ''
     if (!ROUTE_ID_RE.test(id)) {
       if (strict) return { ok: false, error: `非法的路由 ID: ${id}` }
-      continue
-    }
-    if (seenIds.has(id)) {
-      if (strict) return { ok: false, error: `重复的路由 ID: ${id}` }
       continue
     }
     const pathCheck = validateRoutePath(obj.path)
     if (!pathCheck.ok) {
       if (strict) return pathCheck
+      continue
+    }
+    const builtinDef = BUILTIN_ROUTES_BY_ID.get(id)
+    const isTrueBuiltin = Boolean(builtinDef && builtinDef.path === pathCheck.value)
+    if (builtinDef && !isTrueBuiltin && migrateLegacy && !strict) {
+      id = allocateDisambiguatedCustomRouteId(id, seenIds)
+    }
+    if (seenIds.has(id)) {
+      if (strict) return { ok: false, error: `重复的路由 ID: ${id}` }
       continue
     }
     const labelZh = typeof obj.labelZh === 'string' ? obj.labelZh.trim().slice(0, 40) : ''
@@ -417,12 +514,20 @@ function validateRoutes(
       labelZh: labelZh || labelEn,
       labelEn: labelEn || labelZh,
       enabled: obj.enabled !== false,
-      builtin: BUILTIN_ROUTE_IDS.has(id),
+      builtin: isTrueBuiltin,
     })
-    if (out.length >= 24) break
+    if (out.length >= 32) break
   }
   if (strict && out.length === 0) {
     return { ok: false, error: 'routes 不能为空' }
+  }
+  if (!strict && migrateLegacy && out.length > 0) {
+    for (const def of DEFAULT_ROUTES) {
+      if (!seenIds.has(def.id) && out.length < 32) {
+        seenIds.add(def.id)
+        out.push({ ...def })
+      }
+    }
   }
   return { ok: true, value: out.length > 0 ? out : DEFAULT_ROUTES.map((r) => ({ ...r })) }
 }
@@ -481,7 +586,7 @@ function validateErasedEngineIds(
 function validateField(
   key: SettingKey,
   value: unknown,
-  options: { strict?: boolean; homeDir?: string } = {},
+  options: { strict?: boolean; homeDir?: string; migrateLegacyRoutes?: boolean } = {},
 ): ValidateFieldResult {
   const strict = options.strict === true
   const homeDir = options.homeDir || homedir()
@@ -491,6 +596,7 @@ function validateField(
     case 'allowRemote':
     case 'autoLanding':
     case 'autoHidePersonaSectionsWhenOffline':
+    case 'hidePersonaPixel':
       return parseBoolStrict(value)
     case 'proxyPort':
       return parseIntRange(value, 1, 65535, 'proxyPort')
@@ -511,12 +617,14 @@ function validateField(
     case 'homeSections':
       return validateHomeSections(value, { strict })
     case 'routes':
-      return validateRoutes(value, { strict })
-    case 'glassPreset':
-      if (typeof value === 'string' && (GLASS_PRESETS as readonly string[]).includes(value.trim())) {
-        return { ok: true, value: value.trim() as GlassPreset }
+      return validateRoutes(value, { strict, migrateLegacy: options.migrateLegacyRoutes === true })
+    case 'glassPreset': {
+      const cleanPreset = typeof value === 'string' ? value.trim().toLowerCase() : ''
+      if ((GLASS_PRESETS as readonly string[]).includes(cleanPreset)) {
+        return { ok: true, value: cleanPreset as GlassPreset }
       }
       return { ok: false, error: `glassPreset 仅支持 ${GLASS_PRESETS.join(' / ')}` }
+    }
     case 'customEngines':
       return validateCustomEnginesList(value, { strict })
     case 'erasedEngineIds':
@@ -534,6 +642,7 @@ export function validateSettingsPatch(
     return { ok: false, status: 400, error: '配置更新体必须为 JSON 对象' }
   }
   const strict = options.strict !== false
+  const migrateLegacyRoutes = !strict && options.migrateLegacyRoutes === true
   const values: Record<string, unknown> = {}
   for (const [key, val] of Object.entries(patch as Record<string, unknown>)) {
     if (!(SETTING_KEYS as readonly string[]).includes(key)) {
@@ -542,7 +651,11 @@ export function validateSettingsPatch(
       }
       continue
     }
-    const res = validateField(key as SettingKey, val, { strict, homeDir: options.homeDir })
+    const res = validateField(key as SettingKey, val, {
+      strict,
+      homeDir: options.homeDir,
+      migrateLegacyRoutes,
+    })
     if (!res.ok) {
       if (strict) return { ok: false, status: 400, error: res.error }
       continue
@@ -626,6 +739,11 @@ function readEnvLayer(env: NodeJS.ProcessEnv = process.env, homeDir = homedir())
     if (b.ok) layer.autoHidePersonaSectionsWhenOffline = b.value
   }
 
+  if (typeof env?.DSH_PERSONA_HIDE_PIXEL === 'string' && env.DSH_PERSONA_HIDE_PIXEL.trim() !== '') {
+    const b = parseBoolEnv(env.DSH_PERSONA_HIDE_PIXEL)
+    if (b.ok) layer.hidePersonaPixel = b.value
+  }
+
   if (typeof env?.DSH_PERSONA_QUOTAS_REFRESH_MS === 'string' && env.DSH_PERSONA_QUOTAS_REFRESH_MS.trim() !== '') {
     const r = parseIntRange(env.DSH_PERSONA_QUOTAS_REFRESH_MS, MIN_QUOTAS_REFRESH_MS, MAX_QUOTAS_REFRESH_MS, 'quotasRefreshIntervalMs')
     if (r.ok) layer.quotasRefreshIntervalMs = r.value
@@ -646,7 +764,8 @@ function readEnvLayer(env: NodeJS.ProcessEnv = process.env, homeDir = homedir())
 
 function readPluginConfigLayer(pluginConfig: unknown, homeDir = homedir()): Partial<PluginSettings> {
   if (!pluginConfig || typeof pluginConfig !== 'object') return {}
-  const check = validateSettingsPatch(pluginConfig, { strict: false, homeDir })
+  const migrateLegacyRoutes = getPersistedSchemaVersion(pluginConfig) < SETTINGS_SCHEMA_VERSION
+  const check = validateSettingsPatch(pluginConfig, { strict: false, homeDir, migrateLegacyRoutes })
   return check.ok ? check.values : {}
 }
 
@@ -662,12 +781,13 @@ export async function loadPersistedSettings(options: SettingsFileOptions = {}): 
       settingsCache.mtimeMs === info.mtimeMs &&
       settingsCache.size === info.size
     ) {
-      return { ...settingsCache.persisted }
+      return tagSchemaVersion({ ...settingsCache.persisted }, SETTINGS_SCHEMA_VERSION)
     }
     const raw = await readFile(filePath, 'utf8')
     const parsed = JSON.parse(raw)
-    const validated = validateSettingsPatch(parsed, { strict: false, homeDir })
-    const persisted = validated.ok ? validated.values : {}
+    const migrateLegacyRoutes = getPersistedSchemaVersion(parsed) < SETTINGS_SCHEMA_VERSION
+    const validated = validateSettingsPatch(parsed, { strict: false, homeDir, migrateLegacyRoutes })
+    const persisted = tagSchemaVersion(validated.ok ? validated.values : {}, SETTINGS_SCHEMA_VERSION)
     if (!bypassCache) {
       settingsCache = {
         filePath,
@@ -676,7 +796,7 @@ export async function loadPersistedSettings(options: SettingsFileOptions = {}): 
         persisted,
       }
     }
-    return { ...persisted }
+    return tagSchemaVersion({ ...persisted }, SETTINGS_SCHEMA_VERSION)
   } catch (err) {
     const code = extractErrorCode(err)
     if (code !== 'ENOENT') {
@@ -685,7 +805,7 @@ export async function loadPersistedSettings(options: SettingsFileOptions = {}): 
     if (!bypassCache && settingsCache.filePath === filePath) {
       clearSettingsCache()
     }
-    return {}
+    return tagSchemaVersion({}, SETTINGS_SCHEMA_VERSION)
   }
 }
 
@@ -701,12 +821,13 @@ export function loadPersistedSettingsSync(options: SettingsFileOptions = {}): Pa
       settingsCache.mtimeMs === info.mtimeMs &&
       settingsCache.size === info.size
     ) {
-      return { ...settingsCache.persisted }
+      return tagSchemaVersion({ ...settingsCache.persisted }, SETTINGS_SCHEMA_VERSION)
     }
     const raw = readFileSync(filePath, 'utf8')
     const parsed = JSON.parse(raw)
-    const validated = validateSettingsPatch(parsed, { strict: false, homeDir })
-    const persisted = validated.ok ? validated.values : {}
+    const migrateLegacyRoutes = getPersistedSchemaVersion(parsed) < SETTINGS_SCHEMA_VERSION
+    const validated = validateSettingsPatch(parsed, { strict: false, homeDir, migrateLegacyRoutes })
+    const persisted = tagSchemaVersion(validated.ok ? validated.values : {}, SETTINGS_SCHEMA_VERSION)
     if (!bypassCache) {
       settingsCache = {
         filePath,
@@ -715,9 +836,9 @@ export function loadPersistedSettingsSync(options: SettingsFileOptions = {}): Pa
         persisted,
       }
     }
-    return { ...persisted }
+    return tagSchemaVersion({ ...persisted }, SETTINGS_SCHEMA_VERSION)
   } catch {
-    return {}
+    return tagSchemaVersion({}, SETTINGS_SCHEMA_VERSION)
   }
 }
 
@@ -729,7 +850,7 @@ export async function savePersistedSettings(
   await mkdir(path.dirname(filePath), { recursive: true })
   const validated = validateSettingsPatch(nextPersisted, { homeDir: options.homeDir })
   if (!validated.ok) throw new Error(validated.error)
-  const payload = JSON.stringify(validated.values, null, 2) + '\n'
+  const payload = JSON.stringify({ schemaVersion: SETTINGS_SCHEMA_VERSION, ...validated.values }, null, 2) + '\n'
   await writeFile(filePath, payload, 'utf8')
   clearSettingsCache()
   return nextPersisted
@@ -742,7 +863,8 @@ export function mergeSettingsLayers({
   homeDir = homedir(),
 }: MergeSettingsLayersInput = {}): MergedSettingsLayers {
   const defaults = cloneDefaultSettings()
-  const fileCheck = validateSettingsPatch(persisted, { strict: false, homeDir })
+  const migrateLegacyRoutes = getPersistedSchemaVersion(persisted) < SETTINGS_SCHEMA_VERSION
+  const fileCheck = validateSettingsPatch(persisted, { strict: false, homeDir, migrateLegacyRoutes })
   const fileLayer: Partial<PluginSettings> = fileCheck.ok ? fileCheck.values : {}
   const pluginLayer = readPluginConfigLayer(pluginConfig, homeDir)
   const envLayer = readEnvLayer(env, homeDir)

@@ -5,13 +5,13 @@ import {
   ARCHIVE_PATH,
   BUILTIN_ENGINE_META,
   DEFAULT_CLIENT_SETTINGS,
-  DEFAULT_HOME_SECTIONS,
   DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
+  GLASS_PRESET_OPTIONS,
   QUOTAS_REFRESH_INTERVAL_MS,
   ROUTES,
   TOKEN_PATH,
 } from '../constants'
-import { resolveRouteLabel } from '../utils'
+import { normalizeClientGlassPreset, normalizeHomeSections, resolveRouteLabel } from '../utils'
 import { ArchiveStaleConfirm } from './ArchiveStaleConfirm'
 
 const TOKEN_ERROR_CODES = new Set([
@@ -21,13 +21,29 @@ const TOKEN_ERROR_CODES = new Set([
   'unsupported-content-type',
   'token-locked-by-env',
   'invalid-token',
+  'invalid-persona-url',
+  'remote-https-required',
+  'invalid-url',
+  'unsupported-protocol',
+  'credentials-in-url',
+  'missing-host',
+  'invalid-port',
   'token-write-failed',
 ])
 
-function PersonaTokenField({ t, isPreview, settingsState, onTokenStatusChange }: {
+let settingsDrawerOwnerSeq = 0
+
+function PersonaTokenField({
+  t,
+  isPreview,
+  settingsState,
+  personaUrlDraft,
+  onTokenStatusChange,
+}: {
   t: TranslateFn
   isPreview: boolean
   settingsState: ClientSettingsState
+  personaUrlDraft: string
   onTokenStatusChange: (status: ClientTokenStatus) => void
 }) {
   const { tokenSource: source, loaded, loadError } = settingsState
@@ -46,7 +62,10 @@ function PersonaTokenField({ t, isPreview, settingsState, onTokenStatusChange }:
         method: 'PUT',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token: clear ? '' : value.trim() }),
+        body: JSON.stringify({
+          token: clear ? '' : value.trim(),
+          ...(!clear && personaUrlDraft.trim() ? { personaUrl: personaUrlDraft.trim() } : {}),
+        }),
       })
       const data = await res.json().catch(() => null)
       if (!res.ok || !data?.ok) {
@@ -99,11 +118,12 @@ export interface PluginSettingsModalProps {
   onRefresh?: () => Promise<ClientSettingsState>
   onTokenStatusChange: (status: ClientTokenStatus) => void
   onMutate: (payload: Record<string, any>) => Promise<{ ok: boolean; data?: any; error?: string }>
+  onPreviewGlassPreset?: (preset: GlassPreset | null, ownerId?: string) => void
   t: TranslateFn
   isPreview?: boolean
 }
 
-export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, onTokenStatusChange, onMutate, t, isPreview = false }: PluginSettingsModalProps) {
+export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, onTokenStatusChange, onMutate, onPreviewGlassPreset, t, isPreview = false }: PluginSettingsModalProps) {
   const current = settingsState?.settings || DEFAULT_CLIENT_SETTINGS
   const lockedSet = new Set(Array.isArray(settingsState?.lockedByEnv) ? settingsState.lockedByEnv : [])
   const enginesState = settingsState?.engines || { activeEngines: Object.values(BUILTIN_ENGINE_META), erasedBuiltins: [] }
@@ -114,12 +134,11 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
     extraBlockedText: Array.isArray(current.extraBlockedPatterns) ? current.extraBlockedPatterns.join('\n') : '',
     autoLanding: current.autoLanding !== false,
     autoHidePersonaSectionsWhenOffline: current.autoHidePersonaSectionsWhenOffline !== false,
+    hidePersonaPixel: Boolean(current.hidePersonaPixel),
     quotasRefreshSec: Math.round((current.quotasRefreshIntervalMs || QUOTAS_REFRESH_INTERVAL_MS) / 1000),
     staleSessionArchiveDays: Number(current.staleSessionArchiveDays) || DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
-    glassPreset: current.glassPreset || 'smoky',
-    homeSections: Array.isArray(current.homeSections) && current.homeSections.length > 0
-      ? current.homeSections.map((s) => ({ ...s }))
-      : DEFAULT_HOME_SECTIONS.map((s) => ({ ...s })),
+    glassPreset: normalizeClientGlassPreset(current.glassPreset),
+    homeSections: normalizeHomeSections(current.homeSections),
     routes: Array.isArray(current.routes) && current.routes.length > 0
       ? current.routes.map((r) => ({ ...r }))
       : DEFAULT_CLIENT_SETTINGS.routes.map((r) => ({ ...r })),
@@ -131,12 +150,41 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
   const [archivingStale, setArchivingStale] = React.useState(false)
   const [statusMsg, setStatusMsg] = React.useState('')
   const [archivePreview, setArchivePreview] = React.useState<any>(null)
+  const previewOwnerRef = React.useRef<string>('')
+  const onPreviewRef = React.useRef(onPreviewGlassPreset)
+  onPreviewRef.current = onPreviewGlassPreset
 
   const needsSettings = !isPreview && settingsState.loaded !== true
   const canMutate = !isPreview && !needsSettings && draftSource === current && !saving
   React.useEffect(() => {
     if (open && needsSettings) void onRefresh?.()
   }, [open, needsSettings, onRefresh])
+
+  React.useEffect(() => {
+    if (!open) return () => {}
+    const ownerId = `settings-drawer-${++settingsDrawerOwnerSeq}`
+    previewOwnerRef.current = ownerId
+    return () => {
+      if (previewOwnerRef.current === ownerId) {
+        previewOwnerRef.current = ''
+      }
+      onPreviewRef.current?.(null, ownerId)
+    }
+  }, [open])
+
+  React.useEffect(() => {
+    if (!open || Boolean(archivePreview)) return () => {}
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !ev.defaultPrevented) {
+        ev.preventDefault()
+        const activeOwner = previewOwnerRef.current
+        if (activeOwner) onPreviewRef.current?.(null, activeOwner)
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, archivePreview, onClose])
 
   React.useEffect(() => {
     if (!open) return
@@ -147,12 +195,11 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
       extraBlockedText: Array.isArray(current.extraBlockedPatterns) ? current.extraBlockedPatterns.join('\n') : '',
       autoLanding: current.autoLanding !== false,
       autoHidePersonaSectionsWhenOffline: current.autoHidePersonaSectionsWhenOffline !== false,
+      hidePersonaPixel: Boolean(current.hidePersonaPixel),
       quotasRefreshSec: Math.round((current.quotasRefreshIntervalMs || QUOTAS_REFRESH_INTERVAL_MS) / 1000),
       staleSessionArchiveDays: Number(current.staleSessionArchiveDays) || DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
-      glassPreset: current.glassPreset || 'smoky',
-      homeSections: Array.isArray(current.homeSections) && current.homeSections.length > 0
-        ? current.homeSections.map((s) => ({ ...s }))
-        : DEFAULT_HOME_SECTIONS.map((s) => ({ ...s })),
+      glassPreset: normalizeClientGlassPreset(current.glassPreset),
+      homeSections: normalizeHomeSections(current.homeSections),
       routes: Array.isArray(current.routes) && current.routes.length > 0
         ? current.routes.map((r) => ({ ...r }))
         : DEFAULT_CLIENT_SETTINGS.routes.map((r) => ({ ...r })),
@@ -162,6 +209,20 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
   }, [open, current])
 
   if (!open) return null
+
+  const activeDraftPreset = normalizeClientGlassPreset(draft.glassPreset)
+  const isEnglishLocale = t('settings.open') === 'Settings'
+  const releaseActivePreview = (ownerId = previewOwnerRef.current) => {
+    if (ownerId) {
+      onPreviewGlassPreset?.(null, ownerId)
+    } else {
+      onPreviewGlassPreset?.(null)
+    }
+  }
+  const handleDismiss = () => {
+    releaseActivePreview()
+    onClose()
+  }
 
   const moveSection = (index: number, delta: number) => {
     const target = index + delta
@@ -226,6 +287,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
       setStatusMsg(t('settings.staleArchiveInvalid'))
       return
     }
+    const saveOwnerId = previewOwnerRef.current
     setSaving(true)
     setStatusMsg('')
     const allowedRoots = draft.allowedRootsText.split('\n').map((s) => s.trim()).filter(Boolean)
@@ -238,6 +300,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
       extraBlockedPatterns,
       autoLanding: Boolean(draft.autoLanding),
       autoHidePersonaSectionsWhenOffline: Boolean(draft.autoHidePersonaSectionsWhenOffline),
+      hidePersonaPixel: Boolean(draft.hidePersonaPixel),
       quotasRefreshIntervalMs: intervalMs,
       staleSessionArchiveDays: staleDays,
       glassPreset: draft.glassPreset,
@@ -245,6 +308,9 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
       routes: draft.routes,
     })
     setSaving(false)
+    if (res?.ok) {
+      releaseActivePreview(saveOwnerId)
+    }
     setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
   }
 
@@ -253,12 +319,31 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
     setArchivePreview(null)
     setArchivingStale(true)
     try {
-      const res = await fetch(ARCHIVE_PATH, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'archiveStale', days: staleDays }) })
+      const res = await fetch(ARCHIVE_PATH, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'archiveStale', days: staleDays }),
+      })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok || !data?.ok) setStatusMsg(data?.error || t('settings.staleArchiveFailed'))
-      else if (Number(data.archivedCount) > 0) setStatusMsg(t('settings.staleArchiveDone').replace('{archived}', String(data.archivedCount)).replace('{days}', String(data.days || staleDays)))
-      else setStatusMsg(t('settings.staleArchiveEmpty').replace('{days}', String(data.days || staleDays)))
-    } catch { setStatusMsg(t('settings.staleArchiveFailed')) } finally { setArchivingStale(false) }
+      if (!res.ok || !data?.ok) {
+        setStatusMsg(data?.error || t('settings.staleArchiveFailed'))
+      } else if (Number(data.archivedCount) > 0) {
+        setStatusMsg(
+          t('settings.staleArchiveDone')
+            .replace('{archived}', String(data.archivedCount))
+            .replace('{days}', String(data.days || staleDays)),
+        )
+      } else {
+        setStatusMsg(
+          t('settings.staleArchiveEmpty').replace('{days}', String(data.days || staleDays)),
+        )
+      }
+    } catch {
+      setStatusMsg(t('settings.staleArchiveFailed'))
+    } finally {
+      setArchivingStale(false)
+    }
   }
 
   const handleArchiveStale = async () => {
@@ -291,9 +376,13 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
 
   const handleReset = async () => {
     if (!canMutate) return
+    const resetOwnerId = previewOwnerRef.current
     setSaving(true)
     const res = await onMutate({ action: 'reset' })
     setSaving(false)
+    if (res?.ok) {
+      releaseActivePreview(resetOwnerId)
+    }
     setStatusMsg(res?.ok ? t('settings.resetDone') : (res?.error || t('settings.saveFailed')))
   }
 
@@ -322,17 +411,25 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
 
   const handleEraseEngine = async (id: string) => {
     if (!canMutate) return
+    const opOwnerId = previewOwnerRef.current
     setSaving(true)
     const res = await onMutate({ action: 'eraseEngine', id })
     setSaving(false)
+    if (res?.ok) {
+      releaseActivePreview(opOwnerId)
+    }
     setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
   }
 
   const handleRestoreEngine = async (id: string) => {
     if (!canMutate) return
+    const opOwnerId = previewOwnerRef.current
     setSaving(true)
     const res = await onMutate({ action: 'restoreEngine', id })
     setSaving(false)
+    if (res?.ok) {
+      releaseActivePreview(opOwnerId)
+    }
     setStatusMsg(res?.ok ? t('settings.saved') : (res?.error || t('settings.saveFailed')))
   }
 
@@ -342,17 +439,23 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
 
   return h(
     'div',
-    { className: 'dsh-settings-backdrop', 'data-panel': 'plugin-settings', role: 'dialog', 'aria-label': t('settings.title') },
+    {
+      className: 'dsh-settings-backdrop',
+      'data-panel': 'plugin-settings',
+      'data-glass-preset': activeDraftPreset,
+      role: 'dialog',
+      'aria-label': t('settings.title'),
+    },
     h(
       'div',
-      { className: 'dsh-settings-drawer' },
+      { className: 'dsh-settings-drawer', 'data-glass-preset': activeDraftPreset },
       h(
         'div',
         { className: 'dsh-settings-head' },
         h('span', { className: 'dsh-settings-title' }, `⚙ ${t('settings.title')}`),
         h(
           'button',
-          { type: 'button', className: 'dsh-settings-mini-btn', onClick: onClose },
+          { type: 'button', className: 'dsh-settings-mini-btn', onClick: handleDismiss },
           t('settings.close'),
         ),
       ),
@@ -398,17 +501,25 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
             }),
           ),
           h(
+            'label',
+            { className: 'dsh-settings-row', title: t('settings.hidePersonaPixelHint') },
+            h('span', null, t('settings.hidePersonaPixel'), ' ', envBadge('hidePersonaPixel')),
+            h('input', {
+              type: 'checkbox',
+              'data-setting': 'hidePersonaPixel',
+              checked: draft.hidePersonaPixel,
+              disabled: lockedSet.has('hidePersonaPixel'),
+              onChange: (e) => setDraft((p) => ({ ...p, hidePersonaPixel: e.target.checked })),
+            }),
+          ),
+          h(
             'div',
-            { className: 'dsh-settings-row' },
+            { className: 'dsh-settings-col dsh-settings-glass-field' },
             h('span', null, t('settings.glassPreset'), ' ', envBadge('glassPreset')),
             h(
               'div',
-              { className: 'dsh-settings-segmented', role: 'group' },
-              [
-                { id: 'smoky', key: 'settings.glassSmoky' },
-                { id: 'clear', key: 'settings.glassClear' },
-                { id: 'solid', key: 'settings.glassSolid' },
-              ].map((opt) =>
+              { className: 'dsh-settings-segmented', 'data-role': 'glass-preset-picker', role: 'group' },
+              GLASS_PRESET_OPTIONS.map((opt) =>
                 h(
                   'button',
                   {
@@ -416,11 +527,17 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
                     type: 'button',
                     className: 'dsh-settings-seg-btn',
                     'data-glass-option': opt.id,
-                    'aria-pressed': draft.glassPreset === opt.id,
+                    'aria-pressed': activeDraftPreset === opt.id,
+                    title: t(opt.descKey),
                     disabled: lockedSet.has('glassPreset'),
-                    onClick: () => setDraft((p) => ({ ...p, glassPreset: opt.id as GlassPreset })),
+                    onClick: () => {
+                      setDraft((p) => ({ ...p, glassPreset: opt.id }))
+                      onPreviewGlassPreset?.(opt.id, previewOwnerRef.current || undefined)
+                    },
                   },
-                  t(opt.key),
+                  h('span', { className: 'dsh-settings-glass-swatch', 'data-swatch': opt.id, 'aria-hidden': 'true' }),
+                  h('span', { className: 'dsh-settings-seg-label' }, t(opt.labelKey)),
+                  !isEnglishLocale && h('span', { className: 'dsh-settings-seg-sub' }, opt.enTag),
                 ),
               ),
             ),
@@ -620,7 +737,13 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
               onChange: (e) => setDraft((p) => ({ ...p, allowRemote: e.target.checked })),
             }),
           ),
-          h(PersonaTokenField, { t, isPreview, settingsState, onTokenStatusChange }),
+          h(PersonaTokenField, {
+            t,
+            isPreview,
+            settingsState,
+            personaUrlDraft: draft.personaUrl,
+            onTokenStatusChange,
+          }),
           h(
             'label',
             { className: 'dsh-settings-col' },
@@ -758,7 +881,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
           { style: { display: 'inline-flex', gap: '6px' } },
           h(
             'button',
-            { type: 'button', className: 'dsh-settings-mini-btn', onClick: onClose },
+            { type: 'button', className: 'dsh-settings-mini-btn', onClick: handleDismiss },
             t('settings.close'),
           ),
           h(

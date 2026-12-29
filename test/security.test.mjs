@@ -309,7 +309,29 @@ test('P0-2/P0-4: startGlassProxy 校验 Host/Origin、注入 Authorization 与 f
     const proxyPort = await proxy.getPort()
     assert.ok(proxyPort > 0)
 
-    // 1. 正常 Host 请求 HTML：验证服务端注入 Authorization、删除 X-Frame-Options、补上 CSP frame-ancestors
+    // 0. 未携带宿主签发嵌入会话凭证的本机 HTTP / WS 调用一律 403 且绝不向上游转发或附加凭据
+    const unauthHttpStatus = await new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port: proxyPort,
+          path: '/a',
+          headers: { host: `127.0.0.1:${proxyPort}`, accept: 'text/html' },
+        },
+        (res) => {
+          res.resume()
+          res.on('end', () => resolve(res.statusCode))
+        },
+      )
+      req.on('error', reject)
+      req.end()
+    })
+    assert.equal(unauthHttpStatus, 403)
+    assert.equal(seenAuth.length, 0, '未鉴权调用严禁触发上游转发')
+
+    const grant = proxy.issueEmbedSession()
+
+    // 1. 携带宿主签发嵌入会话凭证 + 合法同源 Origin/Sec-Fetch-Site + 正常 Host 请求 HTML
     const okRes = await new Promise((resolve, reject) => {
       const req = http.request(
         {
@@ -318,7 +340,10 @@ test('P0-2/P0-4: startGlassProxy 校验 Host/Origin、注入 Authorization 与 f
           path: '/a',
           headers: {
             host: `127.0.0.1:${proxyPort}`,
+            origin: `http://127.0.0.1:${proxyPort}`,
+            'sec-fetch-site': 'same-origin',
             accept: 'text/html',
+            cookie: grant.cookieHeader,
             authorization: 'Bearer spoofed',
           },
         },
@@ -331,6 +356,27 @@ test('P0-2/P0-4: startGlassProxy 校验 Host/Origin、注入 Authorization 与 f
       req.on('error', reject)
       req.end()
     })
+
+    // 1b. 仅携带会话 Cookie 但缺少来源头或跨站 Origin/Sec-Fetch-Site 时，HTTP 代理与 WS 同等严格拒绝 403
+    for (const badHeaders of [
+      { host: `127.0.0.1:${proxyPort}`, cookie: grant.cookieHeader, accept: 'text/html' },
+      { host: `127.0.0.1:${proxyPort}`, cookie: grant.cookieHeader, origin: 'https://evil.example.com', 'sec-fetch-site': 'cross-site' },
+      { host: `127.0.0.1:${proxyPort}`, cookie: grant.cookieHeader, origin: 'http://127.0.0.1:9999', 'sec-fetch-site': 'same-site' },
+      { host: `127.0.0.1:${proxyPort}`, cookie: grant.cookieHeader, 'sec-fetch-site': 'cross-site' },
+    ]) {
+      const rejectedStatus = await new Promise((resolve, reject) => {
+        const req = http.request(
+          { host: '127.0.0.1', port: proxyPort, path: '/api/v1/sessions', headers: badHeaders },
+          (res) => {
+            res.resume()
+            res.on('end', () => resolve(res.statusCode))
+          },
+        )
+        req.on('error', reject)
+        req.end()
+      })
+      assert.equal(rejectedStatus, 403, `Cookie 代理 HTTP 请求在非法/缺失来源头时必须 403: ${JSON.stringify(badHeaders)}`)
+    }
 
     assert.equal(okRes.status, 200)
     assert.equal(seenAuth[0], 'Bearer super-secret-token')
@@ -379,13 +425,33 @@ test('P0-2/P0-4: startGlassProxy 校验 Host/Origin、注入 Authorization 与 f
     })
     assert.ok(badWsResp.startsWith('HTTP/1.1 403 Forbidden'))
 
-    // 4. WS Upgrade 合法 Origin 放行并注入 Authorization
+    // 3b. WS Upgrade 合法 Origin 但缺少宿主签发嵌入会话凭证时同样 403
+    const unauthWsResp = await new Promise((resolve, reject) => {
+      const sock = net.connect(proxyPort, '127.0.0.1', () => {
+        sock.write(
+          `GET /ws HTTP/1.1\r\n` +
+          `Host: 127.0.0.1:${proxyPort}\r\n` +
+          `Origin: http://127.0.0.1:${proxyPort}\r\n` +
+          `Upgrade: websocket\r\n` +
+          `Connection: Upgrade\r\n\r\n`,
+        )
+      })
+      let data = ''
+      sock.on('data', chunk => { data += chunk.toString('utf8') })
+      sock.on('end', () => resolve(data))
+      sock.on('error', reject)
+    })
+    assert.ok(unauthWsResp.startsWith('HTTP/1.1 403 Forbidden'))
+    assert.equal(wsAuthHeader, '')
+
+    // 4. WS Upgrade 合法 Origin + 宿主签发嵌入会话凭证放行并注入 Authorization
     const okWsResp = await new Promise((resolve, reject) => {
       const sock = net.connect(proxyPort, '127.0.0.1', () => {
         sock.write(
           `GET /ws HTTP/1.1\r\n` +
           `Host: 127.0.0.1:${proxyPort}\r\n` +
           `Origin: http://127.0.0.1:${proxyPort}\r\n` +
+          `Cookie: ${grant.cookieHeader}\r\n` +
           `Upgrade: websocket\r\n` +
           `Connection: Upgrade\r\n\r\n`,
         )

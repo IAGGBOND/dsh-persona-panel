@@ -2,1078 +2,810 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import vm from 'node:vm'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 
 import {
+  BUILTIN_ENGINES,
+  LEGACY_SOURCE_IDS,
+  QUOTAS_CACHE_FILE,
+  QUOTAS_PATH,
+  QUOTA_PROVIDERS_PATH,
+  QUOTA_REFRESH_PATH,
+  TODOS_PATH,
   apply,
+  archiveStalePersonaSessions,
   buildCrossEngineAnalytics,
-  CLAUDE_QUOTA_REFRESH_PATH,
   classifySource,
   clearAnalyticsCache,
   clearQuotasCache,
   createQuotaRegistry,
-  createTelemetryTracker,
-  extractSendTarget,
+  filterStaleSessions,
+  getAttentionSnapshot,
+  getProviderQuotaSnapshot,
   getQuotasSnapshot,
-  parsePersonaClaudeQuota,
-  readClaudeQuota,
-  readClaudeQuotaCache,
-  refreshClaudeQuota,
-  resetClaudeRefreshCooldown,
-  validateCustomHttpProvider,
-  validateSanitizedClaudeQuotaPayload,
+  handleQuotaProvidersMutation,
+  isSensitivePath,
+  isSessionStaleForArchive,
+  parsePersonaAntigravityQuota,
+  readAntigravityQuota,
+  refreshProviderQuota,
 } from '../index.mjs'
 
 const ROOT_DIR = path.resolve(process.cwd())
 
-test('claude quota: parsePersonaClaudeQuota 解析 Persona Hub usage/accounts 与 launcher/quota 结构且不泄露隐私', () => {
-  // 1. Persona Hub /api/v1/usage accounts + UsageWindow 结构（含非 Claude 账号与敏感邮箱字段）
-  const usagePayload = {
-    accounts: [
-      {
-        agent: 'codex',
-        plan: 'pro',
-        windows: [
-          { label: '5h', window_minutes: 300, used_percent: 95, resets_at: '2026-12-15T06:00:00Z' },
-        ],
-      },
-      {
-        agent: 'claude',
-        email: 'secret-user@example.com',
-        account_name: 'Private Account',
-        plan_type: 'max',
-        windows: [
-          { label: '7d', window_minutes: 10080, used_percent: 38.4, resets_at: '2026-12-20T00:00:00Z' },
-          { label: '5h', window_minutes: 300, used_percent: 22.2, resets_at: '2026-12-15T08:00:00Z' },
-        ],
-      },
-    ],
-  }
-  const parsedUsage = parsePersonaClaudeQuota(usagePayload)
-  assert.equal(parsedUsage.available, true)
-  assert.equal(parsedUsage.provider, 'claude')
-  assert.equal(parsedUsage.kind, 'windows')
-  assert.equal(parsedUsage.plan, 'max')
-  assert.deepEqual(parsedUsage.windows, [
-    {
-      id: 'five-hour',
-      usedPercent: 22,
-      remainingPercent: 78,
-      windowDurationMins: 300,
-      resetsAt: '2026-12-15T08:00:00Z',
-    },
-    {
-      id: 'weekly',
-      usedPercent: 38,
-      remainingPercent: 62,
-      windowDurationMins: 10080,
-      resetsAt: '2026-12-20T00:00:00Z',
-    },
-  ])
-  const serialized = JSON.stringify(parsedUsage)
-  assert.ok(!serialized.includes('secret-user@example.com'), '严禁泄露账号邮箱')
-  assert.ok(!serialized.includes('Private Account'), '严禁泄露账号名')
+test('quotas: 无 TTL 持久化快照 (quotas-cache.json) + 单模型独立刷新 + 失败保留上次有效缓存', async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'dsh-quotas-persist-'))
+  const cachePath = path.join(tmp, 'quotas-cache.json')
+  const configPath = path.join(tmp, 'quota-providers.json')
+  const reg = createQuotaRegistry()
 
-  // 2. Persona Hub /api/v1/launchers/claude/quota?machine=claude-vm 结构（budget + pools + used_ratio）
-  const launcherQuotaPayload = {
-    quota: {
-      plan: 'user@should-be-dropped.com',
-      budget: [
-        { kind: '5h', scope: 'account', used_ratio: 0.15, resets_at: '2026-12-15T09:00:00Z' },
-      ],
-      pools: [
-        {
-          windows: [
-            { kind: '7d', scope: 'account', used_ratio: 0.64, resets_at: '2026-12-21T00:00:00Z' },
-          ],
-          models: [
-            {
-              name: 'Sonnet',
-              windows: [
-                { kind: 'weekly', used_ratio: 0.12, resets_at: '2026-12-21T00:00:00Z' },
-              ],
-            },
-          ],
-        },
-      ],
-    },
-  }
-  const parsedLauncher = parsePersonaClaudeQuota(launcherQuotaPayload, { assumeClaude: true })
-  assert.equal(parsedLauncher.available, true)
-  assert.equal(parsedLauncher.plan, undefined, '含 @ 的 plan 值应被脱敏丢弃')
-  assert.equal(parsedLauncher.windows.length, 3)
-  assert.equal(parsedLauncher.windows[0].id, 'five-hour')
-  assert.equal(parsedLauncher.windows[0].remainingPercent, 85)
-  assert.equal(parsedLauncher.windows[1].id, 'weekly')
-  assert.equal(parsedLauncher.windows[1].remainingPercent, 36)
-  assert.equal(parsedLauncher.windows[2].group, 'Sonnet')
-  assert.equal(parsedLauncher.windows[2].remainingPercent, 88)
+  try {
+    assert.ok(QUOTAS_CACHE_FILE.endsWith(path.join('.dsh', 'data', 'dsh-persona-panel', 'quotas-cache.json')))
+    clearQuotasCache({ cachePath })
 
-  // 3. 空或非法响应优雅降级
-  assert.equal(parsePersonaClaudeQuota(null).available, false)
-  assert.equal(parsePersonaClaudeQuota({ accounts: [{ agent: 'codex', windows: [] }] }).available, false)
+    // 1. 冷启动 GET /quotas 秒级返回占位快照，绝不阻塞等待慢接口
+    let slowReaderCalled = false
+    const coldSnap = await getQuotasSnapshot({
+      registry: reg,
+      configPath,
+      cachePath,
+      now: 100_000,
+      readAntigravity: async () => {
+        slowReaderCalled = true
+        await new Promise((r) => setTimeout(r, 500))
+        return { available: true, provider: 'antigravity', windows: [] }
+      },
+    })
+    assert.equal(coldSnap.ok, true)
+    assert.equal(slowReaderCalled, false, '默认快照接口不应阻塞调用慢 reader')
+    assert.deepEqual(coldSnap.providers.map((p) => p.id), ['antigravity', 'codex', 'dsh'])
+    assert.equal(coldSnap.antigravity.reason, 'pending')
+
+    // 2. 单独刷新 dsh，独立落盘 quotas-cache.json，不触发其他 provider
+    let codexCalled = 0
+    const dshRefresh = await refreshProviderQuota('dsh', {
+      registry: reg,
+      configPath,
+      cachePath,
+      now: 101_000,
+      readDsh: async () => ({
+        available: true,
+        provider: 'dsh',
+        kind: 'money',
+        currency: 'CNY',
+        total: 88.5,
+        toppedUp: 80,
+        granted: 8.5,
+      }),
+      readCodex: async () => {
+        codexCalled += 1
+        return { available: false, provider: 'codex', reason: 'not-installed' }
+      },
+    })
+    assert.equal(dshRefresh.ok, true)
+    assert.equal(dshRefresh.refreshFailed, false)
+    assert.equal(dshRefresh.quota.total, 88.5)
+    assert.equal(dshRefresh.quota.updatedAt, 101_000)
+    assert.equal(codexCalled, 0, '单模型刷新不应触发其他 provider')
+
+    // 校验磁盘文件已原子落盘
+    const disk1 = JSON.parse(await readFile(cachePath, 'utf8'))
+    assert.equal(disk1.version, 1)
+    assert.equal(disk1.providers.dsh.total, 88.5)
+
+    // 3. 清空内存镜像模拟重启，且时间前进 24 小时（远超旧 90s TTL），仍秒得持久化快照
+    clearQuotasCache({ cachePath })
+    const afterRestart = await getQuotasSnapshot({
+      registry: reg,
+      configPath,
+      cachePath,
+      now: 101_000 + 24 * 3600_000,
+    })
+    assert.equal(afterRestart.dsh.available, true)
+    assert.equal(afterRestart.dsh.total, 88.5)
+    assert.equal(afterRestart.dsh.cached, true)
+    assert.equal(afterRestart.dsh.updatedAt, 101_000)
+
+    // 4. 刷新失败/超时时保留上次有效缓存，不覆盖为空
+    const failedRefresh = await refreshProviderQuota('dsh', {
+      registry: reg,
+      configPath,
+      cachePath,
+      now: 200_000,
+      readDsh: async () => ({ available: false, provider: 'dsh', reason: 'timeout' }),
+    })
+    assert.equal(failedRefresh.ok, true)
+    assert.equal(failedRefresh.refreshFailed, true)
+    assert.equal(failedRefresh.quota.available, true, '失败时必须保留上次有效缓存')
+    assert.equal(failedRefresh.quota.total, 88.5)
+    assert.equal(failedRefresh.quota.stale, true)
+    assert.equal(failedRefresh.quota.lastError, 'timeout')
+
+    // 磁盘缓存依然保持上次有效值
+    const disk2 = JSON.parse(await readFile(cachePath, 'utf8'))
+    assert.equal(disk2.providers.dsh.available, true)
+    assert.equal(disk2.providers.dsh.total, 88.5)
+  } finally {
+    clearQuotasCache({ cachePath })
+    await rm(tmp, { recursive: true, force: true })
+  }
 })
 
-test('claude quota: readClaudeQuota 零外网请求、优先 /usage 并支持 claude-vm 回退与优雅降级', async () => {
-  const cfg = {
-    protocol: 'http:',
-    host: '127.0.0.1',
-    port: 18660,
-    baseUrl: 'http://127.0.0.1:18660',
-    token: 'test-local-hub-token',
-    remoteBlocked: false,
-  }
+test('quotas: 按 provider 独立 inFlight 并发合并，前端断开后后台继续跑完并落盘', async () => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'dsh-quotas-inflight-'))
+  const cachePath = path.join(tmp, 'quotas-cache.json')
+  const configPath = path.join(tmp, 'quota-providers.json')
+  const reg = createQuotaRegistry()
 
-  // 1. 主路径 /api/v1/usage 一次本地请求命中
-  const primaryCalls = []
-  const primaryRes = await readClaudeQuota({
-    config: cfg,
-    fetchImpl: async (url, init) => {
-      primaryCalls.push({ url, auth: init?.headers?.authorization, client: init?.headers?.['x-persona-client'] })
-      assert.ok(String(url).startsWith('http://127.0.0.1:18660/api/v1/'), '只允许访问本地 Persona Hub')
-      return new Response(JSON.stringify({
-        accounts: [
-          {
-            agent: 'claude',
-            plan: 'max',
-            windows: [
-              { label: '5h', window_minutes: 300, used_percent: 30, resets_at: '2026-12-15T10:00:00Z' },
-              { label: '7d', window_minutes: 10080, used_percent: 55, resets_at: '2026-12-20T00:00:00Z' },
-            ],
-          },
+  try {
+    let releaseAgy
+    let agyRuns = 0
+    const agyGate = new Promise((resolve) => { releaseAgy = resolve })
+
+    const readSlowAgy = async () => {
+      agyRuns += 1
+      await agyGate
+      return {
+        available: true,
+        provider: 'antigravity',
+        windows: [
+          { group: 'Gemini Models', id: 'five-hour', remainingPercent: 77, resetsAt: '2026-12-28T16:00:00Z' },
         ],
-      }), { status: 200 })
-    },
-  })
-  assert.equal(primaryRes.available, true)
-  assert.equal(primaryRes.windows.length, 2)
-  assert.equal(primaryCalls.length, 1)
-  assert.equal(primaryCalls[0].url, 'http://127.0.0.1:18660/api/v1/usage')
-  assert.equal(primaryCalls[0].client, 'web/1')
-  assert.ok(!JSON.stringify(primaryRes).includes('test-local-hub-token'), '严禁在结果中泄露 Hub Token')
+      }
+    }
 
-  // 2. /usage 无 Claude 窗口时，回退枚举在线机器并优先探测 claude-vm 的 launcher/quota
-  const fallbackUrls = []
-  const fallbackRes = await readClaudeQuota({
-    config: cfg,
+    // 模拟前端发起请求并在完成前断连（不再 await p1），同时第二个请求命中同一 inFlight
+    const p1 = refreshProviderQuota('antigravity', {
+      registry: reg,
+      configPath,
+      cachePath,
+      now: 300_000,
+      readAntigravity: readSlowAgy,
+    })
+    const p2 = refreshProviderQuota('antigravity', {
+      registry: reg,
+      configPath,
+      cachePath,
+      now: 300_050,
+      readAntigravity: readSlowAgy,
+    })
+
+    // 在 agy 进行中，codex 独立刷新不受阻塞且立即完成
+    const codexRes = await refreshProviderQuota('codex', {
+      registry: reg,
+      configPath,
+      cachePath,
+      now: 300_010,
+      readCodex: async () => ({
+        available: true,
+        provider: 'codex',
+        plan: 'pro',
+        windows: [{ id: 'primary', usedPercent: 10, remainingPercent: 90, windowDurationMins: 300 }],
+      }),
+    })
+    assert.equal(codexRes.quota.available, true)
+    assert.equal(codexRes.quota.windows[0].remainingPercent, 90)
+
+    // 期间查 agy 快照显示 refreshing: true
+    const midSnap = await getProviderQuotaSnapshot('antigravity', { registry: reg, configPath, cachePath })
+    assert.equal(midSnap.quota.refreshing, true)
+
+    // 放行后台 agy 任务：只执行 1 次并落盘
+    releaseAgy()
+    const [r1, r2] = await Promise.all([p1, p2])
+    assert.equal(agyRuns, 1, '同 provider 并发刷新应复用同一 inFlight 任务')
+    assert.equal(r1.quota.available, true)
+    assert.equal(r2.quota.windows[0].remainingPercent, 77)
+
+    const disk = JSON.parse(await readFile(cachePath, 'utf8'))
+    assert.equal(disk.providers.antigravity.windows[0].remainingPercent, 77)
+    assert.equal(disk.providers.codex.windows[0].remainingPercent, 90)
+  } finally {
+    clearQuotasCache({ cachePath })
+    await rm(tmp, { recursive: true, force: true })
+  }
+})
+
+test('quotas: readAntigravityQuota 优先本地 Persona Hub，不可用回退 CLI 且超时不双重超时', async () => {
+  // 1. 本地 Hub 优先查 /api/v1/machines + /api/v1/launchers/agy/quota?machine=... 有数据时直接秒返，不访问不存在的 /usage 且不触发 CLI
+  let cliCalls = 0
+  const requestedUrls = []
+  const hubRes = await readAntigravityQuota({
+    config: { baseUrl: 'http://127.0.0.1:18660', token: 'tok-test', remoteBlocked: false },
     fetchImpl: async (url) => {
-      const pathname = new URL(url).pathname
-      fallbackUrls.push(pathname + new URL(url).search)
-      assert.ok(String(url).startsWith('http://127.0.0.1:18660/api/v1/'), '回退请求也只允许访问本地 Persona Hub')
-      if (pathname === '/api/v1/usage') return new Response(JSON.stringify({ accounts: [] }), { status: 200 })
-      if (pathname === '/api/v1/machines') {
-        return new Response(JSON.stringify({
-          machines: [
-            { id: 'mac', online: true },
-            { id: 'claude-vm', online: true },
-          ],
-        }), { status: 200 })
+      const u = String(url)
+      requestedUrls.push(u)
+      assert.ok(!u.endsWith('/usage'), '不得在不存在的 /usage 路径上白耗请求')
+      if (u === 'http://127.0.0.1:18660/api/v1/machines') {
+        return new Response(
+          JSON.stringify({ machines: [{ id: 'mac-local', online: true }] }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
       }
-      if (pathname === '/api/v1/machines/claude-vm/usage') return new Response(JSON.stringify({}), { status: 200 })
-      if (pathname === '/api/v1/machines/claude-vm/launchers') {
-        return new Response(JSON.stringify({ launchers: [{ name: 'claude', agent: 'claude' }] }), { status: 200 })
-      }
-      if (pathname === '/api/v1/launchers/claude/quota') {
-        return new Response(JSON.stringify({
-          quota: {
-            budget: [
-              { kind: 'five_hour', used_ratio: 0.4, resets_at: '2026-12-15T11:00:00Z' },
-              { kind: 'seven_day', used_ratio: 0.7, resets_at: '2026-12-21T00:00:00Z' },
-            ],
-          },
-        }), { status: 200 })
+      if (u === 'http://127.0.0.1:18660/api/v1/launchers/agy/quota?machine=mac-local') {
+        return new Response(
+          JSON.stringify({
+            machine: 'mac-local',
+            checked_at: '2026-12-28T12:00:00Z',
+            quota: {
+              gateway: 'agy',
+              gateway_name: 'Google Antigravity',
+              pools: [
+                {
+                  name: 'Gemini Models',
+                  windows: [
+                    { label: '5 小时', used_ratio: 0.12, resets_at: '2026-12-28T16:00:00Z' },
+                    { label: '每周', used_ratio: 0.15, resets_at: '2027-01-02T00:00:00Z' },
+                  ],
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
       }
       return new Response('{}', { status: 404 })
     },
-  })
-  assert.equal(fallbackRes.available, true)
-  assert.equal(fallbackRes.windows[0].remainingPercent, 60)
-  assert.equal(fallbackRes.windows[1].remainingPercent, 30)
-  assert.ok(fallbackUrls.includes('/api/v1/launchers/claude/quota?machine=claude-vm'))
-  assert.ok(!fallbackUrls.some((u) => u.includes('/machines/mac/')), '应优先查询 claude-vm 并在命中后立即返回')
-
-  // 3. 各种不可用场景优雅降级（显式禁用本地缓存以隔离宿主机环境）
-  const noToken = await readClaudeQuota({ config: { ...cfg, token: null }, cachePath: null })
-  assert.deepEqual(noToken, { available: false, provider: 'claude', reason: 'not-configured' })
-
-  const blocked = await readClaudeQuota({ config: { ...cfg, remoteBlocked: true }, cachePath: null })
-  assert.deepEqual(blocked, { available: false, provider: 'claude', reason: 'unreachable' })
-
-  const timedOut = await readClaudeQuota({
-    config: cfg,
-    cachePath: null,
-    fetchImpl: async () => {
-      const err = new Error('timed out')
-      err.name = 'TimeoutError'
-      throw err
+    runCommandImpl: async () => {
+      cliCalls += 1
+      return { ok: true, stdout: '', stderr: '' }
     },
   })
-  assert.deepEqual(timedOut, { available: false, provider: 'claude', reason: 'timeout' })
+  assert.equal(hubRes.available, true)
+  assert.equal(hubRes.source, 'HUB')
+  assert.equal(cliCalls, 0, '本地 Hub 命中时不应再调用 agy CLI')
+  assert.deepEqual(requestedUrls, [
+    'http://127.0.0.1:18660/api/v1/machines',
+    'http://127.0.0.1:18660/api/v1/launchers/agy/quota?machine=mac-local',
+  ])
+  assert.equal(hubRes.windows.length, 2)
+  assert.equal(hubRes.windows.find((w) => w.id === 'five-hour').remainingPercent, 88)
+  assert.equal(hubRes.windows.find((w) => w.id === 'weekly').remainingPercent, 85)
+
+  // parsePersonaAntigravityQuota 单独验证
+  const parsedDirect = parsePersonaAntigravityQuota({
+    groups: [
+      {
+        name: 'Gemini Models',
+        buckets: [{ window: '5h', remaining_fraction: 0.5, reset_time: '2026-12-28T16:00:00Z' }],
+      },
+    ],
+  })
+  assert.equal(parsedDirect.available, true)
+  assert.equal(parsedDirect.windows[0].remainingPercent, 50)
+
+  // 2. Hub 不可用时回退 CLI（默认超时放宽至 15_000ms 兼容 ~10s 慢查询）；若 `agy usage --json` 超时，立即返回 timeout，绝不二次调用 `agy usage`
+  const cliArgsLog = []
+  let capturedTimeout = 0
+  const timeoutRes = await readAntigravityQuota({
+    config: { baseUrl: 'http://127.0.0.1:18660', token: 'tok-test', remoteBlocked: false },
+    fetchImpl: async () => {
+      throw new Error('ECONNREFUSED')
+    },
+    runCommandImpl: async (cmd, args, timeoutMs) => {
+      cliArgsLog.push([cmd, ...args].join(' '))
+      capturedTimeout = timeoutMs
+      return { ok: false, reason: 'timeout', stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(timeoutRes.available, false)
+  assert.equal(timeoutRes.reason, 'timeout')
+  assert.deepEqual(cliArgsLog, ['agy usage --json'], '首次 CLI 超时后不应再触发第二次 agy usage 双重超时')
+  assert.equal(capturedTimeout, 15_000, 'CLI 默认超时应放宽至 15_000ms 以容纳本机 ~9.8s 的 agy usage 查询')
 })
 
-test('claude quota cache: 常规 readClaudeQuota 在 Hub 不可用时读取本地缓存且绝不触发 pvm exec', async () => {
-  const tmpDir = await mkdtemp(path.join(tmpdir(), 'dsh-claude-cache-'))
-  const cachePath = path.join(tmpDir, 'claude-quota.json')
-  const fixedTs = Date.parse('2026-12-15T09:30:00Z')
+test('claude removal: 彻底移除 Claude 内置源/路由/引擎/看板，保留历史日志容错与安全规则', async () => {
+  // 1. 内置额度源仅 antigravity / codex / dsh，恢复内置源也不会出现 claude
+  const tmp = await mkdtemp(path.join(tmpdir(), 'dsh-no-claude-'))
+  const configPath = path.join(tmp, 'quota-providers.json')
+  const telemetryFile = path.join(tmp, 'telemetry.jsonl')
+  const ledgerFile = path.join(tmp, 'ledger.json')
+
   try {
-    // 1. 尚无缓存时返回不可用
-    const missing = await readClaudeQuota({
-      config: {
-        protocol: 'http:',
-        host: '127.0.0.1',
-        port: 18660,
-        baseUrl: 'http://127.0.0.1:18660',
-        token: null,
-        remoteBlocked: false,
-      },
-      cachePath,
-    })
-    assert.equal(missing.available, false)
-    assert.equal(missing.reason, 'not-configured')
+    await writeFile(configPath, JSON.stringify({ version: 1, erasedIds: ['claude', 'codex'], hideUnavailable: false, customProviders: [] }), 'utf8')
+    const reg = createQuotaRegistry()
+    const restoreClaude = await handleQuotaProvidersMutation({ action: 'add', id: 'claude' }, { registry: reg, configPath })
+    assert.equal(restoreClaude.ok, false)
+    assert.equal(restoreClaude.status, 400)
 
-    // 2. 写入脱敏缓存文件后，Hub 不可用时通过 parsePersonaClaudeQuota 解析 5h/7d/Sonnet/Opus 并透传 VM + updatedAt
-    await writeFile(cachePath, JSON.stringify({
-      ok: true,
-      plan: 'max',
-      updatedAt: fixedTs,
-      five_hour: { utilization: 25, resets_at: '2026-12-15T14:00:00Z' },
-      seven_day: { utilization: 40, resets_at: '2026-12-20T00:00:00Z' },
-      seven_day_sonnet: { utilization: 15, resets_at: '2026-12-20T00:00:00Z' },
-      seven_day_opus: { utilization: 60, resets_at: '2026-12-20T00:00:00Z' },
-    }), 'utf8')
+    const list = reg.listQuotaProviders({ version: 1, erasedIds: ['claude'], hideUnavailable: false, customProviders: [] })
+    assert.deepEqual(list.builtinProviders.map((p) => p.id), ['antigravity', 'codex', 'dsh'])
+    assert.equal(list.erasedBuiltins.length, 0)
+    assert.ok(!list.erasedIds.includes('claude'))
 
-    let fetchCount = 0
-    const fromCache = await readClaudeQuota({
-      config: {
-        protocol: 'http:',
-        host: '127.0.0.1',
-        port: 18660,
-        baseUrl: 'http://127.0.0.1:18660',
-        token: 'local-token',
-        remoteBlocked: false,
-      },
-      cachePath,
-      fetchImpl: async () => {
-        fetchCount += 1
-        return new Response('{}', { status: 503 })
-      },
-    })
-    assert.ok(fetchCount >= 1, 'Hub 可配置时先尝试本地 Hub 查询')
-    assert.equal(fromCache.available, true)
-    assert.equal(fromCache.source, 'VM')
-    assert.equal(fromCache.updatedAt, fixedTs)
-    assert.equal(fromCache.plan, 'max')
-    assert.equal(fromCache.windows.length, 4)
-    assert.equal(fromCache.windows[0].id, 'five-hour')
-    assert.equal(fromCache.windows[0].remainingPercent, 75)
-    assert.equal(fromCache.windows[1].id, 'weekly')
-    assert.equal(fromCache.windows[1].remainingPercent, 60)
-    assert.ok(fromCache.windows.some((w) => w.group === 'Sonnet' && w.remainingPercent === 85))
-    assert.ok(fromCache.windows.some((w) => w.group === 'Opus' && w.remainingPercent === 40))
-
-    // 3. 支持环境变量覆盖路径
-    const prevEnv = process.env.DSH_PERSONA_CLAUDE_QUOTA_CACHE_FILE
-    process.env.DSH_PERSONA_CLAUDE_QUOTA_CACHE_FILE = cachePath
-    try {
-      const viaEnv = await readClaudeQuotaCache()
-      assert.equal(viaEnv?.available, true)
-      assert.equal(viaEnv?.source, 'VM')
-    } finally {
-      if (prevEnv === undefined) delete process.env.DSH_PERSONA_CLAUDE_QUOTA_CACHE_FILE
-      else process.env.DSH_PERSONA_CLAUDE_QUOTA_CACHE_FILE = prevEnv
-    }
-
-    // 4. 含 token 字样的异常缓存文件必须被拒绝
-    await writeFile(cachePath, JSON.stringify({
-      ok: true,
-      access_token: 'leaked-secret',
-      five_hour: { utilization: 10 },
-    }), 'utf8')
-    const rejected = await readClaudeQuota({
-      config: {
-        protocol: 'http:',
-        host: '127.0.0.1',
-        port: 18660,
-        baseUrl: 'http://127.0.0.1:18660',
-        token: null,
-        remoteBlocked: false,
-      },
-      cachePath,
-    })
-    assert.equal(rejected.available, false)
-  } finally {
-    await rm(tmpDir, { recursive: true, force: true })
-  }
-})
-
-test('claude quota refresh: 手动刷新写入 0600 缓存、60s 冷却拦截、安全校验与离线兜底', async () => {
-  const tmpDir = await mkdtemp(path.join(tmpdir(), 'dsh-claude-refresh-'))
-  const cachePath = path.join(tmpDir, 'nested', 'claude-quota.json')
-  resetClaudeRefreshCooldown()
-  clearQuotasCache()
-  try {
-    const calls = []
-    const t0 = 1_765_800_000_000
-
-    // 1. 首次手动刷新：调用 pvm exec claude-vm su - dev -c '/home/dev/.local/bin/claude-quota-fetch.sh'（20s 超时）
-    const first = await refreshClaudeQuota({
-      cachePath,
-      now: t0,
-      pvmPath: '/fake/home/.local/bin/pvm',
-      runCommandImpl: async (cmd, args, timeoutMs) => {
-        calls.push({ cmd, args, timeoutMs })
-        return {
-          ok: true,
-          stdout: JSON.stringify({
-            ok: true,
-            plan: 'max',
-            five_hour: { utilization: 18, resets_at: '2026-12-15T15:00:00Z' },
-            seven_day: { utilization: 32, resets_at: '2026-12-21T00:00:00Z' },
-          }),
-          stderr: '',
-        }
-      },
-    })
-    assert.equal(first.ok, true)
-    assert.equal(first.cached, false)
-    assert.equal(first.updatedAt, t0)
-    assert.equal(first.quota.available, true)
-    assert.equal(first.quota.source, 'VM')
-    assert.equal(first.quota.windows[0].remainingPercent, 82)
-    assert.equal(first.quota.windows[1].remainingPercent, 68)
-    assert.equal(calls.length, 1)
-    assert.equal(calls[0].cmd, '/fake/home/.local/bin/pvm')
-    assert.deepEqual(calls[0].args, ['exec', 'claude-vm', 'su', '-', 'dev', '-c', '/home/dev/.local/bin/claude-quota-fetch.sh'])
-    assert.equal(calls[0].timeoutMs, 20_000)
-
-    // 检查缓存文件权限为 0600
-    const st = await stat(cachePath)
-    assert.equal(st.mode & 0o777, 0o600, '缓存文件权限必须为 0600')
-
-    // 2. 60 秒冷却期内再次调用：绝不触发 pvm exec，直接返回缓存 + cooldownRemainingSec
-    const duringCooldown = await refreshClaudeQuota({
-      cachePath,
-      now: t0 + 15_000,
-      runCommandImpl: async () => {
-        throw new Error('冷却期内严禁执行 pvm exec')
-      },
-    })
-    assert.equal(duringCooldown.ok, true)
-    assert.equal(duringCooldown.cached, true)
-    assert.equal(duringCooldown.cooldownRemainingSec, 45)
-    assert.equal(duringCooldown.updatedAt, t0)
-    assert.equal(duringCooldown.quota.available, true)
-    assert.equal(duringCooldown.quota.windows[0].remainingPercent, 82)
-    assert.equal(calls.length, 1)
-
-    // 3. 冷却外但输出包含 token 敏感字样：拒绝写入并保留旧缓存
-    const leakCheck = validateSanitizedClaudeQuotaPayload(JSON.stringify({
-      ok: true,
-      token: 'sk-ant-secret',
-      five_hour: { utilization: 10 },
-    }))
-    assert.equal(leakCheck.ok, false)
-
-    const leaked = await refreshClaudeQuota({
-      cachePath,
-      now: t0 + 65_000,
-      runCommandImpl: async () => ({
-        ok: true,
-        stdout: JSON.stringify({ ok: true, oauth_token: 'leaked', five_hour: { utilization: 99 } }),
-        stderr: '',
-      }),
-    })
-    assert.equal(leaked.ok, false)
-    assert.equal(leaked.reason, 'bad-response')
-    assert.equal(leaked.quota.available, true, '异常输出应保留既有缓存兜底')
-    assert.equal(leaked.quota.windows[0].remainingPercent, 82)
-
-    // 4. VM 离线 / 命令失败：返回 ok: false 并保留既有缓存
-    const offline = await refreshClaudeQuota({
-      cachePath,
-      now: t0 + 70_000,
-      runCommandImpl: async () => ({
-        ok: false,
-        reason: 'command-failed',
-        stdout: '',
-        stderr: 'vm not running',
-      }),
-    })
-    assert.equal(offline.ok, false)
-    assert.equal(offline.reason, 'command-failed')
-    assert.equal(offline.quota.available, true)
-    assert.equal(offline.quota.windows[0].remainingPercent, 82)
-
-    // 5. 校验 index.mjs 注册 POST /api/dsh-persona-panel/quotas/claude/refresh 并强制写安全校验
+    // 2. 路由检查：无 /quotas/claude/refresh，新增独立刷新路由
     const routes = new Map()
     const cleanups = []
     apply({
       effect(fn) {
-        const dispose = fn()
-        if (typeof dispose === 'function') cleanups.push(dispose)
+        const d = fn()
+        if (typeof d === 'function') cleanups.push(d)
       },
-      inject(deps, cb) {
+      inject(deps, fn) {
         if (deps.includes('connection')) {
-          cb({
-            effect(fn) {
-              const dispose = fn()
-              if (typeof dispose === 'function') cleanups.push(dispose)
-            },
+          fn({
             get(name) {
               if (name !== 'connection') return undefined
               return {
                 fetch: {
                   register(route) {
+                    // 对齐 DSH HostConnectionService.assertFetchRoute 的精确路由段契约（禁止 :id 等非 [A-Za-z0-9_$.-] 字符）
+                    assert.ok(route.path.startsWith('/api/'), `路由必须以 /api/ 开头: ${route.path}`)
+                    for (const seg of route.path.slice('/api/'.length).split('/')) {
+                      assert.ok(
+                        seg.length > 0 && seg !== '.' && seg !== '..' && /^[A-Za-z0-9_$.-]+$/.test(seg),
+                        `DSH exact Fetch route 禁止非法路径段 "${seg}" (${route.path})`,
+                      )
+                    }
                     routes.set(route.path, route)
                     return () => routes.delete(route.path)
                   },
                 },
               }
             },
+            effect(fn2) {
+              const d = fn2()
+              if (typeof d === 'function') cleanups.push(d)
+            },
           })
         }
       },
-      get() { return undefined },
     })
     try {
-      const refreshRoute = routes.get(CLAUDE_QUOTA_REFRESH_PATH)
-      assert.ok(refreshRoute, '应注册 POST /api/dsh-persona-panel/quotas/claude/refresh 路由')
-      assert.deepEqual(refreshRoute.methods, ['POST'])
-
-      const badContentType = await refreshRoute.fetch(
-        new Request(`http://127.0.0.1:3000${CLAUDE_QUOTA_REFRESH_PATH}`, { method: 'POST' }),
-      )
-      assert.equal(badContentType.status, 415)
-
-      const crossSite = await refreshRoute.fetch(
-        new Request(`http://127.0.0.1:3000${CLAUDE_QUOTA_REFRESH_PATH}`, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'sec-fetch-site': 'cross-site',
-          },
-          body: '{}',
-        }),
-      )
-      assert.equal(crossSite.status, 403)
+      assert.equal(routes.has('/api/dsh-persona-panel/quotas/claude/refresh'), false, '应彻底移除 claude 刷新路由')
+      assert.ok(routes.has(QUOTAS_PATH))
+      assert.ok(routes.has(QUOTA_REFRESH_PATH))
+      assert.ok(routes.has(QUOTA_PROVIDERS_PATH))
+      assert.ok(routes.has(TODOS_PATH))
+      assert.equal(routes.size, 15, '全部 15 条精确路由均应合法注册且不触发 Cordis fiber 回滚')
     } finally {
-      for (const dispose of cleanups) dispose()
+      for (const c of cleanups) c()
     }
+
+    // 3. 引擎与 attention 不含 claude
+    assert.ok(!BUILTIN_ENGINES.some((e) => e.id === 'claude'))
+    assert.ok(!LEGACY_SOURCE_IDS.includes('claude'))
+    assert.equal(classifySource({ agent: 'claude' }), null)
+    assert.equal(classifySource({ agent: 'claude-code' }), null)
+
+    const attOffline = await getAttentionSnapshot({
+      config: { baseUrl: 'http://127.0.0.1:18660', token: null, remoteBlocked: false },
+    })
+    assert.equal('claude' in attOffline.health.activeEngines, false)
+
+    // 4. analytics 读取历史含 claude 的 JSONL 容错忽略不报错
+    const now = Date.parse('2026-12-28T11:00:00+08:00')
+    const lines = [
+      JSON.stringify({ ts: now - 2000, source: 'claude', model: 'claude-sonnet-4', deltaTokens: 999, decodeMs: 2000, totalMs: 2500, ttftMs: 400 }),
+      JSON.stringify({ ts: now - 1000, source: 'codex', model: 'gpt-5.2-codex', deltaTokens: 500, decodeMs: 2000, totalMs: 2500, ttftMs: 300 }),
+    ]
+    await writeFile(telemetryFile, `${lines.join('\n')}\n`, 'utf8')
+    await writeFile(ledgerFile, '{}', 'utf8')
+    clearAnalyticsCache()
+    const report = await buildCrossEngineAnalytics('7d', { telemetryFile, ledgerFile, now })
+    assert.equal(report.ok, true)
+    assert.equal('claude' in report.summary.bySource, false)
+    assert.equal(report.summary.totalTurns, 1)
+    assert.equal(report.summary.totalOutputTokens, 500)
+    assert.ok(!report.models.some((m) => m.source === 'claude'))
+    assert.ok(!report.recentTurns.some((r) => r.source === 'claude'))
+
+    // 5. 保留 .claude 安全黑名单与 CLAUDE.md 匹配
+    assert.equal(isSensitivePath('/Users/test/.claude/settings.json', { homeDir: '/Users/test' }), true)
+    const bootSrc = await readFile(path.join(ROOT_DIR, 'src', 'server', 'boot-inject.ts'), 'utf8')
+    assert.match(bootSrc, /claude/i, '应保留 boot-inject.ts 的 CLAUDE.md 匹配')
   } finally {
-    resetClaudeRefreshCooldown()
-    clearQuotasCache()
-    await rm(tmpDir, { recursive: true, force: true })
+    await rm(tmp, { recursive: true, force: true })
   }
 })
 
-test('claude quota: QuotaProviderRegistry 支持 erase/restore、保留 ID 校验与容差隔离', async () => {
-  clearQuotasCache()
-  const reg = createQuotaRegistry({ onChange: clearQuotasCache })
-  assert.equal(reg.hasBuiltin('claude'), true)
-  assert.deepEqual(reg.listQuotaProviders().activeProviders.map((p) => p.id), ['antigravity', 'codex', 'claude', 'dsh'])
+test('sessions: isSessionStaleForArchive 排除「后台督办」内部助手与子会话', async () => {
+  const now = Date.parse('2026-12-28T12:00:00Z')
+  const tenDaysAgo = new Date(now - 10 * 86_400_000).toISOString()
 
-  // 保留内置 ID 禁止被自定义 HTTP 覆盖
-  const customCheck = validateCustomHttpProvider({
-    id: 'claude',
-    label: 'Fake Claude',
-    displayMode: 'percent',
-    url: 'https://example.com/quota',
-    valuePath: 'remaining',
-  })
-  assert.equal(customCheck.ok, false)
-
-  // erase & restore
-  assert.equal(reg.eraseQuotaProvider('claude'), true)
-  const erasedSnap = await getQuotasSnapshot({
-    registry: reg,
-    configPath: null,
-    bypassCache: true,
-    readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
-    readCodex: async () => ({ available: false, provider: 'codex', reason: 'not-installed' }),
-    readDsh: async () => ({ available: true, provider: 'dsh', kind: 'money', currency: 'CNY', total: 50 }),
-  })
-  assert.equal(erasedSnap.claude.available, false)
-  assert.equal(erasedSnap.claude.reason, 'erased')
-  assert.equal(erasedSnap.claude.erased, true)
-
-  assert.equal(reg.restoreQuotaProvider('claude'), true)
-
-  // 容差隔离：readClaude 抛错不影响其他内置源
-  const isolatedSnap = await getQuotasSnapshot({
-    registry: reg,
-    configPath: null,
-    bypassCache: true,
-    readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
-    readCodex: async () => ({ available: false, provider: 'codex', reason: 'not-installed' }),
-    readClaude: async () => { throw new Error('hub socket closed') },
-    readDsh: async () => ({ available: true, provider: 'dsh', kind: 'money', currency: 'CNY', total: 66 }),
-    logger: () => {},
-  })
-  assert.equal(isolatedSnap.claude.available, false)
-  assert.equal(isolatedSnap.claude.reason, 'unreachable')
-  assert.equal(isolatedSnap.dsh.available, true)
-  assert.equal(isolatedSnap.dsh.total, 66)
-})
-
-test('claude-vm telemetry & analytics: 完整采集远端机器 Claude 会话 TTFT/tok/s/tokens 并归桶统计', async () => {
-  // 1. 识别 agent_type=claude 与发送目标（含 queue/send-now）
-  assert.equal(classifySource({ agent_type: 'claude' }), 'claude')
-  assert.deepEqual(
-    extractSendTarget('POST', '/api/v1/sessions/claude-vm/sess-vm-1/messages'),
-    { kind: 'session', sessionId: 'sess-vm-1' },
-  )
-  assert.deepEqual(
-    extractSendTarget('POST', '/api/v1/sessions/claude-vm/sess-vm-1/queue/send-now'),
-    { kind: 'session', sessionId: 'sess-vm-1' },
-  )
-
-  const tmpDir = await mkdtemp(path.join(tmpdir(), 'dsh-claude-vm-tel-'))
-  const telemetryFile = path.join(tmpDir, 'telemetry.jsonl')
-  const ledgerFile = path.join(tmpDir, 'missing-ledger.json')
-  try {
-    const tracker = createTelemetryTracker({ telemetryFile })
-    const t0 = Date.now() - 10_000
-
-    // 远端 claude-vm 会话进入 working -> 首 token 到达 -> 完成落盘
-    tracker.ingestRawSessions([
-      {
-        id: 'sess-vm-1',
-        machineId: 'claude-vm',
-        agent_type: 'claude',
-        title: 'Remote Claude Task',
-        model: 'claude-opus-5-5',
-        status: 'working',
-        output_tokens: 100,
-        context_tokens: 40000,
-        context_window: 1000000,
-        last_text: 'initial',
-        state_since: new Date(t0).toISOString(),
-      },
-    ], t0 + 100)
-
-    tracker.ingestRawSessions([
-      {
-        id: 'sess-vm-1',
-        machineId: 'claude-vm',
-        agent_type: 'claude',
-        title: 'Remote Claude Task',
-        model: 'claude-opus-5-5',
-        status: 'working',
-        output_tokens: 260,
-        context_tokens: 45000,
-        context_window: 1000000,
-        last_text: 'streaming reply...',
-      },
-    ], t0 + 1600)
-
-    tracker.ingestRawSessions([
-      {
-        id: 'sess-vm-1',
-        machineId: 'claude-vm',
-        agent_type: 'claude',
-        title: 'Remote Claude Task',
-        model: 'claude-opus-5-5',
-        status: 'idle',
-        output_tokens: 500,
-        context_tokens: 50000,
-        context_window: 1000000,
-        last_text: 'final reply',
-      },
-    ], t0 + 5600)
-
-    await tracker.flushPersisted()
-
-    const routeTel = await tracker.getRouteTelemetry('/s/claude-vm/sess-vm-1')
-    assert.equal(routeTel.hasSession, true)
-    assert.equal(routeTel.machineId, 'claude-vm')
-    assert.equal(routeTel.source, 'claude')
-    assert.equal(routeTel.model, 'claude-opus-5-5')
-    assert.equal(routeTel.outputTokens, 500)
-    assert.equal(routeTel.turn?.ttftMs, 1600)
-    assert.equal(routeTel.turn?.deltaTokens, 400)
-    assert.equal(routeTel.turn?.tokPerSec, 100)
-
-    clearAnalyticsCache()
-    const analytics = await buildCrossEngineAnalytics('7d', { telemetryFile, ledgerFile, now: t0 + 10_000 })
-    assert.equal(analytics.summary.bySource.claude.turns, 1)
-    assert.equal(analytics.summary.bySource.claude.outputTokens, 400)
-    const claudeModel = analytics.models.find((m) => m.source === 'claude' && m.model === 'claude-opus-5-5')
-    assert.ok(claudeModel, 'models 应包含 claude-opus-5-5 行')
-    assert.equal(claudeModel.avgTtftMs, 1600)
-    assert.equal(claudeModel.avgTokPerSec, 100)
-    assert.equal(claudeModel.totalOutputTokens, 400)
-    assert.equal(analytics.daily[0].claudeTokens, 400)
-    assert.equal(analytics.daily[0].tokensBySource.claude, 400)
-    assert.equal(analytics.recentTurns[0].machineId, 'claude-vm')
-    assert.equal(analytics.recentTurns[0].source, 'claude')
-
-    tracker.close()
-  } finally {
-    clearAnalyticsCache()
-    await rm(tmpDir, { recursive: true, force: true })
+  const supervisorRaw = {
+    session_id: 'sup-1',
+    assistant: true,
+    title: '后台督办',
+    status: 'idle',
+    updated_at: tenDaysAgo,
   }
+  const supervisorWithSuffix = {
+    session_id: 'sup-2',
+    assistant: true,
+    title: '后台督办 · 巡检',
+    status: 'idle',
+    updated_at: tenDaysAgo,
+  }
+  const internalFlagNormalized = {
+    id: 'sup-3',
+    assistant: true,
+    internalAssistant: true,
+    title: '普通标题',
+    status: 'idle',
+    updatedAt: now - 10 * 86_400_000,
+  }
+  const subagentRaw = {
+    session_id: 'sub-1',
+    agent: 'codex',
+    title: 'Subtask',
+    is_subagent: true,
+    status: 'idle',
+    updated_at: tenDaysAgo,
+  }
+  const subagentNormalized = {
+    id: 'sub-2',
+    source: 'codex',
+    isSubagent: true,
+    title: 'Subtask 2',
+    status: 'idle',
+    updatedAt: now - 10 * 86_400_000,
+  }
+  const normalStale = {
+    session_id: 'norm-1',
+    agent: 'codex',
+    title: '普通超期会话',
+    status: 'idle',
+    updated_at: tenDaysAgo,
+  }
+
+  assert.equal(isSessionStaleForArchive(supervisorRaw, 3, now), false, '「后台督办」不应被选入超期归档')
+  assert.equal(isSessionStaleForArchive(supervisorWithSuffix, 3, now), false, '带后缀的「后台督办」不应被选入超期归档')
+  assert.equal(isSessionStaleForArchive(internalFlagNormalized, 3, now), false, 'internalAssistant: true 不应被选入超期归档')
+  assert.equal(isSessionStaleForArchive(subagentRaw, 3, now), false, 'is_subagent: true 不应被选入超期归档')
+  assert.equal(isSessionStaleForArchive(subagentNormalized, 3, now), false, 'isSubagent: true 不应被选入超期归档')
+  assert.equal(isSessionStaleForArchive(normalStale, 3, now), true, '普通超期空闲会话应正常被选入')
+
+  const filtered = filterStaleSessions(
+    [supervisorRaw, supervisorWithSuffix, subagentRaw, normalStale],
+    3,
+    now,
+  )
+  assert.deepEqual(filtered.map((s) => s.session_id), ['norm-1'])
+
+  // 端到端验证 archiveStalePersonaSessions dryRun 同样不包含「后台督办」
+  const dryRes = await archiveStalePersonaSessions({
+    days: 3,
+    dryRun: true,
+    now,
+    config: { baseUrl: 'http://127.0.0.1:18660', token: 'tok', remoteBlocked: false },
+    fetchActive: async () => ({
+      authenticated: true,
+      rawList: [supervisorRaw, supervisorWithSuffix, subagentRaw, normalStale],
+    }),
+  })
+  assert.equal(dryRes.ok, true)
+  assert.equal(dryRes.matchedCount, 1)
+  assert.deepEqual(dryRes.candidates.map((c) => c.id), ['norm-1'])
 })
 
-test('claude quota UI: client.js 渲染内置 claude 额度卡片（5 小时 / 每周、HUB/Plan 徽标与中英双语）', async () => {
+test('home UI: 挂载秒出缓存快照并按 provider 各自独立并发刷新，卡片互不阻塞且无 Claude 内置项', async () => {
   const clientSrc = await readFile(path.join(ROOT_DIR, 'client.js'), 'utf8')
-  let loadedModule = null
-  const h = (type, props, ...children) => ({ type, props: props || {}, children: children.flat() })
+  assert.ok(!clientSrc.includes('/api/dsh-persona-panel/quotas/claude/refresh'), 'client.js 不应再包含 claude 刷新接口')
+  assert.ok(!clientSrc.includes('refresh-claude-quota'), 'client.js 不应再包含 claude 刷新按钮')
+
+  let registeredHomeComponent = null
+  let currentComponent = null
+  const states = []
+  const refs = []
+  const memos = []
+  const effects = []
+  let hookIdx = 0
+  let renderTree = null
+
+  function flushRender() {
+    hookIdx = 0
+    renderTree = currentComponent()
+  }
+
+  function runEffects() {
+    while (effects.length > 0) {
+      const fn = effects.shift()
+      fn()
+    }
+  }
+
   const fakeReact = {
-    createElement: h,
-    Fragment: Symbol.for('react.fragment'),
+    Fragment: Symbol('Fragment'),
     memo: (c) => c,
-    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
-    useEffect: () => {},
-    useMemo: (fn) => fn(),
-    useCallback: (fn) => fn,
-    useRef: (init) => ({ current: init }),
-  }
-  const registeredLocales = {}
-  const sandbox = {
-    window: {
-      __ModuleLoader__: {
-        load(spec) {
-          loadedModule = spec
-        },
-      },
-      localStorage: { getItem: () => null, setItem: () => {} },
-      location: { origin: 'http://127.0.0.1:3000' },
-      setTimeout: () => 0,
-      clearTimeout: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false) }
     },
-    document: {
-      head: { appendChild: () => {} },
-      getElementById: () => null,
-      createElement: () => ({ id: '', textContent: '' }),
-      querySelector: () => null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
+    useState(init) {
+      const i = hookIdx++
+      if (!(i in states)) states[i] = typeof init === 'function' ? init() : init
+      const setState = (val) => {
+        states[i] = typeof val === 'function' ? val(states[i]) : val
+        flushRender()
+      }
+      return [states[i], setState]
     },
-    navigator: { language: 'zh-CN' },
-    React: fakeReact,
-    URL,
-    Date,
-    Math,
-    Number,
-    String,
-    Array,
-    Object,
-    Set,
-    Map,
-    JSON,
-    console,
-  }
-  vm.runInNewContext(clientSrc, sandbox)
-  assert.ok(loadedModule && typeof loadedModule.factory === 'function', 'client.js 应通过 __ModuleLoader__.load 注册')
-  const mod = loadedModule.factory((id) => {
-    if (id === 'react') return fakeReact
-    throw new Error(`Unexpected require: ${id}`)
-  })
-  const registeredWidgets = []
-  mod.apply({
-    effect(fn) {
-      if (typeof fn === 'function') fn()
+    useRef(init) {
+      const i = hookIdx++
+      if (!(i in refs)) refs[i] = { current: init }
+      return refs[i]
     },
-    locale: {
-      register(_ns, dicts) {
-        Object.assign(registeredLocales, dicts)
-      },
-      bind() {
-        return (k) => registeredLocales.zh?.[k] || k
-      },
+    useMemo(fn) {
+      const i = hookIdx++
+      memos[i] = fn()
+      return memos[i]
     },
-    layout: { selectPanel() {} },
-    slots: {
-      entries: () => [],
-      inject() {},
-      register() {
-        return () => {}
-      },
+    useCallback(fn) {
+      return fn
     },
-    inject(deps, cb) {
-      if (deps.includes('homeWidgets')) {
-        cb({
-          get: () => ({
-            register(spec) {
-              registeredWidgets.push(spec)
-              return () => {}
-            },
-          }),
-          effect(fn) {
-            fn()
-          },
-        })
+    useEffect(fn) {
+      const i = hookIdx++
+      if (!refs[`eff:${i}`]) {
+        refs[`eff:${i}`] = true
+        effects.push(fn)
       }
     },
-  })
-  const commandWidget = registeredWidgets.find((w) => w.typeId === 'dsh-persona-panel:command-center')
-  assert.ok(commandWidget && typeof commandWidget.Content === 'function', '应注册 command-center widget')
-  assert.equal(registeredLocales.zh?.['home.quotaClaude'], 'Claude')
-  assert.equal(registeredLocales.en?.['home.quotaClaude'], 'Claude')
+  }
 
-  const expandTree = (node) => {
-    if (node === null || node === undefined || typeof node === 'boolean') return null
-    if (typeof node === 'string' || typeof node === 'number') return String(node)
-    if (Array.isArray(node)) return node.map(expandTree)
-    if (typeof node.type === 'function') return expandTree(node.type({ ...node.props, children: node.children }))
-    return { type: node.type, props: node.props || {}, children: (node.children || []).map(expandTree) }
-  }
-  const collectNodes = (node, pred, acc = []) => {
-    if (!node || typeof node !== 'object') return acc
-    if (Array.isArray(node)) {
-      for (const ch of node) collectNodes(ch, pred, acc)
-      return acc
+  function collectNodes(node, pred, out = []) {
+    if (!node || typeof node !== 'object') return out
+    if (pred(node)) out.push(node)
+    if (Array.isArray(node.children)) {
+      for (const ch of node.children) collectNodes(ch, pred, out)
     }
-    if (pred(node)) acc.push(node)
-    for (const ch of node.children || []) collectNodes(ch, pred, acc)
-    return acc
+    return out
   }
-  const extractText = (node) => {
+
+  function extractText(node) {
+    if (node === null || node === undefined || typeof node === 'boolean') return ''
     if (typeof node === 'string' || typeof node === 'number') return String(node)
     if (Array.isArray(node)) return node.map(extractText).join(' ')
-    if (!node || typeof node !== 'object') return ''
-    return (node.children || []).map(extractText).join(' ')
+    if (typeof node === 'object') return extractText(node.children || [])
+    return ''
   }
 
-  const fixedNow = Date.now()
-  const tree = expandTree(commandWidget.Content({
-    preview: {
-      quotas: {
-        ok: true,
-        generatedAt: fixedNow,
-        anyAvailable: true,
-        providers: [
-          {
-            id: 'claude',
-            provider: 'claude',
-            label: 'Claude',
-            accentColor: '#f97316',
-            builtin: true,
-            kind: 'windows',
-            available: true,
-            plan: 'max',
-            windows: [
-              { id: 'five-hour', usedPercent: 20, remainingPercent: 80, windowDurationMins: 300, resetsAt: new Date(fixedNow + 90 * 60_000).toISOString() },
-              { id: 'weekly', usedPercent: 45, remainingPercent: 55, windowDurationMins: 10080, resetsAt: new Date(fixedNow + 4 * 86_400_000).toISOString() },
-            ],
-          },
-        ],
-      },
-    },
-  }))
-  const claudeCards = collectNodes(tree, (n) => n.props?.['data-provider'] === 'claude' && String(n.props?.className || '').includes('dsh-home-quota-card'))
-  assert.equal(claudeCards.length, 1, '应渲染 claude 额度卡片')
-  const cardText = extractText(claudeCards[0])
-  assert.ok(cardText.includes('Claude'), '应展示 Claude 标题')
-  assert.ok(cardText.includes('MAX'), '应展示大写方案徽标 MAX')
-  assert.ok(cardText.includes('5 小时') && cardText.includes('每周'), '应渲染 5 小时与每周双窗口')
-  assert.ok(cardText.includes('剩余 80%') && cardText.includes('剩余 55%'), '应展示剩余百分比')
+  let releaseSlowAgy
+  const slowAgyPromise = new Promise((resolve) => { releaseSlowAgy = resolve })
+  const fetchUrls = []
 
-  const claudeRefreshBtns = collectNodes(claudeCards[0], (n) => n.props?.['data-action'] === 'refresh-claude-quota')
-  assert.equal(claudeRefreshBtns.length, 1, 'Claude 卡片应渲染手动刷新按钮')
-})
-
-test('claude quota UI: 仅 Claude 卡片含手动刷新按钮，点击刷新实时更新进度条并温和提示冷却与离线错误', async () => {
-  const clientSrc = await readFile(path.join(ROOT_DIR, 'client.js'), 'utf8')
-  let loadedModule = null
-  const h = (type, props, ...children) => ({ type, props: props || {}, children: children.flat() })
-
-  // 轻量有状态 React hook harness，支持点击事件触发 state 更新并重渲染
-  const stateSlots = new Map()
-  const refSlots = new Map()
-  const effectQueue = []
-  let activeComp = null
-  let hookIdx = 0
-
-  const fakeReact = {
-    createElement: h,
-    Fragment: Symbol.for('react.fragment'),
-    memo: (c) => c,
-    useState: (init) => {
-      const key = `${activeComp}:${hookIdx++}`
-      if (!stateSlots.has(key)) {
-        stateSlots.set(key, typeof init === 'function' ? init() : init)
-      }
-      const setState = (next) => {
-        const prev = stateSlots.get(key)
-        stateSlots.set(key, typeof next === 'function' ? next(prev) : next)
-      }
-      return [stateSlots.get(key), setState]
-    },
-    useEffect: (fn) => {
-      const key = `${activeComp}:${hookIdx++}`
-      if (!refSlots.has(key)) {
-        refSlots.set(key, true)
-        effectQueue.push(fn)
-      }
-    },
-    useMemo: (fn) => fn(),
-    useCallback: (fn) => fn,
-    useRef: (init) => {
-      const key = `${activeComp}:${hookIdx++}`
-      if (!refSlots.has(key)) refSlots.set(key, { current: init })
-      return refSlots.get(key)
-    },
-  }
-
-  const fixedNow = Date.parse('2026-12-15T10:00:00Z')
-  let refreshCallCount = 0
-  const fetchCalls = []
-  const mockFetch = async (url, init = {}) => {
+  const fakeFetch = async (url, init = {}) => {
     const urlStr = String(url)
-    fetchCalls.push({ url: urlStr, method: init.method || 'GET', headers: init.headers || {} })
-    if (urlStr.startsWith('/api/dsh-persona-panel/quotas/claude/refresh')) {
-      refreshCallCount += 1
-      if (refreshCallCount === 1) {
-        return new Response(JSON.stringify({
-          ok: true,
-          cached: false,
-          updatedAt: fixedNow + 60_000,
-          quota: {
-            available: true,
-            provider: 'claude',
-            source: 'VM',
-            plan: 'max',
-            updatedAt: fixedNow + 60_000,
-            windows: [
-              { id: 'five-hour', usedPercent: 12, remainingPercent: 88, windowDurationMins: 300, resetsAt: new Date(fixedNow + 120 * 60_000).toISOString() },
-              { id: 'weekly', usedPercent: 34, remainingPercent: 66, windowDurationMins: 10080, resetsAt: new Date(fixedNow + 5 * 86_400_000).toISOString() },
-            ],
-          },
-        }), { status: 200 })
-      }
-      if (refreshCallCount === 2) {
-        return new Response(JSON.stringify({
-          ok: true,
-          cached: true,
-          cooldownRemainingSec: 42,
-          updatedAt: fixedNow + 60_000,
-          quota: {
-            available: true,
-            provider: 'claude',
-            source: 'VM',
-            plan: 'max',
-            updatedAt: fixedNow + 60_000,
-            windows: [
-              { id: 'five-hour', usedPercent: 12, remainingPercent: 88, windowDurationMins: 300, resetsAt: new Date(fixedNow + 120 * 60_000).toISOString() },
-              { id: 'weekly', usedPercent: 34, remainingPercent: 66, windowDurationMins: 10080, resetsAt: new Date(fixedNow + 5 * 86_400_000).toISOString() },
-            ],
-          },
-        }), { status: 200 })
-      }
-      return new Response(JSON.stringify({
-        ok: false,
-        reason: 'command-failed',
-        error: 'VM 离线或脚本执行失败',
-        quota: {
-          available: true,
-          provider: 'claude',
-          source: 'VM',
-          updatedAt: fixedNow + 60_000,
-          windows: [
-            { id: 'five-hour', usedPercent: 12, remainingPercent: 88, windowDurationMins: 300, resetsAt: new Date(fixedNow + 120 * 60_000).toISOString() },
-          ],
-        },
-      }), { status: 502 })
+    const method = String(init?.method || 'GET').toUpperCase()
+    const bodyObj = init?.body ? JSON.parse(String(init.body)) : null
+    if (urlStr === '/api/dsh-persona-panel/quotas/refresh' && method === 'POST') {
+      fetchUrls.push(`POST:${urlStr}:${bodyObj?.provider || ''}`)
+    } else {
+      fetchUrls.push(urlStr)
     }
-    if (urlStr.startsWith('/api/dsh-persona-panel/quotas')) {
-      return new Response(JSON.stringify({
-        ok: true,
-        generatedAt: fixedNow,
-        anyAvailable: true,
-        providers: [
-          {
+    if (urlStr === '/api/dsh-persona-panel/quotas') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          generatedAt: Date.parse('2026-12-28T10:00:00Z'),
+          hideUnavailable: false,
+          erasedIds: [],
+          anyAvailable: true,
+          providers: [
+            {
+              id: 'antigravity',
+              provider: 'antigravity',
+              label: 'Google Antigravity',
+              kind: 'windows',
+              available: true,
+              cached: true,
+              updatedAt: Date.parse('2026-12-28T10:00:00Z'),
+              windows: [{ group: 'Gemini Models', id: 'five-hour', remainingPercent: 50, resetsAt: '2026-12-28T16:00:00Z' }],
+            },
+            {
+              id: 'codex',
+              provider: 'codex',
+              label: 'OpenAI Codex',
+              kind: 'windows',
+              available: true,
+              cached: true,
+              updatedAt: Date.parse('2026-12-28T10:00:00Z'),
+              windows: [{ id: 'primary', remainingPercent: 70, windowDurationMins: 300 }],
+            },
+            {
+              id: 'dsh',
+              provider: 'dsh',
+              label: 'DeepSeek API',
+              kind: 'money',
+              available: true,
+              cached: true,
+              currency: 'CNY',
+              total: 50,
+              updatedAt: Date.parse('2026-12-28T10:00:00Z'),
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (urlStr === '/api/dsh-persona-panel/quotas/refresh' && bodyObj?.provider === 'dsh') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          status: 200,
+          providerId: 'dsh',
+          quota: {
+            id: 'dsh',
+            provider: 'dsh',
+            kind: 'money',
+            available: true,
+            currency: 'CNY',
+            total: 99.5,
+            updatedAt: Date.parse('2026-12-28T11:10:00Z'),
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    if (urlStr === '/api/dsh-persona-panel/quotas/refresh' && bodyObj?.provider === 'codex') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          status: 200,
+          providerId: 'codex',
+          quota: {
             id: 'codex',
             provider: 'codex',
-            label: 'Codex',
-            accentColor: '#a78bfa',
-            builtin: true,
             kind: 'windows',
             available: true,
-            windows: [
-              { id: 'primary', usedPercent: 10, remainingPercent: 90, windowDurationMins: 300 },
-            ],
+            plan: 'pro',
+            windows: [{ id: 'primary', remainingPercent: 85, windowDurationMins: 300 }],
+            updatedAt: Date.parse('2026-12-28T11:11:00Z'),
           },
-          {
-            id: 'claude',
-            provider: 'claude',
-            label: 'Claude',
-            accentColor: '#f97316',
-            builtin: true,
-            kind: 'windows',
-            available: true,
-            source: 'VM',
-            updatedAt: fixedNow,
-            windows: [
-              { id: 'five-hour', usedPercent: 40, remainingPercent: 60, windowDurationMins: 300, resetsAt: new Date(fixedNow + 60 * 60_000).toISOString() },
-              { id: 'weekly', usedPercent: 50, remainingPercent: 50, windowDurationMins: 10080, resetsAt: new Date(fixedNow + 3 * 86_400_000).toISOString() },
-            ],
-          },
-        ],
-      }), { status: 200 })
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
     }
-    return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    if (urlStr === '/api/dsh-persona-panel/quotas/refresh' && bodyObj?.provider === 'antigravity') {
+      await slowAgyPromise
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          status: 200,
+          providerId: 'antigravity',
+          quota: {
+            id: 'antigravity',
+            provider: 'antigravity',
+            kind: 'windows',
+            source: 'HUB',
+            available: true,
+            windows: [{ group: 'Gemini Models', id: 'five-hour', remainingPercent: 92, resetsAt: '2026-12-28T16:00:00Z' }],
+            updatedAt: Date.parse('2026-12-28T11:12:00Z'),
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
 
-  const registeredLocales = {}
+  let loadedModule = null
   const sandbox = {
-    window: {
-      __ModuleLoader__: {
-        load(spec) {
-          loadedModule = spec
-        },
-      },
-      localStorage: { getItem: () => null, setItem: () => {} },
-      location: { origin: 'http://127.0.0.1:3000' },
-      setTimeout: () => 0,
-      clearTimeout: () => {},
-      setInterval: () => 0,
-      clearInterval: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    },
-    document: {
-      visibilityState: 'visible',
-      head: { appendChild: () => {} },
-      getElementById: () => null,
-      createElement: () => ({ id: '', textContent: '' }),
-      querySelector: () => null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    },
-    navigator: { language: 'zh-CN' },
     React: fakeReact,
-    fetch: mockFetch,
+    fetch: fakeFetch,
     URL,
     Date,
     Math,
     Number,
     String,
+    Boolean,
     Array,
     Object,
-    Set,
     Map,
+    Set,
+    Promise,
+    RegExp,
     JSON,
     console,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    document: {
+      visibilityState: 'visible',
+      head: { appendChild() {} },
+      getElementById: () => null,
+      createElement: () => ({ id: '', textContent: '' }),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    window: {
+      localStorage: { getItem: () => null, setItem() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      setInterval: () => 1,
+      clearInterval: () => {},
+      __ModuleLoader__: {
+        load(def) {
+          loadedModule = def
+        },
+      },
+    },
   }
+  sandbox.globalThis = sandbox
+
   vm.runInNewContext(clientSrc, sandbox)
-  const mod = loadedModule.factory((id) => {
+  assert.equal(typeof loadedModule?.factory, 'function')
+  const plugin = loadedModule.factory((id) => {
     if (id === 'react') return fakeReact
     throw new Error(`Unexpected require: ${id}`)
   })
-  const registeredWidgets = []
-  mod.apply({
-    effect(fn) { if (typeof fn === 'function') fn() },
+
+  const localeMap = {}
+  const fakeCtx = {
     locale: {
-      register(_ns, dicts) { Object.assign(registeredLocales, dicts) },
-      bind() { return (k) => registeredLocales.zh?.[k] || k },
+      register(ns, dicts) {
+        for (const [lang, dict] of Object.entries(dicts || {})) {
+          localeMap[`${lang}:${ns}`] = dict
+        }
+      },
+      bind(ns) {
+        return (k) => localeMap[`zh:${ns}`]?.[k] ?? k
+      },
+    },
+    slots: {
+      entries: () => [],
+      register: () => () => {},
+      inject() {},
     },
     layout: { selectPanel() {} },
-    slots: { entries: () => [], inject() {}, register() { return () => {} } },
+    effect(fn) { fn() },
     inject(deps, cb) {
-      if (deps.includes('homeWidgets')) {
+      if (Array.isArray(deps) && deps.includes('homeWidgets')) {
         cb({
           get: () => ({
-            register(spec) {
-              registeredWidgets.push(spec)
+            register: (spec) => {
+              if (spec?.typeId === 'dsh-persona-panel:command-center' && typeof spec.Content === 'function') {
+                registeredHomeComponent = spec.Content
+              }
               return () => {}
             },
           }),
-          effect(fn) { fn() },
+          effect: (fn) => fn(),
         })
       }
     },
-  })
-  const commandWidget = registeredWidgets.find((w) => w.typeId === 'dsh-persona-panel:command-center')
-  assert.ok(commandWidget)
-
-  let renderSeq = 0
-  const expandTree = (node) => {
-    if (node === null || node === undefined || typeof node === 'boolean') return null
-    if (typeof node === 'string' || typeof node === 'number') return String(node)
-    if (Array.isArray(node)) return node.map(expandTree)
-    if (typeof node.type === 'function') {
-      const prevComp = activeComp
-      const prevIdx = hookIdx
-      activeComp = `${node.type.name || 'anon'}:${renderSeq}`
-      hookIdx = 0
-      const rendered = node.type({ ...node.props, children: node.children })
-      activeComp = prevComp
-      hookIdx = prevIdx
-      return expandTree(rendered)
-    }
-    return { type: node.type, props: node.props || {}, children: (node.children || []).map(expandTree) }
+    get() { return null },
   }
-  const collectNodes = (node, pred, acc = []) => {
-    if (!node || typeof node !== 'object') return acc
-    if (Array.isArray(node)) {
-      for (const ch of node) collectNodes(ch, pred, acc)
-      return acc
-    }
-    if (pred(node)) acc.push(node)
-    for (const ch of node.children || []) collectNodes(ch, pred, acc)
-    return acc
+  plugin.apply(fakeCtx)
+  assert.equal(typeof registeredHomeComponent, 'function')
+
+  const expand = (node) => {
+    if (!node || typeof node !== 'object') return node
+    if (typeof node.type === 'function') return expand(node.type({ ...node.props, children: node.children }))
+    return { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : [] }
   }
-  const extractText = (node) => {
-    if (typeof node === 'string' || typeof node === 'number') return String(node)
-    if (Array.isArray(node)) return node.map(extractText).join(' ')
-    if (!node || typeof node !== 'object') return ''
-    return (node.children || []).map(extractText).join(' ')
-  }
+  currentComponent = () => expand(registeredHomeComponent({}))
+  flushRender()
+  runEffects()
 
-  const renderHome = () => {
-    renderSeq = 1
-    return expandTree(commandWidget.Content({}))
-  }
+  // 等待微任务让快照 + dsh/codex 独立刷新完成，此时 antigravity 仍在慢刷新中
+  await new Promise((r) => setTimeout(r, 30))
 
-  // 首次渲染并执行 mount effect 拉取初始 /quotas
-  renderHome()
-  while (effectQueue.length > 0) {
-    const fn = effectQueue.shift()
-    fn()
-  }
-  await new Promise((r) => setTimeout(r, 20))
+  assert.ok(fetchUrls.includes('/api/dsh-persona-panel/quotas'), '挂载应先秒查持久化快照')
+  assert.ok(fetchUrls.includes('POST:/api/dsh-persona-panel/quotas/refresh:dsh'), '应通过 POST 刷新端点独立刷新 dsh')
+  assert.ok(fetchUrls.includes('POST:/api/dsh-persona-panel/quotas/refresh:codex'), '应通过 POST 刷新端点独立刷新 codex')
+  assert.ok(fetchUrls.includes('POST:/api/dsh-persona-panel/quotas/refresh:antigravity'), '应通过 POST 刷新端点独立刷新 antigravity')
 
-  const initialTree = renderHome()
-  const codexCard = collectNodes(initialTree, (n) => n.props?.['data-provider'] === 'codex' && String(n.props?.className || '').includes('dsh-home-quota-card'))[0]
-  const claudeCard = collectNodes(initialTree, (n) => n.props?.['data-provider'] === 'claude' && String(n.props?.className || '').includes('dsh-home-quota-card'))[0]
-  assert.ok(codexCard && claudeCard)
-  assert.equal(collectNodes(codexCard, (n) => n.props?.['data-action'] === 'refresh-claude-quota').length, 0, '非 Claude 卡片不应渲染 Claude 刷新按钮')
-  const refreshBtn = collectNodes(claudeCard, (n) => n.props?.['data-action'] === 'refresh-claude-quota')[0]
-  assert.ok(refreshBtn && typeof refreshBtn.props.onClick === 'function', 'Claude 卡片应渲染可点击的手动刷新按钮')
-  assert.ok(extractText(claudeCard).includes('VM'), '本地 VM 缓存来源应展示 VM 徽标')
-  assert.ok(extractText(claudeCard).includes('剩余 60%'), '初始应展示缓存的 60%')
+  const cardsMid = collectNodes(renderTree, (n) => n.type === 'article' && String(n.props?.className || '').includes('dsh-home-quota-card'))
+  assert.deepEqual(cardsMid.map((c) => c.props['data-provider']), ['antigravity', 'codex', 'dsh'])
 
-  // 1. 手动点击刷新 -> 调用 POST /api/dsh-persona-panel/quotas/claude/refresh 并更新进度条
-  refreshBtn.props.onClick()
-  await new Promise((r) => setTimeout(r, 20))
-  assert.ok(
-    fetchCalls.some((c) => c.url === '/api/dsh-persona-panel/quotas/claude/refresh' && c.method === 'POST'),
-    '点击按钮应发送 POST /api/dsh-persona-panel/quotas/claude/refresh',
-  )
-  const afterRefreshTree = renderHome()
-  const updatedClaudeCard = collectNodes(afterRefreshTree, (n) => n.props?.['data-provider'] === 'claude' && String(n.props?.className || '').includes('dsh-home-quota-card'))[0]
-  const updatedText = extractText(updatedClaudeCard)
-  assert.ok(updatedText.includes('剩余 88%') && updatedText.includes('剩余 66%'), '刷新成功后应立刻更新 5h / 7d 进度条')
-  assert.ok(updatedText.includes('更新'), '应展示上次更新时间提示')
+  // dsh 与 codex 已先更新，antigravity 仍展示缓存 50% 且带单卡 refreshing 状态
+  const dshCard = cardsMid.find((c) => c.props['data-provider'] === 'dsh')
+  const codexCard = cardsMid.find((c) => c.props['data-provider'] === 'codex')
+  const agyCardMid = cardsMid.find((c) => c.props['data-provider'] === 'antigravity')
+  assert.ok(extractText(dshCard).includes('99.5'), 'dsh 卡片应先完成更新')
+  assert.ok(extractText(codexCard).includes('85%'), 'codex 卡片应先完成更新')
+  assert.equal(agyCardMid.props['data-refreshing'], 'true', 'antigravity 卡片应独立展示刷新中状态')
+  assert.ok(extractText(agyCardMid).includes('50%'), 'antigravity 刷新期间仍展示缓存快照 50%')
 
-  // 2. 冷却期内再次点击 -> 展示冷却提示并保留数据
-  const refreshBtn2 = collectNodes(updatedClaudeCard, (n) => n.props?.['data-action'] === 'refresh-claude-quota')[0]
-  refreshBtn2.props.onClick()
-  await new Promise((r) => setTimeout(r, 20))
-  const cooldownTree = renderHome()
-  const cooldownCard = collectNodes(cooldownTree, (n) => n.props?.['data-provider'] === 'claude' && String(n.props?.className || '').includes('dsh-home-quota-card'))[0]
-  assert.ok(extractText(cooldownCard).includes('42s'), '冷却期应展示剩余秒数短提示')
-  assert.ok(extractText(cooldownCard).includes('剩余 88%'), '冷却期应保留当前额度展示')
-
-  // 3. VM 离线/脚本失败 -> 展示温和短提示不崩溃
-  const refreshBtn3 = collectNodes(cooldownCard, (n) => n.props?.['data-action'] === 'refresh-claude-quota')[0]
-  refreshBtn3.props.onClick()
-  await new Promise((r) => setTimeout(r, 20))
-  const errorTree = renderHome()
-  const errorCard = collectNodes(errorTree, (n) => n.props?.['data-provider'] === 'claude' && String(n.props?.className || '').includes('dsh-home-quota-card'))[0]
-  assert.ok(extractText(errorCard).includes('VM 离线或脚本执行失败'), '失败时应展示温和短提示')
+  // 放行 antigravity 慢请求后，antigravity 卡片独立更新到 92%
+  releaseSlowAgy()
+  await new Promise((r) => setTimeout(r, 30))
+  const cardsDone = collectNodes(renderTree, (n) => n.type === 'article' && String(n.props?.className || '').includes('dsh-home-quota-card'))
+  const agyCardDone = cardsDone.find((c) => c.props['data-provider'] === 'antigravity')
+  assert.equal(agyCardDone.props['data-refreshing'], 'false')
+  assert.ok(extractText(agyCardDone).includes('92%'), 'antigravity 刷新完成后应更新到 92%')
 })

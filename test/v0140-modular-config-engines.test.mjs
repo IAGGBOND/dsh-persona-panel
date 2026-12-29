@@ -299,7 +299,7 @@ test('v0.14.0: EngineRegistry 内置 pi/omp/cursor/trae、add/erase/restore、�
   assert.equal(reg.classifySource({ agent: 'trae-ide' }), 'trae')
   assert.equal(reg.classifySource({ agent: 'codex-cli' }), 'codex')
   assert.equal(reg.classifySource({ agent: 'antigravity-desktop' }), 'agy')
-  assert.equal(reg.classifySource({ agent: 'claude-code' }), 'claude')
+  assert.equal(reg.classifySource({ agent: 'claude-code' }), null)
 
   // 2. 未知引擎自动发现 + 确定性色盘 + 首字母大写标签
   assert.equal(reg.classifySource({ agent: 'opencode' }), 'opencode')
@@ -365,8 +365,8 @@ test('v0.14.0: EngineRegistry 内置 pi/omp/cursor/trae、add/erase/restore、�
     assert.equal(report.summary.bySource.pi.outputTokens, 420)
     assert.equal(report.summary.bySource.cursor.outputTokens, 300)
     assert.equal(report.summary.bySource.opencode.outputTokens, 180)
-    // 旧字段 100% 兼容
-    for (const legacyKey of ['dsh', 'agy', 'codex', 'claude', 'persona']) {
+    // 旧字段 100% 兼容（已移除 claude）
+    for (const legacyKey of ['dsh', 'agy', 'codex', 'persona']) {
       assert.ok(report.summary.bySource[legacyKey], `bySource 应保留旧键 ${legacyKey}`)
     }
     assert.equal(report.summary.totalTurns, 6)
@@ -376,7 +376,6 @@ test('v0.14.0: EngineRegistry 内置 pi/omp/cursor/trae、add/erase/restore、�
     assert.equal(day0.dshTokens, 500)
     assert.equal(day0.agyTokens, 200)
     assert.equal(day0.codexTokens, 0)
-    assert.equal(day0.claudeTokens, 0)
     assert.equal(day0.personaTokens, 0)
     assert.equal(day0.tokensBySource.pi, 420)
     assert.equal(day0.tokensBySource.cursor, 300)
@@ -503,7 +502,7 @@ test('v0.14.0: client.js 首页 homeSections 开关排序、Persona 离线精简
     return (node.children || []).map(textOf).join(' ')
   }
 
-  // (a) homeSections 自定义顺序与开关（analytics 在前、quotas 在后、禁用 needsYou 与 deliveries）
+  // (a) homeSections 自定义顺序与开关（旧版 5 项配置自动向后兼容补入 todos 与 docs，且保留原有开关与顺序）
   const zh = createHarness('zh')
   const orderedTree = zh.renderHome({
     settings: {
@@ -520,9 +519,27 @@ test('v0.14.0: client.js 首页 homeSections 开关排序、Persona 离线精简
   assert.equal(orderedTree.props['data-glass-preset'], 'clear')
   const sectionIds = collect(orderedTree, (n) => Boolean(n.props?.['data-section-id']))
     .map((n) => n.props['data-section-id'])
-  assert.deepEqual(sectionIds, ['analytics', 'tasks', 'quotas'])
+  assert.deepEqual(sectionIds, ['analytics', 'todos', 'tasks', 'docs', 'quotas'])
 
-  // (b) Persona 离线精简模式：自动隐藏 needsYou / tasks / deliveries，显示本地模式胶囊
+  // 显式关闭 todos 与 docs 时，严格按开关隐藏
+  const explicitDisabledTree = zh.renderHome({
+    settings: {
+      homeSections: [
+        { id: 'analytics', enabled: true },
+        { id: 'tasks', enabled: true },
+        { id: 'quotas', enabled: true },
+        { id: 'todos', enabled: false },
+        { id: 'docs', enabled: false },
+        { id: 'needsYou', enabled: false },
+        { id: 'deliveries', enabled: false },
+      ],
+    },
+  })
+  const explicitSectionIds = collect(explicitDisabledTree, (n) => Boolean(n.props?.['data-section-id']))
+    .map((n) => n.props['data-section-id'])
+  assert.deepEqual(explicitSectionIds, ['analytics', 'tasks', 'quotas'])
+
+  // (b) Persona 离线精简模式：自动隐藏 needsYou / todos / tasks / deliveries，保留本地可用的 quotas / docs / analytics 并显示本地模式胶囊
   const offlineTree = zh.renderHome({
     attention: { online: false },
     settings: { autoHidePersonaSectionsWhenOffline: true },
@@ -530,7 +547,7 @@ test('v0.14.0: client.js 首页 homeSections 开关排序、Persona 离线精简
   assert.equal(offlineTree.props['data-persona-offline-compact'], 'true')
   const offlineSectionIds = collect(offlineTree, (n) => Boolean(n.props?.['data-section-id']))
     .map((n) => n.props['data-section-id'])
-  assert.deepEqual(offlineSectionIds, ['quotas', 'analytics'])
+  assert.deepEqual(offlineSectionIds, ['quotas', 'docs', 'analytics'])
   const localPills = collect(offlineTree, (n) => n.props?.['data-pill'] === 'persona-local-mode')
   assert.equal(localPills.length, 1)
   assert.ok(textOf(localPills[0]).includes('Persona 未运行 · 仅本地模式'))

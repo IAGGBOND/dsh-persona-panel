@@ -1,13 +1,15 @@
+import type { GlassPreset } from '../../shared/types'
 import type { TranslateFn } from '../globals'
 import { ANALYTICS_PATH, ANALYTICS_RANGES } from '../constants'
-import { formatMs, formatSourceLabel, formatTokens, resolveEngineColor, resolveEngineStyle } from '../utils'
+import { formatMs, formatSourceLabel, formatTokens, normalizeClientGlassPreset, resolveEngineColor, resolveEngineStyle } from '../utils'
 
 export interface AnalyticsDashboardProps {
   t: TranslateFn
   compact?: boolean
+  glassPreset?: GlassPreset
 }
 
-export function AnalyticsDashboard({ t, compact = false }: AnalyticsDashboardProps) {
+export function AnalyticsDashboard({ t, compact = false, glassPreset }: AnalyticsDashboardProps) {
   const [range, setRange] = React.useState('7d')
   const [data, setData] = React.useState<any>(null)
   const [loading, setLoading] = React.useState(true)
@@ -127,7 +129,6 @@ export function AnalyticsDashboard({ t, compact = false }: AnalyticsDashboardPro
     if (srcId === 'dsh') return d.dshTokens || 0
     if (srcId === 'agy') return d.agyTokens || 0
     if (srcId === 'codex') return d.codexTokens || 0
-    if (srcId === 'claude') return d.claudeTokens || 0
     if (srcId === 'persona') return d.personaTokens || 0
     return 0
   }
@@ -135,8 +136,8 @@ export function AnalyticsDashboard({ t, compact = false }: AnalyticsDashboardPro
   const dailySourceSeen = new Set<string>()
   for (const d of visibleDaily) {
     const keys = d?.tokensBySource
-      ? Object.keys(d.tokensBySource)
-      : ['dsh', 'agy', 'codex', 'claude', 'persona']
+      ? Object.keys(d.tokensBySource).filter((k) => k !== 'claude' && !k.startsWith('claude-') && !k.startsWith('claude_'))
+      : ['dsh', 'agy', 'codex', 'persona']
     for (const k of keys) {
       if (!dailySourceSeen.has(k) && getDaySourceTokens(d, k) > 0) {
         dailySourceSeen.add(k)
@@ -148,7 +149,11 @@ export function AnalyticsDashboard({ t, compact = false }: AnalyticsDashboardPro
 
   return h(
     'div',
-    { className: 'dsh-an-root', 'data-compact': compact ? 'true' : 'false' },
+    {
+      className: 'dsh-an-root',
+      'data-compact': compact ? 'true' : 'false',
+      ...(glassPreset !== undefined ? { 'data-glass-preset': normalizeClientGlassPreset(glassPreset) } : {}),
+    },
     h(
       'div',
       { className: 'dsh-an-head' },

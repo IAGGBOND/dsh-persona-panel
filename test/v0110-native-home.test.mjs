@@ -79,14 +79,15 @@ test('v0.11.0: 额度解析器正确解析 DSH / Codex / Antigravity 数据并�
   assert.equal(parseAntigravityUsage('no valid rows').available, false)
 })
 
-test('v0.11.0: /quotas 聚合支持缓存与全量/部分不可用时的优雅降级', async () => {
+test('v0.11.0: /quotas 聚合支持无 TTL 缓存快照与全量/部分不可用时的优雅降级', async () => {
   clearQuotasCache()
   assert.equal(QUOTAS_PATH, '/api/dsh-persona-panel/quotas')
 
   let dshCalls = 0
   const s1 = await getQuotasSnapshot({
     now: 100_000,
-    cacheTtlMs: 60_000,
+    bypassCache: true,
+    cachePath: null,
     readDsh: async () => {
       dshCalls += 1
       return { available: true, provider: 'dsh', kind: 'money', currency: 'CNY', total: 20 }
@@ -95,7 +96,6 @@ test('v0.11.0: /quotas 聚合支持缓存与全量/部分不可用时的优雅�
       throw new Error('codex binary crashed')
     },
     readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
-    readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
     logger: () => {},
   })
   assert.equal(s1.ok, true)
@@ -105,29 +105,29 @@ test('v0.11.0: /quotas 聚合支持缓存与全量/部分不可用时的优雅�
   assert.equal(s1.codex.reason, 'unreachable')
   assert.equal(s1.antigravity.available, false)
 
-  // TTL 内命中缓存
+  // 无 TTL 过期：即使过去很久，默认快照仍秒级命中缓存不重新调用 reader
   const s2 = await getQuotasSnapshot({
-    now: 120_000,
-    cacheTtlMs: 60_000,
+    now: 100_000 + 3_600_000,
+    cachePath: null,
     readDsh: async () => {
       dshCalls += 1
       return { available: true, provider: 'dsh', kind: 'money', currency: 'CNY', total: 99 }
     },
     readCodex: async () => ({ available: false, provider: 'codex', reason: 'not-installed' }),
     readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
-    readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
   })
   assert.equal(dshCalls, 1)
   assert.equal(s2.dsh.total, 20)
 
-  // 全部不可用时仍返回 ok: true 且 anyAvailable: false（前端静默跳过）
+  // 全部不可用且无旧缓存时仍返回 ok: true 且 anyAvailable: false
+  clearQuotasCache({ cachePath: null })
   const s3 = await getQuotasSnapshot({
     now: 200_000,
     bypassCache: true,
+    cachePath: null,
     readDsh: async () => ({ available: false, provider: 'dsh', reason: 'not-configured' }),
     readCodex: async () => ({ available: false, provider: 'codex', reason: 'not-installed' }),
     readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
-    readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
   })
   assert.equal(s3.ok, true)
   assert.equal(s3.anyAvailable, false)
@@ -164,8 +164,8 @@ test('v0.11.0: client.js 原生首页接管、非全屏优先(@container)响应�
   const wideIdx = clientSrc.indexOf('@container dsh-home (min-width: 860px)')
   const wideBlock = clientSrc.slice(wideIdx, wideIdx + 900)
   assert.ok(
-    wideBlock.includes('grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);'),
-    '宽容器 (>= 860px) 应平滑展开为 5:7 双栏',
+    wideBlock.includes('grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);'),
+    '宽容器 (>= 860px) 应平滑展开为 7:5 主工作区双栏（左待办 / 右任务+文档）',
   )
   const homeCssStart = clientSrc.indexOf('/* Native Glass Command Home')
   const homeCssEnd = clientSrc.indexOf('/* Phase 2: Cross-engine analytics')

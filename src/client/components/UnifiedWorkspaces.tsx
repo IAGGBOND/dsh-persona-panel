@@ -18,6 +18,7 @@ import {
   formatSourceLabel,
   isClientSessionStale,
   isSidebarNoiseSession,
+  normalizeClientGlassPreset,
   readSavedSidebarMode,
   readSavedSource,
   resolveEngineStyle,
@@ -31,7 +32,7 @@ export interface UnifiedWorkspacesProps {
 }
 
 export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
-  const { ctx, nav, useAttention, refreshAttention, usePluginSettings, openExternalSession, promoteToPersonaTask, quoteDeliveryToDsh } = runtime
+  const { ctx, nav, useAttention, refreshAttention, usePluginSettings, usePreviewGlassPreset, openExternalSession, promoteToPersonaTask, quoteDeliveryToDsh } = runtime
   const t = ctx.locale.bind(NS)
   const [sidebarMode, setSidebarMode] = React.useState(readSavedSidebarMode)
   const [source, setSource] = React.useState(readSavedSource)
@@ -57,6 +58,8 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
   const sessionsAbortRef = React.useRef<AbortController | null>(null)
   const attention = useAttention(false)
   const settingsState = usePluginSettings(false)
+  const previewGlass = usePreviewGlassPreset(false)
+  const activeGlassPreset = normalizeClientGlassPreset(previewGlass || settingsState?.settings?.glassPreset)
   const staleArchiveDays = Number(settingsState?.settings?.staleSessionArchiveDays) || DEFAULT_STALE_SESSION_ARCHIVE_DAYS
 
   const changeSidebarMode = (next: 'dispatch' | 'workspaces') => {
@@ -143,7 +146,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       )
       if (matchedAtt) {
         runtime.setActiveKey(matchedAtt.id)
-        if (matchedAtt.cwd) runtime.setActiveCwd(matchedAtt.cwd)
+        if ('cwd' in matchedAtt && matchedAtt.cwd) runtime.setActiveCwd(matchedAtt.cwd)
         setSelectedKey(matchedAtt.id)
       }
     }
@@ -272,7 +275,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
     for (const item of extArchived) {
       if (item?.source) presentIds.add(item.source)
     }
-    const preferredOrder = ['agy', 'codex', 'claude', 'pi', 'omp', 'cursor', 'trae']
+    const preferredOrder = ['agy', 'codex', 'pi', 'omp', 'cursor', 'trae']
     for (const id of preferredOrder) {
       if (presentIds.has(id) && !seen.has(id)) {
         seen.add(id)
@@ -406,16 +409,30 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
     setBusyKey('archive-stale')
     try {
       const res = await fetch(ARCHIVE_PATH, {
-        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'archiveStale', days: usedDays }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok || !data?.ok) showToast(data?.error || t('ws.archiveHttpError').replace('{status}', String(res.status)))
-      else if (Number(data.archivedCount) > 0) {
-        showToast(t('ws.archiveStaleDone').replace('{archived}', String(data.archivedCount)).replace('{days}', String(data.days || usedDays)))
-        await loadExternal({ includeArchived: true }); void refreshAttention({ fresh: true })
-      } else showToast(t('ws.archiveStaleEmpty').replace('{days}', String(data.days || usedDays)))
-    } catch { showToast(t('ws.archiveRequestFailed')) } finally { setBusyKey('') }
+      if (!res.ok || !data?.ok) {
+        showToast(data?.error || t('ws.archiveHttpError').replace('{status}', String(res.status)))
+      } else if (Number(data.archivedCount) > 0) {
+        showToast(
+          t('ws.archiveStaleDone')
+            .replace('{archived}', String(data.archivedCount))
+            .replace('{days}', String(data.days || usedDays)),
+        )
+        await loadExternal({ includeArchived: true })
+        void refreshAttention({ fresh: true })
+      } else {
+        showToast(t('ws.archiveStaleEmpty').replace('{days}', String(data.days || usedDays)))
+      }
+    } catch {
+      showToast(t('ws.archiveRequestFailed'))
+    } finally {
+      setBusyKey('')
+    }
   }
 
   const handleArchiveStaleSessions = async () => {
@@ -615,7 +632,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
 
   return h(
     'div',
-    { className: 'dsh-unified-ws' },
+    { className: 'dsh-unified-ws', 'data-glass-preset': activeGlassPreset },
     h(
       'div',
       { className: 'dsh-att-mode-tabs', role: 'tablist' },

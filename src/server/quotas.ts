@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants as fsConstants } from 'node:fs'
-import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
 import type {
-  ClaudeQuotaRefreshResult,
   CustomHttpQuotaProviderConfig,
+  ProviderQuotaRefreshResult,
   ProviderQuotaResult,
   QuotaDisplayMode,
   QuotaProviderDef,
@@ -14,12 +14,9 @@ import type {
   QuotaWindowItem,
 } from '../shared/types'
 import {
-  CLAUDE_QUOTA_CACHE_FILE,
-  CLAUDE_QUOTA_FETCH_TIMEOUT_MS,
-  CLAUDE_QUOTA_REFRESH_COOLDOWN_MS,
-  DEFAULT_QUOTAS_CACHE_TTL_MS,
   PLUGIN_VERSION,
   QUOTA_PROVIDERS_FILE,
+  QUOTAS_CACHE_FILE,
 } from './constants'
 import { readLocalPersonaConfig, type PersonaConfig } from './config'
 import { classifySource } from './engines'
@@ -27,8 +24,12 @@ import { extractErrorCode, logWarn } from './logger'
 import { personaHeaders } from './protocol'
 
 const CLI_TIMEOUT_MS = 8_000
+export const AGY_HUB_TIMEOUT_MS = 4_000
+export const AGY_CLI_TIMEOUT_MS = 15_000
+export const AGY_TOTAL_BUDGET_MS = 18_000
 const BALANCE_FETCH_TIMEOUT_MS = 8_000
 
+const BUILTIN_PROVIDER_IDS = new Set(['antigravity', 'codex', 'dsh'])
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/u
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/u
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/u
@@ -48,7 +49,6 @@ export interface QuotaReadHelpers {
   readDsh?: (() => Promise<ProviderQuotaResult>) | null
   readCodex?: (() => Promise<ProviderQuotaResult>) | null
   readAntigravity?: (() => Promise<ProviderQuotaResult>) | null
-  readClaude?: (() => Promise<ProviderQuotaResult>) | null
   readPersonaConfig?: (() => Promise<PersonaConfig>) | null
 }
 
@@ -104,32 +104,99 @@ export interface CommandRunResult {
   stderr: string
 }
 
+export type RunCommandFn = (command: string, args: string[], timeoutMs?: number) => Promise<CommandRunResult>
+
+export interface ReadAntigravityQuotaOptions {
+  config?: PersonaConfig
+  readConfig?: () => Promise<PersonaConfig>
+  fetchImpl?: typeof fetch
+  runCommandImpl?: RunCommandFn
+  hubTimeoutMs?: number
+  hubBudgetMs?: number
+  cliTimeoutMs?: number
+  totalBudgetMs?: number
+  nowFn?: () => number
+  skipHub?: boolean
+}
+
 export interface GetQuotasSnapshotOptions {
   ctx?: QuotaHostContextLike | null
   bypassCache?: boolean
-  cacheTtlMs?: number
   now?: number
   fetchImpl?: typeof fetch
   readDsh?: (() => Promise<ProviderQuotaResult>) | null
   readCodex?: (() => Promise<ProviderQuotaResult>) | null
   readAntigravity?: (() => Promise<ProviderQuotaResult>) | null
-  readClaude?: (() => Promise<ProviderQuotaResult>) | null
   readPersonaConfig?: (() => Promise<PersonaConfig>) | null
   logger?: typeof logWarn
   registry?: QuotaRegistry
   configPath?: string | null
+  cachePath?: string | null
 }
+
+export type RefreshProviderQuotaOptions = Omit<GetQuotasSnapshotOptions, 'bypassCache'>
 
 export type QuotaProvidersMutationResult =
   | ({ ok: true; status: number; provider?: CustomHttpQuotaProviderConfig } & QuotaProvidersListing)
   | { ok: false; status: number; error: string }
 
-let quotasCache: { at: number; value: QuotasSnapshot } | null = null
-let inFlightQuotas: Promise<QuotasSnapshot> | null = null
+interface PersistedQuotasCacheFile {
+  version: 1
+  updatedAt: number
+  providers: Record<string, ProviderQuotaResult>
+}
 
-export function clearQuotasCache(): void {
-  quotasCache = null
-  inFlightQuotas = null
+interface QuotaFailureRecord {
+  reason: string
+  failedAt: number
+  unavailableResult: ProviderQuotaResult
+}
+
+interface QuotaCacheBucket {
+  loaded: boolean
+  providers: Map<string, ProviderQuotaResult>
+  failures: Map<string, QuotaFailureRecord>
+  inFlight: Map<string, Promise<ProviderQuotaResult>>
+  writeChain: Promise<void>
+}
+
+const cacheBuckets = new Map<string, QuotaCacheBucket>()
+
+export function resolveQuotasCachePath(overridePath?: string | null): string | null {
+  if (overridePath === null) return null
+  if (typeof overridePath === 'string' && overridePath.trim() !== '') return overridePath.trim()
+  const fromEnv = process.env.DSH_PERSONA_QUOTAS_CACHE_FILE
+  if (typeof fromEnv === 'string' && fromEnv.trim() !== '') return fromEnv.trim()
+  return QUOTAS_CACHE_FILE
+}
+
+function getCacheBucketKey(filePath: string | null): string {
+  return filePath ?? '__memory__'
+}
+
+function getOrCreateCacheBucket(filePath: string | null): QuotaCacheBucket {
+  const key = getCacheBucketKey(filePath)
+  let bucket = cacheBuckets.get(key)
+  if (!bucket) {
+    bucket = {
+      loaded: filePath === null,
+      providers: new Map<string, ProviderQuotaResult>(),
+      failures: new Map<string, QuotaFailureRecord>(),
+      inFlight: new Map<string, Promise<ProviderQuotaResult>>(),
+      writeChain: Promise.resolve(),
+    }
+    cacheBuckets.set(key, bucket)
+  }
+  return bucket
+}
+
+export function clearQuotasCache(options: { cachePath?: string | null } = {}): void {
+  if (options.cachePath !== undefined) {
+    const filePath = resolveQuotasCachePath(options.cachePath)
+    cacheBuckets.delete(getCacheBucketKey(filePath))
+    return
+  }
+  cacheBuckets.clear()
 }
 
 function finiteNumber(value: unknown): number | null {
@@ -159,6 +226,18 @@ function normalizeAccentColor(color: unknown, fallback = DEFAULT_CUSTOM_ACCENT):
     return color.trim()
   }
   return fallback
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function asRecordList(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => Boolean(asRecord(item)))
+    : []
 }
 
 export function slugifyProviderId(label: unknown): string {
@@ -222,7 +301,7 @@ export function validateCustomHttpProvider(
   input: unknown,
   options: { builtinIds?: Set<string> } = {},
 ): { ok: true; provider: CustomHttpQuotaProviderConfig } | { ok: false; error: string } {
-  const { builtinIds = new Set(['antigravity', 'codex', 'claude', 'dsh']) } = options
+  const { builtinIds = BUILTIN_PROVIDER_IDS } = options
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, error: '自定义额度源配置必须为对象' }
   }
@@ -445,20 +524,25 @@ export function parseCodexRateLimits(body: unknown): ProviderQuotaResult {
 }
 
 function usageWindowId(label: string): string | null {
-  if (/weekly/iu.test(label)) return 'weekly'
-  if (/(?:five[-_\s]*hour|\b5\s*h\b)/iu.test(label)) return 'five-hour'
+  if (/weekly|7\s*d|seven[-_\s]*day|7[-_\s]*day|每周|7\s*天|七天|周额度|本周/iu.test(label)) return 'weekly'
+  if (/(?:five[-_\s]*hour|\b5\s*h\b|5[-_\s]*hour|5\s*小时|五小时)/iu.test(label)) return 'five-hour'
   return null
 }
 
 function usageBucketWindowId(bucket: Record<string, unknown> | null | undefined): string | null {
   const win = typeof bucket?.window === 'string' ? bucket.window.trim() : ''
-  if (/^weekly$/iu.test(win)) return 'weekly'
-  if (/^(?:5h|five[-_\s]*hour)$/iu.test(win)) return 'five-hour'
+  if (/^(?:weekly|7d|seven[-_\s]*day)$/iu.test(win)) return 'weekly'
+  if (/^(?:5h|five[-_\s]*hour|5[-_\s]*hour)$/iu.test(win)) return 'five-hour'
   const byName = usageWindowId(typeof bucket?.name === 'string' ? bucket.name : '')
   if (byName) return byName
+  const byLabel = usageWindowId(typeof bucket?.label === 'string' ? bucket.label : '')
+  if (byLabel) return byLabel
   const rawId = typeof bucket?.id === 'string' ? bucket.id.trim() : ''
-  if (/(?:^|[-_])weekly$/iu.test(rawId)) return 'weekly'
+  if (/(?:^|[-_])(?:weekly|7d)$/iu.test(rawId)) return 'weekly'
   if (/(?:^|[-_])(?:5h|five[-_]?hour)$/iu.test(rawId)) return 'five-hour'
+  const mins = finiteNumber(bucket?.window_minutes ?? bucket?.windowDurationMins)
+  if (mins === 300) return 'five-hour'
+  if (mins === 10080) return 'weekly'
   return null
 }
 
@@ -569,19 +653,7 @@ export function parseAntigravityUsage(text: unknown): ProviderQuotaResult {
   return parseAntigravityUsageTsv(text)
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null
-}
-
-function asRecordList(value: unknown): Record<string, unknown>[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is Record<string, unknown> => Boolean(asRecord(item)))
-    : []
-}
-
-function isClaudeQuotaOwner(obj: Record<string, unknown> | null | undefined, keyHint = ''): boolean {
+function isAntigravityQuotaOwner(obj: Record<string, unknown> | null | undefined, keyHint = ''): boolean {
   const candidates = [
     obj?.agent,
     obj?.agent_type,
@@ -597,73 +669,30 @@ function isClaudeQuotaOwner(obj: Record<string, unknown> | null | undefined, key
     if (typeof cand !== 'string') continue
     const trimmed = cand.trim().toLowerCase()
     if (!trimmed) continue
-    if (trimmed === 'claude' || trimmed.startsWith('claude-') || trimmed.startsWith('claude_') || trimmed.includes('claude')) {
+    if (
+      trimmed === 'agy' ||
+      trimmed === 'antigravity' ||
+      trimmed.startsWith('agy-') ||
+      trimmed.startsWith('agy_') ||
+      trimmed.includes('antigravity')
+    ) {
       return true
     }
-    if (classifySource({ agent: trimmed, launcher: trimmed }, { autoDiscover: false }) === 'claude') {
+    if (classifySource({ agent: trimmed, launcher: trimmed }, { autoDiscover: false }) === 'agy') {
       return true
     }
   }
   return false
 }
 
-function sanitizePlanLabel(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined
-  const trimmed = value.trim()
-  if (!trimmed || trimmed.length > 24 || trimmed.includes('@') || /\s{2,}/u.test(trimmed)) {
-    return undefined
-  }
-  return trimmed
-}
-
-function extractPlanFromRecord(obj: Record<string, unknown> | null | undefined): string | undefined {
-  if (!obj) return undefined
-  for (const key of ['plan_display_name', 'plan_type', 'planType', 'plan', 'tier']) {
-    const label = sanitizePlanLabel(obj[key])
-    if (label) return label
-  }
-  return undefined
-}
-
-function normalizeClaudeReset(value: unknown): string | number | undefined {
+function normalizeHubAgyReset(value: unknown): string | number | undefined {
   if (isValidIsoTimestamp(value)) return value.trim()
   const epoch = normalizeResetEpoch(value)
   if (epoch !== null) return epoch
   return undefined
 }
 
-function inferClaudeWindowIdentity(
-  obj: Record<string, unknown>,
-  fallbackId = '',
-): { id: string; windowDurationMins?: number } {
-  let mins = finiteNumber(obj.window_minutes ?? obj.windowDurationMins)
-  if (mins === null) {
-    const secs = finiteNumber(obj.window_seconds ?? obj.duration_seconds)
-    if (secs !== null && secs > 0) mins = secs / 60
-  }
-  const roundedMins = mins !== null && mins > 0 ? Math.round(mins) : undefined
-  const rawHints = [obj.label, obj.kind, obj.window, obj.window_id, obj.id, obj.name, fallbackId]
-    .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
-    .map((v) => v.trim())
-  const combined = rawHints.join(' ')
-
-  if (roundedMins === 300 || /(?:^|[-_\s])(?:5\s*h|five[-_\s]*hour|5[-_\s]*hour)(?:$|[-_\s])/iu.test(combined)) {
-    return { id: 'five-hour', windowDurationMins: roundedMins ?? 300 }
-  }
-  if (roundedMins === 10080 || /(?:^|[-_\s])(?:7\s*d|seven[-_\s]*day|7[-_\s]*day|weekly|week)(?:$|[-_\s])/iu.test(combined)) {
-    return { id: 'weekly', windowDurationMins: roundedMins ?? 10080 }
-  }
-  if (roundedMins === 1440 || /(?:^|[-_\s])(?:24\s*h|1\s*d|daily|day)(?:$|[-_\s])/iu.test(combined)) {
-    return { id: 'daily', windowDurationMins: roundedMins ?? 1440 }
-  }
-  const slug = slugifyProviderId(rawHints[0] || fallbackId || 'window') || 'window'
-  return {
-    id: slug,
-    ...(roundedMins !== undefined ? { windowDurationMins: roundedMins } : {}),
-  }
-}
-
-function normalizeClaudeWindow(
+function normalizeHubAgyWindow(
   value: unknown,
   fallbackId = '',
   groupHint = '',
@@ -671,120 +700,130 @@ function normalizeClaudeWindow(
   const obj = asRecord(value)
   if (!obj) return null
 
-  let usedPercent: number | null = null
   let remainingPercent: number | null = null
-
-  const rawUsedPct = finiteNumber(obj.used_percent ?? obj.usedPercent ?? obj.used_percentage ?? obj.utilization)
-  if (rawUsedPct !== null && rawUsedPct >= 0) {
-    usedPercent = Math.min(100, Math.max(0, Math.round(rawUsedPct)))
-    remainingPercent = 100 - usedPercent
+  if (obj.exhausted === true) {
+    remainingPercent = 0
   } else {
-    const rawUsedRatio = finiteNumber(obj.used_ratio ?? obj.usedRatio)
-    if (rawUsedRatio !== null && rawUsedRatio >= 0) {
-      const scaled = rawUsedRatio <= 1 ? rawUsedRatio * 100 : rawUsedRatio
-      usedPercent = Math.min(100, Math.max(0, Math.round(scaled)))
-      remainingPercent = 100 - usedPercent
+    const rawRemFrac = finiteNumber(obj.remaining_fraction ?? obj.remaining_ratio ?? obj.remainingRatio)
+    if (rawRemFrac !== null && rawRemFrac >= 0 && rawRemFrac <= 1) {
+      remainingPercent = fractionToRemainingPercent(rawRemFrac)
     } else {
       const rawRemPct = finiteNumber(obj.remaining_percent ?? obj.remainingPercent)
       if (rawRemPct !== null && rawRemPct >= 0 && rawRemPct <= 100) {
-        remainingPercent = Math.round(rawRemPct)
-        usedPercent = 100 - remainingPercent
+        remainingPercent = rawRemPct === 0 ? 0 : (rawRemPct < 1 ? 1 : Math.round(rawRemPct))
       } else {
-        const rawRemFrac = finiteNumber(obj.remaining_fraction ?? obj.remaining_ratio ?? obj.remainingRatio)
-        if (rawRemFrac !== null && rawRemFrac >= 0 && rawRemFrac <= 1) {
-          remainingPercent = fractionToRemainingPercent(rawRemFrac)
-          usedPercent = remainingPercent !== null ? 100 - remainingPercent : null
+        const rawUsedRatio = finiteNumber(obj.used_ratio ?? obj.usedRatio)
+        if (rawUsedRatio !== null && rawUsedRatio >= 0) {
+          const frac = rawUsedRatio <= 1 ? Math.max(0, 1 - rawUsedRatio) : Math.max(0, 1 - rawUsedRatio / 100)
+          remainingPercent = fractionToRemainingPercent(frac)
         } else {
-          const limit = finiteNumber(obj.limit)
-          const remaining = finiteNumber(obj.remaining)
-          if (limit !== null && limit > 0 && remaining !== null && remaining >= 0) {
-            remainingPercent = Math.min(100, Math.max(0, Math.round((remaining / limit) * 100)))
-            usedPercent = 100 - remainingPercent
+          const rawUsedPct = finiteNumber(obj.used_percent ?? obj.usedPercent ?? obj.used_percentage ?? obj.utilization)
+          if (rawUsedPct !== null && rawUsedPct >= 0 && rawUsedPct <= 100) {
+            remainingPercent = Math.max(0, Math.min(100, Math.round(100 - rawUsedPct)))
+          } else {
+            const rawUsed = finiteNumber(obj.used)
+            const rawLimit = finiteNumber(obj.limit)
+            if (rawUsed !== null && rawUsed >= 0 && rawLimit !== null && rawLimit > 0) {
+              const frac = Math.max(0, Math.min(1, 1 - rawUsed / rawLimit))
+              remainingPercent = fractionToRemainingPercent(frac)
+            }
           }
         }
       }
     }
   }
 
-  if (usedPercent === null || remainingPercent === null) return null
+  if (remainingPercent === null) return null
 
-  const identity = inferClaudeWindowIdentity(obj, fallbackId)
-  const resetsAt = normalizeClaudeReset(obj.resets_at ?? obj.resetsAt ?? obj.reset_at ?? obj.reset_time)
-  const rawGroup = [obj.model, obj.scoped_model, groupHint]
+  const id = usageBucketWindowId(obj) || usageWindowId(fallbackId) || 'five-hour'
+  const resetsAt = normalizeHubAgyReset(obj.reset_time ?? obj.resets_at ?? obj.resetsAt ?? obj.reset_at)
+  const rawGroup = [obj.group, obj.pool, obj.model, obj.scoped_model, groupHint]
     .find((v): v is string => typeof v === 'string' && v.trim() !== '')
-    ?.trim() || ''
-  const group = rawGroup && !/^(?:all|default|global|account|claude)$/iu.test(rawGroup)
-    ? rawGroup
-    : undefined
+    ?.trim() || 'Antigravity'
 
   return {
-    id: identity.id,
-    ...(group ? { group } : {}),
-    usedPercent,
+    group: rawGroup,
+    id,
     remainingPercent,
-    ...(identity.windowDurationMins !== undefined ? { windowDurationMins: identity.windowDurationMins } : {}),
     ...(resetsAt !== undefined ? { resetsAt } : {}),
   }
 }
 
-export function parsePersonaClaudeQuota(
+export function parsePersonaAntigravityQuota(
   payload: unknown,
-  options: { assumeClaude?: boolean } = {},
+  options: { assumeAntigravity?: boolean } = {},
 ): ProviderQuotaResult {
   const root = asRecord(payload)
-  if (!root) return unavailable('claude', 'bad-response')
+  if (!root) return unavailable('antigravity', 'bad-response')
 
-  const assumeClaude = options.assumeClaude === true
-  const collected: QuotaWindowItem[] = []
-  let plan: string | undefined = extractPlanFromRecord(root)
-
-  const recordPlan = (obj: Record<string, unknown> | null | undefined): void => {
-    if (!plan) plan = extractPlanFromRecord(obj)
+  if (
+    root.unsupported === true ||
+    (typeof root.error === 'string' && root.error.trim() !== '' && !asRecord(root.quota))
+  ) {
+    return unavailable('antigravity', root.unsupported === true ? 'unsupported' : 'unavailable')
   }
 
+  // First try direct agy usage --json format
+  const directJson = parseAntigravityUsageJson(root)
+  if (directJson.available) {
+    return { ...directJson, source: 'HUB' }
+  }
+
+  const assumeAgy = options.assumeAntigravity === true
+  const collected: QuotaWindowItem[] = []
+
   const pushWindow = (win: unknown, fallbackId = '', groupHint = ''): void => {
-    const normalized = normalizeClaudeWindow(win, fallbackId, groupHint)
+    const normalized = normalizeHubAgyWindow(win, fallbackId, groupHint)
     if (normalized) collected.push(normalized)
   }
 
   const collectFromQuotaBlock = (block: Record<string, unknown>, groupHint = ''): void => {
-    recordPlan(block)
-    for (const w of asRecordList(block.windows)) pushWindow(w, '', groupHint)
-    for (const w of asRecordList(block.usage_windows)) pushWindow(w, '', groupHint)
-    for (const w of asRecordList(block.budget)) pushWindow(w, '', groupHint)
+    const effectiveHint =
+      [groupHint, block.gateway_name, block.key_name, block.gateway]
+        .find((v): v is string => typeof v === 'string' && v.trim() !== '')
+        ?.trim() || ''
+    const nestedJson = parseAntigravityUsageJson(block)
+    if (nestedJson.available && Array.isArray(nestedJson.windows)) {
+      collected.push(...nestedJson.windows)
+    }
+    for (const grp of asRecordList(block.groups)) {
+      const grpName = typeof grp.name === 'string' && grp.name.trim() ? grp.name.trim() : effectiveHint
+      for (const bucket of asRecordList(grp.buckets)) pushWindow(bucket, '', grpName)
+      for (const win of asRecordList(grp.windows)) pushWindow(win, '', grpName)
+    }
     for (const pool of asRecordList(block.pools)) {
-      const poolGroup = typeof pool.name === 'string' && pool.name.trim() !== '' ? pool.name.trim() : groupHint
+      const poolGroup = typeof pool.name === 'string' && pool.name.trim() !== '' ? pool.name.trim() : effectiveHint
       for (const w of asRecordList(pool.windows)) pushWindow(w, '', poolGroup)
       for (const model of asRecordList(pool.models)) {
-        const modelGroup = typeof model.name === 'string' && model.name.trim() !== ''
-          ? model.name.trim()
-          : (typeof model.id === 'string' && model.id.trim() !== '' ? model.id.trim() : poolGroup)
+        const modelGroup =
+          [model.model, model.name, model.id]
+            .find((v): v is string => typeof v === 'string' && v.trim() !== '')
+            ?.trim() || poolGroup
         for (const w of asRecordList(model.windows)) pushWindow(w, '', modelGroup)
       }
     }
-    if (asRecord(block.five_hour)) pushWindow(block.five_hour, 'five-hour', groupHint)
-    if (asRecord(block.seven_day)) pushWindow(block.seven_day, 'weekly', groupHint)
-    if (asRecord(block.seven_day_sonnet)) pushWindow(block.seven_day_sonnet, 'weekly', 'Sonnet')
-    if (asRecord(block.seven_day_opus)) pushWindow(block.seven_day_opus, 'weekly', 'Opus')
+    for (const w of asRecordList(block.windows)) pushWindow(w, '', effectiveHint)
+    for (const w of asRecordList(block.usage_windows)) pushWindow(w, '', effectiveHint)
+    for (const w of asRecordList(block.budget)) pushWindow(w, '', effectiveHint)
+    if (asRecord(block.five_hour)) pushWindow(block.five_hour, 'five-hour', effectiveHint)
+    if (asRecord(block.weekly)) pushWindow(block.weekly, 'weekly', effectiveHint)
+    if (asRecord(block.seven_day)) pushWindow(block.seven_day, 'weekly', effectiveHint)
   }
 
-  const collectFromContainer = (container: Record<string, unknown>, isClaudeScoped: boolean): void => {
-    // 1. Direct nested claude / quota blocks
-    const claudeObj = asRecord(container.claude)
-    if (claudeObj) {
-      collectFromQuotaBlock(claudeObj)
+  const collectFromContainer = (container: Record<string, unknown>, isAgyScoped: boolean): void => {
+    for (const key of ['antigravity', 'agy']) {
+      const sub = asRecord(container[key])
+      if (sub) collectFromQuotaBlock(sub)
     }
     const quotaObj = asRecord(container.quota)
-    if (quotaObj && (isClaudeScoped || isClaudeQuotaOwner(container) || isClaudeQuotaOwner(quotaObj))) {
+    if (quotaObj && (isAgyScoped || isAntigravityQuotaOwner(container) || isAntigravityQuotaOwner(quotaObj))) {
       collectFromQuotaBlock(quotaObj)
     }
-
-    // 2. accounts / providers arrays or keyed maps
     for (const field of ['accounts', 'providers']) {
       const rawField = container[field]
       if (Array.isArray(rawField)) {
         for (const entry of asRecordList(rawField)) {
-          if (isClaudeScoped || isClaudeQuotaOwner(entry)) {
+          if (isAgyScoped || isAntigravityQuotaOwner(entry)) {
             collectFromQuotaBlock(entry)
           }
         }
@@ -793,36 +832,31 @@ export function parsePersonaClaudeQuota(
         if (mapObj) {
           for (const [k, v] of Object.entries(mapObj)) {
             const entry = asRecord(v)
-            if (entry && (isClaudeScoped || isClaudeQuotaOwner(entry, k))) {
+            if (entry && (isAgyScoped || isAntigravityQuotaOwner(entry, k))) {
               collectFromQuotaBlock(entry)
             }
           }
         }
       }
     }
-
-    // 3. machines array
     for (const machine of asRecordList(container.machines)) {
-      collectFromContainer(machine, isClaudeScoped)
+      collectFromContainer(machine, isAgyScoped)
     }
-
-    // 4. Direct windows / usage_windows / budget / pools / five_hour / seven_day
-    if (isClaudeScoped || isClaudeQuotaOwner(container)) {
+    if (isAgyScoped || isAntigravityQuotaOwner(container)) {
       collectFromQuotaBlock(container)
     } else {
       for (const w of [...asRecordList(container.windows), ...asRecordList(container.usage_windows)]) {
-        if (isClaudeQuotaOwner(w)) pushWindow(w)
+        if (isAntigravityQuotaOwner(w)) pushWindow(w)
       }
     }
   }
 
-  collectFromContainer(root, assumeClaude)
+  collectFromContainer(root, assumeAgy)
 
   if (collected.length === 0) {
-    return unavailable('claude', 'unavailable')
+    return unavailable('antigravity', 'unavailable')
   }
 
-  // Deduplicate by (group, id), keeping the most constrained window
   const deduped = new Map<string, QuotaWindowItem>()
   for (const win of collected) {
     const key = `${win.group || ''}::${win.id}`
@@ -832,439 +866,12 @@ export function parsePersonaClaudeQuota(
     }
   }
 
-  const rankWindow = (w: QuotaWindowItem): number => {
-    const groupOffset = w.group ? 10 : 0
-    if (w.id === 'five-hour' || w.windowDurationMins === 300) return groupOffset + 0
-    if (w.id === 'weekly' || w.windowDurationMins === 10080) return groupOffset + 1
-    if (w.id === 'daily' || w.windowDurationMins === 1440) return groupOffset + 2
-    return groupOffset + 5
-  }
-
-  const windows = [...deduped.values()].sort((a, b) => rankWindow(a) - rankWindow(b))
-
   return {
     available: true,
-    provider: 'claude',
+    provider: 'antigravity',
     kind: 'windows',
-    ...(plan ? { plan } : {}),
-    windows,
-  }
-}
-
-const MAX_CLAUDE_CACHE_BYTES = 64 * 1024
-const CLAUDE_TOKEN_LEAK_RE = /(?:token|bearer\s+[A-Za-z0-9._-]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|anthropic[_-]?api[_-]?key)/iu
-const CLAUDE_VM_EXEC_ARGS = ['exec', 'claude-vm', 'su', '-', 'dev', '-c', '/home/dev/.local/bin/claude-quota-fetch.sh']
-
-let lastClaudeRefreshAt = 0
-let inFlightClaudeRefresh: Promise<ClaudeQuotaRefreshResult> | null = null
-
-export function resetClaudeRefreshCooldown(): void {
-  lastClaudeRefreshAt = 0
-  inFlightClaudeRefresh = null
-}
-
-export function resolveClaudeQuotaCachePath(overridePath?: string | null): string | null {
-  if (overridePath === null) return null
-  if (typeof overridePath === 'string' && overridePath.trim() !== '') return overridePath.trim()
-  const fromEnv = process.env.DSH_PERSONA_CLAUDE_QUOTA_CACHE_FILE
-  if (typeof fromEnv === 'string' && fromEnv.trim() !== '') return fromEnv.trim()
-  return CLAUDE_QUOTA_CACHE_FILE
-}
-
-function normalizeTimestampMs(value: unknown): number | undefined {
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-    return value < 1e12 ? Math.round(value * 1000) : Math.round(value)
-  }
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Date.parse(value.trim())
-    if (!Number.isNaN(parsed) && parsed > 0) return parsed
-  }
-  return undefined
-}
-
-function hasForbiddenClaudeSecretContent(rawText: string): boolean {
-  return CLAUDE_TOKEN_LEAK_RE.test(rawText)
-}
-
-function pickSanitizedClaudeCachePayload(
-  obj: Record<string, unknown>,
-  parsed: ProviderQuotaResult,
-  updatedAt: number,
-): Record<string, unknown> {
-  const sanitized: Record<string, unknown> = {
-    ok: true,
-    source: 'VM',
-    updatedAt,
-  }
-  if (parsed.plan) {
-    sanitized.plan = parsed.plan
-  }
-  const windowKeys = ['five_hour', 'seven_day', 'seven_day_sonnet', 'seven_day_opus'] as const
-  for (const key of windowKeys) {
-    const winObj = asRecord(obj[key])
-    if (winObj) {
-      const cleanWin: Record<string, unknown> = {}
-      for (const field of [
-        'utilization',
-        'used_percent',
-        'usedPercent',
-        'used_percentage',
-        'used_ratio',
-        'usedRatio',
-        'remaining_percent',
-        'remainingPercent',
-        'remaining_fraction',
-        'remaining_ratio',
-        'resets_at',
-        'resetsAt',
-        'reset_at',
-        'reset_time',
-        'window_minutes',
-        'windowDurationMins',
-      ]) {
-        if (winObj[field] !== undefined) {
-          cleanWin[field] = winObj[field]
-        }
-      }
-      if (Object.keys(cleanWin).length > 0) {
-        sanitized[key] = cleanWin
-      }
-    }
-  }
-  if (
-    !sanitized.five_hour &&
-    !sanitized.seven_day &&
-    !sanitized.seven_day_sonnet &&
-    !sanitized.seven_day_opus &&
-    Array.isArray(parsed.windows) &&
-    parsed.windows.length > 0
-  ) {
-    sanitized.windows = parsed.windows
-  }
-  return sanitized
-}
-
-export function validateSanitizedClaudeQuotaPayload(
-  rawText: string,
-): { ok: true; raw: Record<string, unknown>; parsed: ProviderQuotaResult } | { ok: false; reason: string; error: string } {
-  if (typeof rawText !== 'string') {
-    return { ok: false, reason: 'bad-response', error: 'Claude 额度脚本返回内容非文本' }
-  }
-  const trimmed = rawText.trim()
-  if (!trimmed || Buffer.byteLength(trimmed, 'utf8') > MAX_CLAUDE_CACHE_BYTES) {
-    return { ok: false, reason: 'bad-response', error: 'Claude 额度返回为空或超出大小限制' }
-  }
-  if (hasForbiddenClaudeSecretContent(trimmed)) {
-    return { ok: false, reason: 'bad-response', error: '安全拦截：拒绝包含敏感凭据字样的异常输出' }
-  }
-  let decoded: unknown
-  try {
-    decoded = JSON.parse(trimmed)
-  } catch {
-    return { ok: false, reason: 'bad-response', error: 'Claude 额度返回非合法 JSON' }
-  }
-  const obj = asRecord(decoded)
-  if (!obj || obj.ok !== true) {
-    return { ok: false, reason: 'bad-response', error: 'Claude 额度 JSON 缺少 ok: true 标记' }
-  }
-  const parsed = parsePersonaClaudeQuota(obj, { assumeClaude: true })
-  if (!parsed.available || !Array.isArray(parsed.windows) || parsed.windows.length === 0) {
-    return { ok: false, reason: 'bad-response', error: 'Claude 额度 JSON 未包含有效窗口数据' }
-  }
-  return { ok: true, raw: obj, parsed }
-}
-
-export async function readClaudeQuotaCache(
-  options: { cachePath?: string | null } = {},
-): Promise<ProviderQuotaResult | null> {
-  const filePath = resolveClaudeQuotaCachePath(options.cachePath)
-  if (!filePath) return null
-  try {
-    const rawText = await readFile(filePath, 'utf8')
-    const checked = validateSanitizedClaudeQuotaPayload(rawText)
-    if (!checked.ok) {
-      logWarn('quotas.claudeCache', 'Ignored invalid local Claude quota cache', {
-        reason: checked.reason,
-      })
-      return null
-    }
-    let updatedAt =
-      normalizeTimestampMs(checked.raw.updatedAt) ??
-      normalizeTimestampMs(checked.raw.fetched_at) ??
-      normalizeTimestampMs(checked.raw.fetchedAt) ??
-      normalizeTimestampMs(checked.raw.timestamp)
-    if (updatedAt === undefined) {
-      try {
-        const info = await stat(filePath)
-        if (Number.isFinite(info.mtimeMs) && info.mtimeMs > 0) {
-          updatedAt = Math.round(info.mtimeMs)
-        }
-      } catch {}
-    }
-    const rawSource = typeof checked.raw.source === 'string' && checked.raw.source.trim() !== ''
-      ? checked.raw.source.trim().slice(0, 16)
-      : 'VM'
-    return {
-      ...checked.parsed,
-      source: rawSource,
-      ...(updatedAt !== undefined ? { updatedAt } : {}),
-    }
-  } catch (err) {
-    const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : undefined
-    if (code !== 'ENOENT') {
-      logWarn('quotas.claudeCache', 'Failed to read local Claude quota cache', {
-        code: extractErrorCode(err),
-      })
-    }
-    return null
-  }
-}
-
-async function writeClaudeQuotaCacheAtomic(filePath: string, payload: Record<string, unknown>): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 })
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  const serialized = `${JSON.stringify(payload, null, 2)}\n`
-  try {
-    await writeFile(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 })
-    try {
-      await chmod(tmpPath, 0o600)
-    } catch {}
-    await rename(tmpPath, filePath)
-    try {
-      await chmod(filePath, 0o600)
-    } catch {}
-  } catch (err) {
-    try {
-      await unlink(tmpPath)
-    } catch {}
-    throw err
-  }
-}
-
-export interface ReadClaudeQuotaOptions {
-  config?: PersonaConfig
-  readConfig?: () => Promise<PersonaConfig>
-  fetchImpl?: typeof fetch
-  timeoutMs?: number
-  cachePath?: string | null
-}
-
-export async function readClaudeQuota(options: ReadClaudeQuotaOptions = {}): Promise<ProviderQuotaResult> {
-  // 严格红线：常规 readClaudeQuota 绝不调用 pvm exec 或触发任何 Claude 远端请求
-  const fallbackFromCache = async (reason: string): Promise<ProviderQuotaResult> => {
-    const cached = await readClaudeQuotaCache({ cachePath: options.cachePath })
-    if (cached && cached.available) return cached
-    return unavailable('claude', reason)
-  }
-
-  const cfg = options.config || await (options.readConfig || readLocalPersonaConfig)()
-  if (cfg.remoteBlocked) return fallbackFromCache('unreachable')
-  if (!cfg.token) return fallbackFromCache('not-configured')
-
-  const fetchImpl = options.fetchImpl ?? fetch
-  const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0
-    ? options.timeoutMs
-    : BALANCE_FETCH_TIMEOUT_MS
-  const headers = {
-    ...personaHeaders,
-    authorization: `Bearer ${cfg.token}`,
-    accept: 'application/json',
-  }
-
-  let sawTimeout = false
-  let sawReachable = false
-
-  async function getHubJson(apiPath: string): Promise<Record<string, unknown> | null> {
-    try {
-      const res = await fetchImpl(`${cfg.baseUrl}/api/v1${apiPath}`, {
-        headers,
-        redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      sawReachable = true
-      if (!res.ok) return null
-      return asRecord(await res.json())
-    } catch (err) {
-      const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
-      if (errName === 'TimeoutError') sawTimeout = true
-      return null
-    }
-  }
-
-  // 1. Primary: Persona Hub aggregated /api/v1/usage (zero external calls)
-  const usageBody = await getHubJson('/usage')
-  if (usageBody) {
-    const parsed = parsePersonaClaudeQuota(usageBody)
-    if (parsed.available) return parsed
-  }
-
-  // 2. Fallback: online machines (prioritizing claude-named machines like claude-vm)
-  const machinesBody = await getHubJson('/machines')
-  const onlineMachines = asRecordList(machinesBody?.machines)
-    .filter((m) => m.online === true && typeof m.id === 'string' && m.id && m.id !== '.' && m.id !== '..')
-    .sort((a, b) => {
-      const aClaude = /claude/iu.test(`${a.id ?? ''} ${a.name ?? ''}`) ? 0 : 1
-      const bClaude = /claude/iu.test(`${b.id ?? ''} ${b.name ?? ''}`) ? 0 : 1
-      return aClaude - bClaude
-    })
-    .slice(0, 8)
-
-  for (const machine of onlineMachines) {
-    const machineId = encodeURIComponent(String(machine.id))
-    const machineUsage = await getHubJson(`/machines/${machineId}/usage`)
-    if (machineUsage) {
-      const parsed = parsePersonaClaudeQuota(machineUsage)
-      if (parsed.available) return parsed
-    }
-
-    const catalog = await getHubJson(`/machines/${machineId}/launchers`)
-    const claudeLaunchers = asRecordList(catalog?.launchers)
-      .map((item) => ({
-        name: typeof item.name === 'string' ? item.name.trim() : '',
-        agent: typeof item.agent === 'string' ? item.agent.trim() : '',
-      }))
-      .filter((item) =>
-        item.name &&
-        /^[\w][\w.:-]{0,127}$/u.test(item.name) &&
-        classifySource({ agent: item.agent, launcher: item.name }, { autoDiscover: false }) === 'claude',
-      )
-      .slice(0, 4)
-
-    for (const launcher of claudeLaunchers) {
-      const quotaBody = await getHubJson(
-        `/launchers/${encodeURIComponent(launcher.name)}/quota?machine=${machineId}`,
-      )
-      if (quotaBody) {
-        const parsed = parsePersonaClaudeQuota(quotaBody, { assumeClaude: true })
-        if (parsed.available) return parsed
-      }
-    }
-  }
-
-  // 3. Fallback: local sanitized cache file (~/.cache/dsh-persona-panel/claude-quota.json)
-  if (sawTimeout && !sawReachable) return fallbackFromCache('timeout')
-  if (!sawReachable) return fallbackFromCache('unreachable')
-  return fallbackFromCache('unavailable')
-}
-
-export interface RefreshClaudeQuotaOptions {
-  cachePath?: string | null
-  now?: number
-  cooldownMs?: number
-  timeoutMs?: number
-  pvmPath?: string
-  runCommandImpl?: (command: string, args: string[], timeoutMs?: number) => Promise<CommandRunResult>
-}
-
-function decorateClaudeQuota(base: ProviderQuotaResult): ProviderQuotaResult {
-  return {
-    ...base,
-    id: 'claude',
-    provider: 'claude',
-    label: 'Claude',
-    accentColor: '#f97316',
-    builtin: true,
-    kind: base.kind || 'windows',
-  }
-}
-
-export async function refreshClaudeQuota(
-  options: RefreshClaudeQuotaOptions = {},
-): Promise<ClaudeQuotaRefreshResult> {
-  const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
-  const cooldownMs = typeof options.cooldownMs === 'number' && options.cooldownMs >= 0
-    ? options.cooldownMs
-    : CLAUDE_QUOTA_REFRESH_COOLDOWN_MS
-  const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0
-    ? options.timeoutMs
-    : CLAUDE_QUOTA_FETCH_TIMEOUT_MS
-  const cachePath = resolveClaudeQuotaCachePath(options.cachePath)
-
-  // 冷却期内直接返回缓存 + cooldownRemainingSec，绝不执行 pvm exec
-  if (lastClaudeRefreshAt > 0 && now >= lastClaudeRefreshAt && now - lastClaudeRefreshAt < cooldownMs) {
-    const cooldownRemainingSec = Math.max(1, Math.ceil((cooldownMs - (now - lastClaudeRefreshAt)) / 1000))
-    const cached = await readClaudeQuotaCache({ cachePath })
-    return {
-      ok: true,
-      cached: true,
-      cooldownRemainingSec,
-      quota: decorateClaudeQuota(cached ?? unavailable('claude', 'cooldown')),
-      ...(cached?.updatedAt !== undefined ? { updatedAt: cached.updatedAt } : {}),
-    }
-  }
-
-  // 防并发双击穿透
-  const isDefaultCall = options.runCommandImpl === undefined && options.cachePath === undefined && options.now === undefined
-  if (isDefaultCall && inFlightClaudeRefresh !== null) {
-    return inFlightClaudeRefresh
-  }
-
-  const run = (async (): Promise<ClaudeQuotaRefreshResult> => {
-    const pvmExecutable = options.pvmPath || path.join(homedir(), '.local', 'bin', 'pvm')
-    const runner = options.runCommandImpl ?? runLocalCommand
-    const cmdRes = await runner(pvmExecutable, [...CLAUDE_VM_EXEC_ARGS], timeoutMs)
-
-    if (!cmdRes.ok || !cmdRes.stdout || cmdRes.stdout.trim() === '') {
-      const reason = cmdRes.reason || 'command-failed'
-      const cached = await readClaudeQuotaCache({ cachePath })
-      logWarn('quotas.claudeRefresh', 'Manual Claude quota refresh command failed', { reason })
-      return {
-        ok: false,
-        cached: Boolean(cached),
-        reason,
-        error: reason === 'timeout' ? '刷新超时，请稍后重试' : 'VM 离线或脚本执行失败',
-        quota: decorateClaudeQuota(cached ?? unavailable('claude', reason)),
-        ...(cached?.updatedAt !== undefined ? { updatedAt: cached.updatedAt } : {}),
-      }
-    }
-
-    const checked = validateSanitizedClaudeQuotaPayload(cmdRes.stdout)
-    if (!checked.ok) {
-      const cached = await readClaudeQuotaCache({ cachePath })
-      logWarn('quotas.claudeRefresh', 'Rejected unsanitized or malformed Claude quota payload', {
-        reason: checked.reason,
-      })
-      return {
-        ok: false,
-        cached: Boolean(cached),
-        reason: checked.reason,
-        error: checked.error,
-        quota: decorateClaudeQuota(cached ?? unavailable('claude', checked.reason)),
-        ...(cached?.updatedAt !== undefined ? { updatedAt: cached.updatedAt } : {}),
-      }
-    }
-
-    const sanitizedPayload = pickSanitizedClaudeCachePayload(checked.raw, checked.parsed, now)
-    if (cachePath) {
-      await writeClaudeQuotaCacheAtomic(cachePath, sanitizedPayload)
-    }
-
-    lastClaudeRefreshAt = now
-    clearQuotasCache()
-
-    const updatedQuota = decorateClaudeQuota({
-      ...checked.parsed,
-      source: 'VM',
-      updatedAt: now,
-    })
-
-    return {
-      ok: true,
-      cached: false,
-      updatedAt: now,
-      quota: updatedQuota,
-    }
-  })()
-
-  if (isDefaultCall) {
-    inFlightClaudeRefresh = run
-  }
-  try {
-    return await run
-  } finally {
-    if (isDefaultCall && inFlightClaudeRefresh === run) {
-      inFlightClaudeRefresh = null
-    }
+    source: 'HUB',
+    windows: [...deduped.values()],
   }
 }
 
@@ -1516,19 +1123,179 @@ function readCodexQuota(): Promise<ProviderQuotaResult> {
   })
 }
 
+async function readAntigravityQuotaFromHub(
+  options: ReadAntigravityQuotaOptions = {},
+  hubDeadline?: number,
+): Promise<ProviderQuotaResult | null> {
+  const nowFn = options.nowFn ?? Date.now
+  const remainingHubMs = (): number => (hubDeadline === undefined ? AGY_HUB_TIMEOUT_MS : hubDeadline - nowFn())
+  if (remainingHubMs() <= 0) return null
+
+  const cfg = options.config || await (options.readConfig || readLocalPersonaConfig)()
+  if (!cfg || cfg.remoteBlocked || !cfg.token) return null
+  if (remainingHubMs() <= 0) return null
+
+  const fetchImpl = options.fetchImpl ?? fetch
+  const perReqTimeoutMs = typeof options.hubTimeoutMs === 'number' && options.hubTimeoutMs > 0
+    ? options.hubTimeoutMs
+    : AGY_HUB_TIMEOUT_MS
+  const headers = {
+    ...personaHeaders,
+    authorization: `Bearer ${cfg.token}`,
+    accept: 'application/json',
+  }
+
+  async function getHubJson(apiPath: string): Promise<Record<string, unknown> | null> {
+    const rem = remainingHubMs()
+    if (rem <= 0) return null
+    const effTimeout = Math.max(1, Math.min(perReqTimeoutMs, Math.floor(rem)))
+    try {
+      const res = await fetchImpl(`${cfg.baseUrl}/api/v1${apiPath}`, {
+        headers,
+        redirect: 'error',
+        signal: AbortSignal.timeout(effTimeout),
+      })
+      if (!res.ok) return null
+      return asRecord(await res.json())
+    } catch {
+      return null
+    }
+  }
+
+  // Direct real Persona Hub route: GET /api/v1/machines -> GET /api/v1/launchers/{name}/quota?machine={machineId}
+  async function tryLauncherQuota(launcherName: string, encodedMachineId = ''): Promise<ProviderQuotaResult | null> {
+    if (remainingHubMs() <= 0) return null
+    const query = encodedMachineId ? `?machine=${encodedMachineId}` : ''
+    const quotaBody = await getHubJson(`/launchers/${encodeURIComponent(launcherName)}/quota${query}`)
+    if (!quotaBody || quotaBody.unsupported === true) return null
+    if (typeof quotaBody.error === 'string' && quotaBody.error.trim() !== '' && !asRecord(quotaBody.quota)) {
+      return null
+    }
+    const parsed = parsePersonaAntigravityQuota(quotaBody, { assumeAntigravity: true })
+    return parsed.available ? parsed : null
+  }
+
+  const machinesBody = await getHubJson('/machines')
+  if (remainingHubMs() <= 0) return null
+  const onlineMachines = asRecordList(machinesBody?.machines)
+    .filter((m) => m.online === true && typeof m.id === 'string' && m.id && m.id !== '.' && m.id !== '..')
+    .slice(0, 4)
+
+  if (onlineMachines.length === 0) {
+    return tryLauncherQuota('agy')
+  }
+
+  for (const machine of onlineMachines) {
+    if (remainingHubMs() <= 0) return null
+    const machineId = encodeURIComponent(String(machine.id))
+
+    // 1. Fast path: directly try standard `agy` launcher on this online machine
+    const directAgy = await tryLauncherQuota('agy', machineId)
+    if (directAgy) return directAgy
+    if (remainingHubMs() <= 0) return null
+
+    // 2. Discover custom/aliased Antigravity launchers on this machine
+    const [catalogBody, profilesBody] = await Promise.all([
+      getHubJson(`/machines/${machineId}/launchers`),
+      getHubJson(`/machines/${machineId}/agy-profiles`),
+    ])
+    if (remainingHubMs() <= 0) return null
+
+    const launcherNames: string[] = []
+    const pushLauncher = (rawName: string) => {
+      const clean = rawName.trim()
+      if (!clean || clean === 'agy' || !/^[\w][\w.:-]{0,127}$/u.test(clean)) return
+      if (!launcherNames.includes(clean)) launcherNames.push(clean)
+    }
+
+    for (const item of asRecordList(catalogBody?.launchers)) {
+      const name = typeof item.name === 'string' ? item.name.trim() : ''
+      const agent = typeof item.agent === 'string' ? item.agent.trim() : ''
+      if (
+        name &&
+        (classifySource({ agent, launcher: name }, { autoDiscover: false }) === 'agy' ||
+          name.toLowerCase().includes('antigravity'))
+      ) {
+        pushLauncher(name)
+      }
+    }
+    for (const p of asRecordList(profilesBody?.profiles)) {
+      if (p.signed_in !== true) continue
+      const explicitLauncher = typeof p.launcher === 'string' ? p.launcher.trim() : ''
+      const fallbackName = typeof p.name === 'string' ? p.name.trim() : ''
+      if (explicitLauncher) {
+        pushLauncher(explicitLauncher)
+      } else if (
+        fallbackName &&
+        (classifySource({ agent: fallbackName, launcher: fallbackName }, { autoDiscover: false }) === 'agy' ||
+          fallbackName.toLowerCase().includes('antigravity'))
+      ) {
+        pushLauncher(fallbackName)
+      }
+    }
+
+    for (const launcherName of launcherNames.slice(0, 4)) {
+      if (remainingHubMs() <= 0) return null
+      const found = await tryLauncherQuota(launcherName, machineId)
+      if (found) return found
+    }
+  }
+
+  return null
+}
+
 export async function readAntigravityQuota(
-  runCommandImpl: (command: string, args: string[], timeoutMs?: number) => Promise<CommandRunResult> = runLocalCommand,
+  optionsOrRunCmd?: ReadAntigravityQuotaOptions | RunCommandFn,
 ): Promise<ProviderQuotaResult> {
-  const jsonResult = await runCommandImpl('agy', ['usage', '--json'])
-  if (jsonResult.reason === 'not-installed') {
-    return unavailable('antigravity', 'not-installed')
+  const isLegacyFn = typeof optionsOrRunCmd === 'function'
+  const opts: ReadAntigravityQuotaOptions = isLegacyFn ? { runCommandImpl: optionsOrRunCmd, skipHub: true } : (optionsOrRunCmd || {})
+  const nowFn = opts.nowFn ?? Date.now
+  const cliTimeoutMs = typeof opts.cliTimeoutMs === 'number' && opts.cliTimeoutMs > 0
+    ? opts.cliTimeoutMs
+    : AGY_CLI_TIMEOUT_MS
+  const totalBudgetMs = typeof opts.totalBudgetMs === 'number' && opts.totalBudgetMs > 0
+    ? opts.totalBudgetMs
+    : Math.max(AGY_TOTAL_BUDGET_MS, cliTimeoutMs)
+  const startedAt = nowFn()
+  const deadline = startedAt + totalBudgetMs
+  const defaultHubPhaseBudget = Math.min(6_000, Math.max(1, Math.floor(totalBudgetMs * 0.4)))
+  const hubBudgetMs = typeof opts.hubBudgetMs === 'number' && opts.hubBudgetMs > 0
+    ? Math.min(opts.hubBudgetMs, totalBudgetMs)
+    : defaultHubPhaseBudget
+  const hubDeadline = Math.min(deadline, startedAt + hubBudgetMs)
+
+  // 1. Prefer fast local Persona Hub query bounded by hubDeadline before falling back to local agy CLI
+  if (!opts.skipHub) {
+    try {
+      const fromHub = await readAntigravityQuotaFromHub(opts, hubDeadline)
+      if (fromHub && fromHub.available) return fromHub
+    } catch {
+      // Ignore hub errors and fall back to CLI within remaining overall budget
+    }
+  }
+
+  // 2. Fallback: local `agy usage --json` capped by remaining overall deadline
+  const runCommandImpl = opts.runCommandImpl ?? runLocalCommand
+  const remForJson = Math.floor(deadline - nowFn())
+  if (remForJson <= 0) {
+    return unavailable('antigravity', 'timeout')
+  }
+
+  const jsonResult = await runCommandImpl('agy', ['usage', '--json'], Math.min(cliTimeoutMs, remForJson))
+  if (jsonResult.reason === 'not-installed' || jsonResult.reason === 'timeout') {
+    return unavailable('antigravity', jsonResult.reason)
   }
   if (jsonResult.stdout && jsonResult.stdout.trim() !== '') {
     const parsedJson = parseAntigravityUsage(jsonResult.stdout)
     if (parsedJson.available) return parsedJson
   }
 
-  const tsvResult = await runCommandImpl('agy', ['usage'])
+  const remForTsv = Math.floor(deadline - nowFn())
+  if (remForTsv <= 0) {
+    return unavailable('antigravity', 'timeout')
+  }
+
+  const tsvResult = await runCommandImpl('agy', ['usage'], Math.min(cliTimeoutMs, remForTsv))
   if (!tsvResult.ok && tsvResult.stdout.trim() === '') {
     return unavailable('antigravity', tsvResult.reason || jsonResult.reason || 'unavailable')
   }
@@ -1629,7 +1396,12 @@ function createBuiltinDefinitions(): InternalQuotaProviderEntry[] {
       order: 10,
       builtin: true,
       read: (_ctx, helpers = {}) =>
-        typeof helpers.readAntigravity === 'function' ? helpers.readAntigravity() : readAntigravityQuota(),
+        typeof helpers.readAntigravity === 'function'
+          ? helpers.readAntigravity()
+          : readAntigravityQuota({
+              fetchImpl: helpers.fetchImpl ?? fetch,
+              readConfig: helpers.readPersonaConfig ?? undefined,
+            }),
     },
     {
       id: 'codex',
@@ -1640,21 +1412,6 @@ function createBuiltinDefinitions(): InternalQuotaProviderEntry[] {
       builtin: true,
       read: (_ctx, helpers = {}) =>
         typeof helpers.readCodex === 'function' ? helpers.readCodex() : readCodexQuota(),
-    },
-    {
-      id: 'claude',
-      label: 'Claude',
-      accentColor: '#f97316',
-      kind: 'windows',
-      order: 22,
-      builtin: true,
-      read: (_ctx, helpers = {}) =>
-        typeof helpers.readClaude === 'function'
-          ? helpers.readClaude()
-          : readClaudeQuota({
-              fetchImpl: helpers.fetchImpl ?? fetch,
-              readConfig: helpers.readPersonaConfig ?? undefined,
-            }),
     },
     {
       id: 'dsh',
@@ -1699,7 +1456,12 @@ export async function loadQuotaProvidersConfig(
       return defaultPersistedConfig()
     }
     const erasedIds = Array.isArray(parsed.erasedIds)
-      ? [...new Set(parsed.erasedIds.filter((id): id is string => validateProviderId(id)).map((id) => id.trim().toLowerCase()))]
+      ? [...new Set(
+          parsed.erasedIds
+            .filter((id): id is string => validateProviderId(id))
+            .map((id) => id.trim().toLowerCase())
+            .filter((id) => id !== 'claude'),
+        )]
       : []
     const hideUnavailable = parsed.hideUnavailable === true
     const customProviders: CustomHttpQuotaProviderConfig[] = []
@@ -1736,7 +1498,9 @@ export async function saveQuotaProvidersConfig(
   if (!filePath) return
   const payload: PersistedQuotaProvidersConfig = {
     version: 1,
-    erasedIds: Array.isArray(config?.erasedIds) ? [...new Set(config.erasedIds)] : [],
+    erasedIds: Array.isArray(config?.erasedIds)
+      ? [...new Set(config.erasedIds.filter((id) => id !== 'claude'))]
+      : [],
     hideUnavailable: config?.hideUnavailable === true,
     customProviders: Array.isArray(config?.customProviders) ? config.customProviders : [],
   }
@@ -1744,6 +1508,109 @@ export async function saveQuotaProvidersConfig(
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
   await writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
   await rename(tmpPath, filePath)
+}
+
+function sanitizeCachedProviderResult(id: string, value: unknown): ProviderQuotaResult | null {
+  const obj = asRecord(value)
+  if (!obj || typeof obj.available !== 'boolean') return null
+  if (id === 'claude') return null
+  const updatedAt = finiteNumber(obj.updatedAt)
+  return {
+    ...(obj as unknown as ProviderQuotaResult),
+    id,
+    provider: id,
+    ...(updatedAt !== null && updatedAt > 0 ? { updatedAt: Math.floor(updatedAt) } : {}),
+  }
+}
+
+async function ensureCacheBucketLoaded(
+  filePath: string | null,
+  logger: typeof logWarn = logWarn,
+): Promise<QuotaCacheBucket> {
+  const bucket = getOrCreateCacheBucket(filePath)
+  if (bucket.loaded || !filePath) {
+    bucket.loaded = true
+    return bucket
+  }
+  bucket.loaded = true
+  try {
+    const raw = await readFile(filePath, 'utf8')
+    const decoded = asRecord(JSON.parse(raw))
+    const providersObj = asRecord(decoded?.providers)
+    if (providersObj) {
+      for (const [rawKey, rawVal] of Object.entries(providersObj)) {
+        const key = rawKey.trim().toLowerCase()
+        if (!validateProviderId(key) || key === 'claude') continue
+        const clean = sanitizeCachedProviderResult(key, rawVal)
+        if (clean && clean.available) {
+          bucket.providers.set(key, clean)
+        }
+      }
+    }
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : undefined
+    if (code !== 'ENOENT') {
+      logger('quotas.cache', 'Failed to load quotas-cache.json, starting with empty cache', {
+        code: extractErrorCode(err),
+      })
+    }
+  }
+  return bucket
+}
+
+async function writeQuotasCacheFileAtomic(
+  filePath: string,
+  payload: PersistedQuotasCacheFile,
+): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 })
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
+  const serialized = `${JSON.stringify(payload, null, 2)}\n`
+  try {
+    await writeFile(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 })
+    try {
+      await chmod(tmpPath, 0o600)
+    } catch {}
+    await rename(tmpPath, filePath)
+    try {
+      await chmod(filePath, 0o600)
+    } catch {}
+  } catch (err) {
+    try {
+      await unlink(tmpPath)
+    } catch {}
+    throw err
+  }
+}
+
+function persistCacheBucket(
+  filePath: string | null,
+  bucket: QuotaCacheBucket,
+  now: number,
+  logger: typeof logWarn = logWarn,
+): Promise<void> {
+  if (!filePath) return Promise.resolve()
+  const writeOp = bucket.writeChain.then(async () => {
+    const providers: Record<string, ProviderQuotaResult> = {}
+    for (const [id, item] of bucket.providers.entries()) {
+      if (id === 'claude' || !item?.available) continue
+      const { refreshing: _r, cached: _c, stale: _s, lastError: _e, ...clean } = item
+      providers[id] = clean
+    }
+    const payload: PersistedQuotasCacheFile = {
+      version: 1,
+      updatedAt: now,
+      providers,
+    }
+    try {
+      await writeQuotasCacheFileAtomic(filePath, payload)
+    } catch (err) {
+      logger('quotas.cache', 'Failed to persist quotas-cache.json', {
+        code: extractErrorCode(err),
+      })
+    }
+  })
+  bucket.writeChain = writeOp.catch(() => {})
+  return writeOp
 }
 
 function toPublicProviderMeta(def: InternalQuotaProviderEntry): QuotaProviderDef {
@@ -1771,6 +1638,23 @@ function toPublicProviderMeta(def: InternalQuotaProviderEntry): QuotaProviderDef
   }
 }
 
+function decorateProviderQuota(
+  def: InternalQuotaProviderEntry,
+  raw: ProviderQuotaResult,
+  extra: Partial<ProviderQuotaResult> = {},
+): ProviderQuotaResult {
+  return {
+    ...raw,
+    id: def.id,
+    provider: def.id,
+    label: def.label,
+    accentColor: def.accentColor,
+    builtin: Boolean(def.builtin),
+    kind: raw.kind || def.kind,
+    ...extra,
+  }
+}
+
 export function createQuotaRegistry(options: { onChange?: () => void } = {}): QuotaRegistry {
   const builtins = new Map<string, InternalQuotaProviderEntry>()
   for (const def of createBuiltinDefinitions()) {
@@ -1781,7 +1665,7 @@ export function createQuotaRegistry(options: { onChange?: () => void } = {}): Qu
   const memoryErased = new Set<string>()
   let memoryHideUnavailable = false
   let customCounter = 100
-  const onChange = typeof options.onChange === 'function' ? options.onChange : clearQuotasCache
+  const onChange = typeof options.onChange === 'function' ? options.onChange : () => {}
 
   function addQuotaProvider(definition: unknown): QuotaProviderDef {
     if (!definition || typeof definition !== 'object' || Array.isArray(definition)) {
@@ -1846,6 +1730,7 @@ export function createQuotaRegistry(options: { onChange?: () => void } = {}): Qu
   function buildActiveEntries(persisted: PersistedQuotaProvidersConfig | null = null) {
     const persistedErased = new Set(Array.isArray(persisted?.erasedIds) ? persisted.erasedIds : [])
     const combinedErased = new Set([...memoryErased, ...persistedErased])
+    combinedErased.delete('claude')
 
     const activeMap = new Map<string, InternalQuotaProviderEntry>()
     for (const [id, def] of builtins.entries()) {
@@ -1983,7 +1868,6 @@ export async function handleQuotaProvidersMutation(
       }
     }
     await saveQuotaProvidersConfig(persisted, { configPath })
-    clearQuotasCache()
     return {
       ok: true,
       status: 200,
@@ -2000,7 +1884,6 @@ export async function handleQuotaProvidersMutation(
       persisted.erasedIds = persisted.erasedIds.filter((item) => item !== id)
       registry.restoreQuotaProvider(id)
       await saveQuotaProvidersConfig(persisted, { configPath })
-      clearQuotasCache()
       return {
         ok: true,
         status: 200,
@@ -2022,7 +1905,6 @@ export async function handleQuotaProvidersMutation(
     }
     persisted.erasedIds = persisted.erasedIds.filter((item) => item !== nextProvider.id)
     await saveQuotaProvidersConfig(persisted, { configPath })
-    clearQuotasCache()
     return {
       ok: true,
       status: 200,
@@ -2038,7 +1920,6 @@ export async function handleQuotaProvidersMutation(
     persisted.hideUnavailable = obj.hideUnavailable
     registry.setHideUnavailable(obj.hideUnavailable)
     await saveQuotaProvidersConfig(persisted, { configPath })
-    clearQuotasCache()
     return {
       ok: true,
       status: 200,
@@ -2049,120 +1930,314 @@ export async function handleQuotaProvidersMutation(
   return { ok: false, status: 400, error: `不支持的 action: ${action || '(empty)'}` }
 }
 
-export async function getQuotasSnapshot(options: GetQuotasSnapshotOptions = {}): Promise<QuotasSnapshot> {
+async function executeProviderRefresh(
+  def: InternalQuotaProviderEntry,
+  bucket: QuotaCacheBucket,
+  filePath: string | null,
+  ctx: QuotaHostContextLike | null,
+  helpers: QuotaReadHelpers,
+  now: number,
+  logger: typeof logWarn,
+): Promise<ProviderQuotaResult> {
+  const existingTask = bucket.inFlight.get(def.id)
+  if (existingTask) {
+    return existingTask
+  }
+
+  const task = (async (): Promise<ProviderQuotaResult> => {
+    let fresh: ProviderQuotaResult
+    try {
+      const raw = await def.read(ctx, helpers)
+      const base = raw && typeof raw === 'object' ? raw : unavailable(def.id, 'bad-response')
+      fresh = decorateProviderQuota(def, base)
+    } catch (err) {
+      logger('quotas.read', `Quota reader failed for ${def.id}`, {
+        provider: def.id,
+        code: extractErrorCode(err),
+      })
+      fresh = decorateProviderQuota(def, unavailable(def.id, 'unreachable'))
+    }
+
+    const refreshedAt = typeof fresh.updatedAt === 'number' && Number.isFinite(fresh.updatedAt) && fresh.updatedAt > 0
+      ? Math.floor(fresh.updatedAt)
+      : now
+
+    if (fresh.available) {
+      const stored: ProviderQuotaResult = {
+        ...fresh,
+        updatedAt: refreshedAt,
+        cached: false,
+        refreshing: false,
+        stale: false,
+      }
+      delete stored.lastError
+      bucket.failures.delete(def.id)
+      bucket.providers.set(def.id, stored)
+      await persistCacheBucket(filePath, bucket, refreshedAt, logger)
+      return stored
+    }
+
+    const failureReason = fresh.reason || 'unavailable'
+    const unavailableResult = decorateProviderQuota(def, fresh, {
+      updatedAt: refreshedAt,
+      cached: false,
+      refreshing: false,
+    })
+    bucket.failures.set(def.id, {
+      reason: failureReason,
+      failedAt: refreshedAt,
+      unavailableResult,
+    })
+
+    // Refresh failed or unavailable: keep last valid cached snapshot if present, while preserving failure marker
+    const prev = bucket.providers.get(def.id)
+    if (prev && prev.available) {
+      return decorateProviderQuota(def, prev, {
+        cached: true,
+        refreshing: false,
+        stale: true,
+        lastError: failureReason,
+      })
+    }
+
+    return unavailableResult
+  })()
+
+  bucket.inFlight.set(def.id, task)
+  try {
+    return await task
+  } finally {
+    if (bucket.inFlight.get(def.id) === task) {
+      bucket.inFlight.delete(def.id)
+    }
+  }
+}
+
+export async function getProviderQuotaSnapshot(
+  providerId: string,
+  options: RefreshProviderQuotaOptions = {},
+): Promise<ProviderQuotaRefreshResult> {
+  const normalizedId = typeof providerId === 'string' ? providerId.trim().toLowerCase() : ''
+  if (!validateProviderId(normalizedId)) {
+    return { ok: false, status: 400, providerId: normalizedId, error: '无效的额度源 id' }
+  }
+  const {
+    logger = logWarn,
+    registry = defaultRegistry,
+    configPath = undefined,
+    cachePath = undefined,
+  } = options
+
+  const persisted = configPath === null ? null : await loadQuotaProvidersConfig({ configPath })
+  const state = registry.buildActiveEntries(persisted)
+  const def = state.ordered.find((entry) => entry.id === normalizedId)
+  if (!def) {
+    return { ok: false, status: 404, providerId: normalizedId, error: `未找到启用的额度源: ${normalizedId}` }
+  }
+
+  const filePath = resolveQuotasCachePath(cachePath)
+  const bucket = await ensureCacheBucketLoaded(filePath, logger)
+  const cached = bucket.providers.get(def.id)
+  const lastFailure = bucket.failures.get(def.id)
+  const refreshing = bucket.inFlight.has(def.id)
+
+  if (cached && cached.available) {
+    const hasRecentFailure = Boolean(lastFailure && lastFailure.failedAt >= (cached.updatedAt || 0))
+    const quota = decorateProviderQuota(def, cached, {
+      cached: true,
+      refreshing,
+      ...(hasRecentFailure && lastFailure
+        ? { stale: true, lastError: lastFailure.reason }
+        : {}),
+    })
+    return {
+      ok: true,
+      status: 200,
+      providerId: def.id,
+      quota,
+      updatedAt: quota.updatedAt,
+      cached: true,
+      ...(hasRecentFailure && lastFailure ? { refreshFailed: true, reason: lastFailure.reason } : {}),
+    }
+  }
+
+  if (lastFailure) {
+    const failedQuota = decorateProviderQuota(def, lastFailure.unavailableResult, {
+      updatedAt: lastFailure.failedAt,
+      cached: false,
+      refreshing,
+    })
+    return {
+      ok: true,
+      status: 200,
+      providerId: def.id,
+      quota: failedQuota,
+      updatedAt: lastFailure.failedAt,
+      cached: false,
+      refreshFailed: true,
+      reason: lastFailure.reason,
+    }
+  }
+
+  const placeholder = decorateProviderQuota(def, unavailable(def.id, 'pending'), {
+    cached: false,
+    refreshing,
+  })
+  return {
+    ok: true,
+    status: 200,
+    providerId: def.id,
+    quota: placeholder,
+    cached: false,
+  }
+}
+
+export async function refreshProviderQuota(
+  providerId: string,
+  options: RefreshProviderQuotaOptions = {},
+): Promise<ProviderQuotaRefreshResult> {
+  const normalizedId = typeof providerId === 'string' ? providerId.trim().toLowerCase() : ''
+  if (!validateProviderId(normalizedId)) {
+    return { ok: false, status: 400, providerId: normalizedId, error: '无效的额度源 id' }
+  }
+
   const {
     ctx = null,
-    bypassCache = false,
-    cacheTtlMs = DEFAULT_QUOTAS_CACHE_TTL_MS,
     now = Date.now(),
     fetchImpl = fetch,
     readDsh = null,
     readCodex = null,
     readAntigravity = null,
-    readClaude = null,
     readPersonaConfig = null,
     logger = logWarn,
     registry = defaultRegistry,
     configPath = undefined,
+    cachePath = undefined,
   } = options
 
-  const useGlobalCache = registry === defaultRegistry && configPath === undefined
-
-  if (useGlobalCache && !bypassCache && quotasCache !== null && now - quotasCache.at < cacheTtlMs) {
-    return quotasCache.value
-  }
-  if (useGlobalCache && !bypassCache && inFlightQuotas !== null) {
-    return inFlightQuotas
+  const persisted = configPath === null ? null : await loadQuotaProvidersConfig({ configPath })
+  const state = registry.buildActiveEntries(persisted)
+  const def = state.ordered.find((entry) => entry.id === normalizedId)
+  if (!def) {
+    return { ok: false, status: 404, providerId: normalizedId, error: `未找到启用的额度源: ${normalizedId}` }
   }
 
-  const run = (async (): Promise<QuotasSnapshot> => {
-    const persisted = configPath === null
-      ? null
-      : await loadQuotaProvidersConfig({ configPath })
-    const state = registry.buildActiveEntries(persisted)
-    const helpers: QuotaReadHelpers = { fetchImpl, readDsh, readCodex, readAntigravity, readClaude, readPersonaConfig }
+  const filePath = resolveQuotasCachePath(cachePath)
+  const bucket = await ensureCacheBucketLoaded(filePath, logger)
+  const helpers: QuotaReadHelpers = { fetchImpl, readDsh, readCodex, readAntigravity, readPersonaConfig }
 
+  const quota = await executeProviderRefresh(def, bucket, filePath, ctx, helpers, now, logger)
+  const refreshFailed = Boolean(quota.stale || !quota.available)
+  return {
+    ok: true,
+    status: 200,
+    providerId: def.id,
+    quota,
+    updatedAt: quota.updatedAt ?? now,
+    cached: Boolean(quota.cached),
+    refreshFailed,
+    ...(quota.lastError
+      ? { reason: quota.lastError }
+      : (!quota.available && quota.reason ? { reason: quota.reason } : {})),
+  }
+}
+
+export async function getQuotasSnapshot(options: GetQuotasSnapshotOptions = {}): Promise<QuotasSnapshot> {
+  const {
+    ctx = null,
+    bypassCache = false,
+    now = Date.now(),
+    fetchImpl = fetch,
+    readDsh = null,
+    readCodex = null,
+    readAntigravity = null,
+    readPersonaConfig = null,
+    logger = logWarn,
+    registry = defaultRegistry,
+    configPath = undefined,
+    cachePath = undefined,
+  } = options
+
+  const persisted = configPath === null
+    ? null
+    : await loadQuotaProvidersConfig({ configPath })
+  const state = registry.buildActiveEntries(persisted)
+  const filePath = resolveQuotasCachePath(cachePath)
+  const bucket = await ensureCacheBucketLoaded(filePath, logger)
+  const helpers: QuotaReadHelpers = { fetchImpl, readDsh, readCodex, readAntigravity, readPersonaConfig }
+
+  let providers: ProviderQuotaResult[]
+
+  if (bypassCache) {
     const settled = await Promise.allSettled(
-      state.ordered.map(async (def): Promise<ProviderQuotaResult> => {
-        try {
-          const raw = await def.read(ctx, helpers)
-          const base = raw && typeof raw === 'object' ? raw : unavailable(def.id, 'bad-response')
-          return {
-            ...base,
-            id: def.id,
-            provider: def.id,
-            label: def.label,
-            accentColor: def.accentColor,
-            builtin: Boolean(def.builtin),
-            kind: base.kind || def.kind,
-          }
-        } catch (err) {
-          logger('quotas.read', `Quota reader failed for ${def.id}`, {
-            provider: def.id,
-            code: extractErrorCode(err),
-          })
-          return {
-            ...unavailable(def.id, 'unreachable'),
-            id: def.id,
-            provider: def.id,
-            label: def.label,
-            accentColor: def.accentColor,
-            builtin: Boolean(def.builtin),
-            kind: def.kind,
-          }
-        }
-      }),
+      state.ordered.map((def) => executeProviderRefresh(def, bucket, filePath, ctx, helpers, now, logger)),
     )
-
-    const providers: ProviderQuotaResult[] = settled.map((item, idx) => {
+    providers = settled.map((item, idx) => {
       if (item.status === 'fulfilled') return item.value
       const def = state.ordered[idx]
       logger('quotas.read', `Quota reader rejected for ${def.id}`, {
         provider: def.id,
         code: extractErrorCode(item.reason),
       })
-      return {
-        ...unavailable(def.id, 'unreachable'),
-        id: def.id,
-        provider: def.id,
-        label: def.label,
-        accentColor: def.accentColor,
-        builtin: Boolean(def.builtin),
-        kind: def.kind,
+      const prev = bucket.providers.get(def.id)
+      if (prev && prev.available) {
+        return decorateProviderQuota(def, prev, { cached: true, stale: true, lastError: 'unreachable' })
       }
+      return decorateProviderQuota(def, unavailable(def.id, 'unreachable'))
     })
-
-    const byId = new Map(providers.map((p) => [p.id || p.provider, p]))
-    const builtinSnapshot = (id: string): ProviderQuotaResult => {
-      const hit = byId.get(id)
-      if (hit) return hit
-      return { available: false, provider: id, reason: 'erased', erased: true }
-    }
-
-    const value: QuotasSnapshot = {
-      ok: true,
-      generatedAt: now,
-      hideUnavailable: state.hideUnavailable,
-      erasedIds: state.erasedIds,
-      providers,
-      dsh: builtinSnapshot('dsh'),
-      codex: builtinSnapshot('codex'),
-      antigravity: builtinSnapshot('antigravity'),
-      claude: builtinSnapshot('claude'),
-      anyAvailable: providers.some((p) => Boolean(p?.available)),
-    }
-    if (useGlobalCache) {
-      quotasCache = { at: now, value }
-    }
-    return value
-  })()
-
-  if (useGlobalCache) {
-    inFlightQuotas = run
+  } else {
+    // Instant snapshot return from persisted/memory cache (preserving recent failure markers per provider)
+    providers = state.ordered.map((def) => {
+      const cached = bucket.providers.get(def.id)
+      const lastFailure = bucket.failures.get(def.id)
+      const refreshing = bucket.inFlight.has(def.id)
+      if (cached && cached.available) {
+        const hasRecentFailure = Boolean(lastFailure && lastFailure.failedAt >= (cached.updatedAt || 0))
+        return decorateProviderQuota(def, cached, {
+          cached: true,
+          refreshing,
+          ...(hasRecentFailure && lastFailure
+            ? { stale: true, lastError: lastFailure.reason }
+            : {}),
+        })
+      }
+      if (lastFailure) {
+        return decorateProviderQuota(def, lastFailure.unavailableResult, {
+          updatedAt: lastFailure.failedAt,
+          cached: false,
+          refreshing,
+        })
+      }
+      return decorateProviderQuota(def, unavailable(def.id, 'pending'), {
+        cached: false,
+        refreshing,
+      })
+    })
   }
-  try {
-    return await run
-  } finally {
-    if (useGlobalCache && inFlightQuotas === run) inFlightQuotas = null
+
+  const byId = new Map(providers.map((p) => [p.id || p.provider, p]))
+  const builtinSnapshot = (id: string): ProviderQuotaResult => {
+    const hit = byId.get(id)
+    if (hit) return hit
+    return { available: false, provider: id, reason: 'erased', erased: true }
+  }
+
+  let latestUpdatedAt = 0
+  for (const p of providers) {
+    if (typeof p.updatedAt === 'number' && p.updatedAt > latestUpdatedAt) {
+      latestUpdatedAt = p.updatedAt
+    }
+  }
+
+  return {
+    ok: true,
+    generatedAt: latestUpdatedAt > 0 ? latestUpdatedAt : now,
+    hideUnavailable: state.hideUnavailable,
+    erasedIds: state.erasedIds,
+    providers,
+    dsh: builtinSnapshot('dsh'),
+    codex: builtinSnapshot('codex'),
+    antigravity: builtinSnapshot('antigravity'),
+    anyAvailable: providers.some((p) => Boolean(p?.available)),
   }
 }

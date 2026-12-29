@@ -338,10 +338,17 @@ test('P1-2 & P1-6: 代理固定端口与冲突顺延、超限 HTML 与压缩响�
   try {
     const proxyPort = await proxy.getPort()
     assert.ok(proxyPort > blockedPort && proxyPort <= blockedPort + 5, `被占用时应顺延递增，实际端口 ${proxyPort}`)
+    const grant = proxy.issueEmbedSession()
 
     // 2. 正常小 HTML 应被注入毛玻璃样式
+    const sameOriginHeaders = {
+      accept: 'text/html',
+      cookie: grant.cookieHeader,
+      origin: `http://127.0.0.1:${proxyPort}`,
+      'sec-fetch-site': 'same-origin',
+    }
     const okRes = await fetch(`http://127.0.0.1:${proxyPort}/`, {
-      headers: { accept: 'text/html' },
+      headers: sameOriginHeaders,
     })
     assert.equal(okRes.status, 200)
     const okHtml = await okRes.text()
@@ -349,7 +356,7 @@ test('P1-2 & P1-6: 代理固定端口与冲突顺延、超限 HTML 与压缩响�
 
     // 3. 超限 HTML 应跳过注入并原样透传
     const largeRes = await fetch(`http://127.0.0.1:${proxyPort}/large`, {
-      headers: { accept: 'text/html' },
+      headers: sameOriginHeaders,
     })
     assert.equal(largeRes.status, 200)
     assert.equal(largeRes.headers.get('x-dsh-proxy-inject'), 'skipped-size-limit')
@@ -364,7 +371,7 @@ test('P1-2 & P1-6: 代理固定端口与冲突顺延、超限 HTML 与压缩响�
           hostname: '127.0.0.1',
           port: proxyPort,
           path: '/gzip',
-          headers: { accept: 'text/html' },
+          headers: sameOriginHeaders,
         },
         (res) => {
           const chunks = []
@@ -384,7 +391,7 @@ test('P1-2 & P1-6: 代理固定端口与冲突顺延、超限 HTML 与压缩响�
 
     // 5. 上游超时返回 504
     const slowRes = await fetch(`http://127.0.0.1:${proxyPort}/slow`, {
-      headers: { accept: 'application/json' },
+      headers: { ...sameOriginHeaders, accept: 'application/json' },
     })
     assert.equal(slowRes.status, 504)
   } finally {
@@ -462,7 +469,7 @@ test('P1-7: readLocalPersonaConfig 按 TTL 与 mtimeMs+size 缓存 hub.json', as
   }
 })
 
-test('P1-8: buildCrossEngineAnalytics 完整统计 claude 与 personaTokens，30d 不截断且自然日口径一致', async () => {
+test('P1-8: buildCrossEngineAnalytics 完整统计 personaTokens 并容错忽略历史 claude，30d 不截断且自然日口径一致', async () => {
   const dir = await makeTempDir()
   try {
     clearAnalyticsCache()
@@ -474,10 +481,10 @@ test('P1-8: buildCrossEngineAnalytics 完整统计 claude 与 personaTokens，30
     const dayMs = 86_400_000
     const records = []
 
-    // 跨 20 天每天写入 1 条记录，包含 claude、persona、agy、codex
+    // 跨 20 天每天写入 1 条记录，包含 persona、agy、codex、dsh，另附 1 条历史 claude 验证容错忽略
     for (let offset = 0; offset < 20; offset++) {
       const ts = now - offset * dayMs
-      const source = offset % 4 === 0 ? 'claude' : offset % 4 === 1 ? 'persona' : offset % 4 === 2 ? 'agy' : 'codex'
+      const source = offset % 4 === 0 ? 'dsh' : offset % 4 === 1 ? 'persona' : offset % 4 === 2 ? 'agy' : 'codex'
       records.push({
         ts,
         source,
@@ -490,22 +497,30 @@ test('P1-8: buildCrossEngineAnalytics 完整统计 claude 与 personaTokens，30
         contextPercent: 25,
       })
     }
+    records.push({
+      ts: now,
+      source: 'claude',
+      sessionId: 'legacy-claude',
+      model: 'claude-sonnet-4',
+      deltaTokens: 999,
+      totalMs: 1000,
+      ttftMs: 200,
+      tokPerSec: 50,
+      contextPercent: 25,
+    })
     await writeFile(telemetryFile, records.map(r => JSON.stringify(r)).join('\n') + '\n', 'utf8')
     await writeFile(ledgerFile, JSON.stringify({ sessions: {} }), 'utf8')
 
-    // 1. 30d 不应被截断为 14 天，且 claude 与 persona 独立统计
+    // 1. 30d 不应被截断为 14 天，历史 claude 被忽略，persona 独立统计
     const res30 = await buildCrossEngineAnalytics('30d', { telemetryFile, ledgerFile, now })
     assert.equal(res30.daily.length, 20, '30d 每日趋势不应被静默截断为 14 天')
-    assert.equal(res30.summary.bySource.claude.turns, 5)
-    assert.equal(res30.summary.bySource.claude.outputTokens, 500)
+    assert.equal('claude' in res30.summary.bySource, false)
     assert.equal(res30.summary.bySource.persona.turns, 5)
     assert.equal(res30.summary.bySource.persona.outputTokens, 500)
     assert.equal(res30.summary.totalTurns, 20)
     assert.equal(res30.summary.totalOutputTokens, 2000)
 
-    const claudeDays = res30.daily.filter(d => d.claudeTokens > 0)
     const personaDays = res30.daily.filter(d => d.personaTokens > 0)
-    assert.equal(claudeDays.length, 5)
     assert.equal(personaDays.length, 5)
 
     // 2. 7d 窗口应精确包含今天及前 6 天（共 7 个自然日）
@@ -535,9 +550,9 @@ test('P1-3/P1-4/P1-7/P1-8: client.js 前端性能优化、竞态清理、按需�
   assert.ok(clientSrc.includes('includeArchived=1'), '侧栏归档应按需传 includeArchived=1')
   assert.match(clientSrc, /document\.addEventListener\(['"]visibilitychange['"]/, '轮询应监听 visibilitychange')
 
-  // P1-8: 统计页隐藏浏览器打开按钮、支持 claude 与 personaTokens
+  // P1-8: 统计页隐藏浏览器打开按钮、支持 personaTokens 且已移除 claudeTokens
   assert.ok(clientSrc.includes('!isAnalyticsRoute &&'), '统计页应隐藏指向 /__analytics__ 的外链按钮')
-  assert.ok(clientSrc.includes('d.claudeTokens'), '每日趋势图应绘制 claudeTokens')
+  assert.ok(!clientSrc.includes('d.claudeTokens'), '每日趋势图不应再绘制 claudeTokens')
   assert.ok(clientSrc.includes('d.personaTokens'), '每日趋势图应绘制 personaTokens')
 })
 

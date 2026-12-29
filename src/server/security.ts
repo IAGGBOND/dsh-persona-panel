@@ -1,4 +1,5 @@
 const DESKTOP_PARENT_PROTOCOLS = new Set(['dsh-app:', 'dsh:', 'app:', 'electron:', 'file:'])
+const TRUSTED_DESKTOP_CALLER_PROTOCOLS = new Set(['dsh-app:', 'dsh:', 'app:', 'electron:'])
 const DSH_INTERNAL_HOST = 'dsh.internal'
 const DSH_INTERNAL_ORIGINS = new Set(['http://dsh.internal', 'https://dsh.internal'])
 const LOOPBACK_AUTHORITIES = ['localhost', '127.0.0.1', '[::1]']
@@ -41,12 +42,57 @@ export interface RequestLike {
   headers: HeaderMapLike
 }
 
+export interface RequestValidationOptions {
+  requireSourceHeader?: boolean
+}
+
+export function normalizeSafeRelativePath(rawPath: unknown): string | null {
+  if (typeof rawPath !== 'string') return null
+  const trimmed = rawPath.trim()
+  if (!trimmed || trimmed.length > 2048) return null
+  if (/[\x00-\x1f\x7f\\]/.test(trimmed)) return null
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null
+  try {
+    const sentinel = 'http://127.0.0.1:1'
+    const parsed = new URL(trimmed, sentinel)
+    if (
+      parsed.origin !== sentinel ||
+      parsed.protocol !== 'http:' ||
+      parsed.hostname !== '127.0.0.1' ||
+      parsed.port !== '1' ||
+      parsed.username ||
+      parsed.password ||
+      !parsed.pathname.startsWith('/') ||
+      parsed.pathname.startsWith('//')
+    ) {
+      return null
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`
+  } catch {
+    return null
+  }
+}
+
 export function normalizeHttpOrigin(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim()) return ''
   try {
     const u = new URL(raw.trim())
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
     return u.origin
+  } catch {
+    return ''
+  }
+}
+
+export function sanitizeHttpUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    if (parsed.username || parsed.password) return ''
+    return parsed.href
   } catch {
     return ''
   }
@@ -174,7 +220,9 @@ function matchesHostWithOptionalPort(header: string, host: string): boolean {
 function validateRequestSource(
   request: RequestLike | null | undefined,
   action: '读取' | '写入',
+  options: RequestValidationOptions = {},
 ): RequestValidationResult {
+  const requireSourceHeader = options.requireSourceHeader === true
   const secFetchSite = String(request?.headers?.get?.('sec-fetch-site') || '').trim().toLowerCase()
   const originHeader = String(request?.headers?.get?.('origin') || '').trim()
   const refererHeader = String(request?.headers?.get?.('referer') || '').trim()
@@ -192,7 +240,11 @@ function validateRequestSource(
     error: `${message} [site=${siteDiagnostic}, origin=${originDiagnostic}, host=${hostDiagnostic}]`,
   })
 
-  if (callerHeader || hostHeader) {
+  if (requireSourceHeader && !callerHeader) {
+    return reject(`拒绝缺少来源头的${action}请求`)
+  }
+
+  if (callerHeader || hostHeader || requireSourceHeader) {
     let url: URL
     try {
       url = new URL(request?.url || '')
@@ -208,6 +260,18 @@ function validateRequestSource(
     if (callerHeader) {
       try { caller = new URL(callerHeader) } catch {}
     }
+    let hostLoopbackPort = ''
+    if (isInternalTarget && hostHeader) {
+      for (const h of LOOPBACK_AUTHORITIES) {
+        if (hostHeader.startsWith(`${h}:`)) {
+          const p = hostHeader.slice(h.length + 1)
+          if (/^\d{1,5}$/.test(p) && Number(p) >= 1 && Number(p) <= 65535) {
+            hostLoopbackPort = p
+          }
+          break
+        }
+      }
+    }
     const isTrustedOrigin = (source: URL): boolean => {
       if (source.username || source.password || source.port === '0') return false
       if (originHeader && (source.protocol === 'http:' || source.protocol === 'https:') &&
@@ -215,14 +279,21 @@ function validateRequestSource(
       const callerOrigin = source.origin
       if (source.protocol === url.protocol && callerOrigin === url.origin && callerOrigin !== 'null') return true
       if (!isLocalTarget) return false
-      if (source.protocol === 'dsh:' || source.protocol === 'app:') {
+      if (TRUSTED_DESKTOP_CALLER_PROTOCOLS.has(source.protocol)) {
         // WHATWG URL reports opaque custom-scheme origins as "null".
-        return source.href.startsWith(`${source.protocol}//`)
+        return Boolean(source.host) && source.href.startsWith(`${source.protocol}//`)
       }
       if (source.protocol !== 'http:' && source.protocol !== 'https:') return false
       if (source.hostname === DSH_INTERNAL_HOST) return true
-      return isLoopbackHost(source.hostname) &&
-        (isInternalTarget || (source.protocol === url.protocol && source.port === url.port))
+      if (!isLoopbackHost(source.hostname)) return false
+      if (isInternalTarget) {
+        if (requireSourceHeader && hostLoopbackPort) {
+          const srcPort = source.port || (source.protocol === 'https:' ? '443' : '80')
+          return srcPort === hostLoopbackPort
+        }
+        return true
+      }
+      return source.protocol === url.protocol && source.port === url.port
     }
     const trustedOrigin = caller !== undefined && isTrustedOrigin(caller)
     trustedLocalOrigin = isLocalTarget && trustedOrigin
@@ -254,16 +325,22 @@ function validateRequestSource(
   return { ok: true }
 }
 
-export function validateReadRequest(request: RequestLike | null | undefined): RequestValidationResult {
-  return validateRequestSource(request, '读取')
+export function validateReadRequest(
+  request: RequestLike | null | undefined,
+  options: RequestValidationOptions = {},
+): RequestValidationResult {
+  return validateRequestSource(request, '读取', options)
 }
 
-export function validateWriteRequest(request: RequestLike): RequestValidationResult {
+export function validateWriteRequest(
+  request: RequestLike,
+  options: RequestValidationOptions = {},
+): RequestValidationResult {
   const contentType = String(request.headers.get?.('content-type') || '').toLowerCase()
   if (!contentType.includes('application/json')) {
     return { ok: false, status: 415, error: 'Content-Type 必须为 application/json' }
   }
-  return validateRequestSource(request, '写入')
+  return validateRequestSource(request, '写入', options)
 }
 
 export function isAllowedProxyHost(hostHeader: unknown, listenPort: number | null): boolean {
@@ -293,6 +370,102 @@ export function isAllowedUpgradeOrigin(
   return allowedParentOrigins.has(origin)
 }
 
+export type ProxyAuthMethod = 'ticket' | 'client-token' | 'cookie' | 'none'
+
+export interface ProxyIncomingLike {
+  method?: string
+  headers: Record<string, string | string[] | undefined>
+}
+
+function readSingleHeader(
+  headers: Record<string, string | string[] | undefined>,
+  name: string,
+): string {
+  const raw = headers[name]
+  if (Array.isArray(raw)) return String(raw[0] || '').trim()
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+export function isAllowedProxyHttpSource(
+  req: ProxyIncomingLike,
+  listenPort: number | null,
+  allowedParentOrigins: Set<string>,
+  authMethod: ProxyAuthMethod,
+): boolean {
+  if (!listenPort) return false
+  const method = String(req.method || 'GET').toUpperCase()
+  const originHeader = readSingleHeader(req.headers, 'origin')
+  const refererHeader = readSingleHeader(req.headers, 'referer')
+  const secFetchSite = readSingleHeader(req.headers, 'sec-fetch-site').toLowerCase()
+  const secFetchMode = readSingleHeader(req.headers, 'sec-fetch-mode').toLowerCase()
+  const secFetchDest = readSingleHeader(req.headers, 'sec-fetch-dest').toLowerCase()
+
+  const isProxySelfOrigin = (norm: string): boolean =>
+    norm === `http://127.0.0.1:${listenPort}` ||
+    norm === `http://localhost:${listenPort}` ||
+    norm === `http://[::1]:${listenPort}`
+
+  // Any explicit Origin header must be strictly proxy-self or a registered allowed parent origin.
+  let originVerified = false
+  if (originHeader) {
+    const normOrigin = normalizeHttpOrigin(originHeader)
+    if (!normOrigin || !isAllowedUpgradeOrigin(normOrigin, listenPort, allowedParentOrigins)) {
+      return false
+    }
+    originVerified = true
+  }
+
+  // Any explicit Referer header must likewise originate from proxy-self or an allowed parent origin.
+  let refererVerified = false
+  if (refererHeader) {
+    const normRef = normalizeHttpOrigin(refererHeader)
+    if (!normRef || !isAllowedUpgradeOrigin(normRef, listenPort, allowedParentOrigins)) {
+      return false
+    }
+    refererVerified = true
+  }
+
+  // One-time launch ticket is used for initial cross-site/desktop iframe navigation (often with no-referrer).
+  if (authMethod === 'ticket') {
+    if (secFetchSite && secFetchSite !== 'same-origin') {
+      const isNav =
+        method === 'GET' &&
+        (!secFetchMode || secFetchMode === 'navigate') &&
+        (!secFetchDest || secFetchDest === 'iframe' || secFetchDest === 'document')
+      if (!isNav) return false
+    }
+    return true
+  }
+
+  // Explicit per-session client capability token (Bearer or ?token=) is non-ambient,
+  // still reject explicit cross-site fetch metadata unless verified as an allowed origin.
+  if (authMethod === 'client-token') {
+    if (secFetchSite && secFetchSite !== 'same-origin' && !originVerified && !refererVerified) {
+      return false
+    }
+    return true
+  }
+
+  // Ambient session cookie auth requires strict same-origin / trusted-source verification on par with WS.
+  if (authMethod === 'cookie') {
+    if (secFetchSite && secFetchSite !== 'same-origin') {
+      return false
+    }
+    if (originHeader) {
+      const normOrigin = normalizeHttpOrigin(originHeader)
+      if (!isProxySelfOrigin(normOrigin) && !allowedParentOrigins.has(normOrigin)) {
+        return false
+      }
+    }
+    if (!originVerified && !refererVerified && secFetchSite !== 'same-origin') {
+      return false
+    }
+    return true
+  }
+
+  return true
+}
+
 export function buildFrameAncestorsCsp(
   existingCsp: string | string[] | undefined,
   allowedParentOrigins: Iterable<string>,
@@ -316,7 +489,7 @@ export function buildFrameAncestorsCsp(
     } catch {}
   }
   if (hasDshInternal) {
-    for (const scheme of ['dsh-app:', 'dsh:', 'app:', 'file:']) {
+    for (const scheme of ['dsh-app:', 'dsh:', 'app:', 'electron:', 'file:']) {
       if (!seen.has(scheme)) {
         seen.add(scheme)
         list.push(scheme)
@@ -332,4 +505,117 @@ export function buildFrameAncestorsCsp(
     return existingStr.replace(/frame-ancestors[^;]*/i, directive)
   }
   return `${existingStr.trim().replace(/;+$/, '')}; ${directive}`
+}
+
+function directiveBlocksInline(tokens: readonly string[]): boolean {
+  let hasUnsafeInline = false
+  let hasNonceOrHash = false
+  for (const tok of tokens) {
+    const lower = tok.toLowerCase()
+    if (lower === "'unsafe-inline'") {
+      hasUnsafeInline = true
+    } else if (/^'(?:nonce-|sha256-|sha384-|sha512-)/i.test(lower)) {
+      hasNonceOrHash = true
+    }
+  }
+  return !hasUnsafeInline || hasNonceOrHash
+}
+
+export function buildProxyHtmlCsp(
+  existingCsp: string | string[] | undefined,
+  allowedParentOrigins: Iterable<string>,
+  nonce?: string,
+): string {
+  const baseCsp = buildFrameAncestorsCsp(existingCsp, allowedParentOrigins)
+  const existingStr = Array.isArray(existingCsp) ? existingCsp.join('; ') : existingCsp
+  if (
+    typeof existingStr !== 'string' ||
+    !existingStr.trim() ||
+    typeof nonce !== 'string' ||
+    !/^[A-Za-z0-9+/=_-]{16,128}$/.test(nonce)
+  ) {
+    return baseCsp
+  }
+
+  const nonceToken = `'nonce-${nonce}'`
+  const parts = baseCsp
+    .split(';')
+    .map((p) => p.trim())
+    .filter(Boolean)
+
+  const parsed = parts.map((raw) => {
+    const segs = raw.split(/\s+/).filter(Boolean)
+    return {
+      name: (segs[0] || '').toLowerCase(),
+      values: segs.slice(1),
+    }
+  })
+
+  const findDir = (name: string) => parsed.find((d) => d.name === name)
+  const defaultDir = findDir('default-src')
+
+  const scriptElemDir = findDir('script-src-elem')
+  const scriptDir = findDir('script-src')
+  if (scriptElemDir) {
+    if (directiveBlocksInline(scriptElemDir.values) && !scriptElemDir.values.includes(nonceToken)) {
+      scriptElemDir.values.push(nonceToken)
+    }
+  } else if (scriptDir) {
+    if (directiveBlocksInline(scriptDir.values) && !scriptDir.values.includes(nonceToken)) {
+      scriptDir.values.push(nonceToken)
+    }
+  } else if (defaultDir && directiveBlocksInline(defaultDir.values)) {
+    parsed.push({
+      name: 'script-src',
+      values: [...defaultDir.values, nonceToken],
+    })
+  }
+
+  const styleElemDir = findDir('style-src-elem')
+  const styleDir = findDir('style-src')
+  if (styleElemDir) {
+    if (directiveBlocksInline(styleElemDir.values) && !styleElemDir.values.includes(nonceToken)) {
+      styleElemDir.values.push(nonceToken)
+    }
+  } else if (styleDir) {
+    if (directiveBlocksInline(styleDir.values) && !styleDir.values.includes(nonceToken)) {
+      styleDir.values.push(nonceToken)
+    }
+  } else if (defaultDir && directiveBlocksInline(defaultDir.values)) {
+    parsed.push({
+      name: 'style-src',
+      values: [...defaultDir.values, nonceToken],
+    })
+  }
+
+  return parsed.map((d) => (d.values.length > 0 ? `${d.name} ${d.values.join(' ')}` : d.name)).join('; ')
+}
+
+export function resolveTrustedParentOriginsFromRequest(request: RequestLike | null | undefined): string[] {
+  const out: string[] = []
+  const add = (candidate: string) => {
+    const norm = normalizeParentOrigin(candidate)
+    if (!norm || out.includes(norm)) return
+    if (norm.startsWith('http://') || norm.startsWith('https://')) {
+      try {
+        const u = new URL(norm)
+        if (!isLoopbackHost(u.hostname) && u.hostname !== DSH_INTERNAL_HOST) return
+      } catch {
+        return
+      }
+    } else {
+      const proto = norm.includes(':') ? `${norm.split(':')[0]}:` : ''
+      if (!DESKTOP_PARENT_PROTOCOLS.has(proto)) return
+    }
+    out.push(norm)
+  }
+
+  const originHeader = String(request?.headers?.get?.('origin') || '').trim()
+  const refererHeader = String(request?.headers?.get?.('referer') || '').trim()
+  if (originHeader && originHeader.toLowerCase() !== 'null') {
+    add(originHeader)
+  }
+  if (refererHeader) add(refererHeader)
+  if (request?.url) add(request.url)
+  return out
 }

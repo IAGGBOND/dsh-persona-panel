@@ -197,8 +197,8 @@ test('v0.12.0: DeepSeek 余额支持直接 credentials.resolve("DEEPSEEK_API_KEY
         },
       }),
       readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
-      readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
       logger: (...args) => logs.push(args),
+      cachePath: null,
     })
 
     assert.equal(capturedAuthHeader, `Bearer ${fakeSecretKey}`)
@@ -213,17 +213,18 @@ test('v0.12.0: DeepSeek 余额支持直接 credentials.resolve("DEEPSEEK_API_KEY
     assert.ok(!JSON.stringify(logs).includes(fakeSecretKey), '日志严禁包含 API Key 明文')
 
     // 异常与鉴权失败场景（如网络异常 message 意外拼接了 key 或 HTTP 401）同样严禁泄露 key
+    clearQuotasCache({ cachePath: null })
     const failLogs = []
     const failSnap = await getQuotasSnapshot({
       ctx: mockCtx,
       bypassCache: true,
+      cachePath: null,
       now: 400_000,
       fetchImpl: async () => {
         throw new Error(`request failed with header Bearer ${fakeSecretKey}`)
       },
       readCodex: async () => ({ available: false, provider: 'codex', reason: 'not-installed' }),
       readAntigravity: async () => ({ available: false, provider: 'antigravity', reason: 'not-installed' }),
-      readClaude: async () => ({ available: false, provider: 'claude', reason: 'not-configured' }),
       logger: (...args) => failLogs.push(args),
     })
     assert.equal(failSnap.dsh.available, false)
@@ -266,7 +267,7 @@ test('v0.12.0: client.js 首屏独立三列模型额度卡片、自动加载与 
   // 2. 自动加载 + 120s 静默刷新 + 手动刷新按钮 + 预览示例数据
   assert.match(clientSrc, /QUOTAS_REFRESH_INTERVAL_MS\s*=\s*(?:120_000|120000|12e4)/, '应配置 120s 静默刷新周期')
   assert.ok(!clientSrc.includes('if (!telemetryOpen || isPreview || quotasFetchedRef.current) return'), '不应再依赖展开第二屏才拉取额度')
-  assert.ok(clientSrc.includes('void loadQuotas(false)'), '首屏挂载应立即自动拉取额度')
+  assert.ok(clientSrc.includes('void loadQuotas(true)'), '首屏挂载应立即自动拉取额度')
   assert.match(clientSrc, /['"]data-action['"]:\s*['"]refresh-quotas['"]/, '右上角应提供额度手动刷新按钮')
   assert.ok(clientSrc.includes('effectiveQuotas'), 'isPreview 模式应提供三家示例数据')
 

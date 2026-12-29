@@ -1,4 +1,10 @@
-import type { GlassPreset, HomeSectionConfig, RouteTabConfig } from '../shared/types'
+import type {
+  EngineAdapterDef,
+  GlassPreset,
+  HomeSectionConfig,
+  PluginSettings,
+  RouteTabConfig,
+} from '../shared/types'
 
 export const NS = 'personaPanel'
 export const PANEL_ID = 'persona'
@@ -14,10 +20,14 @@ export const ATTENTION_PATH = '/api/dsh-persona-panel/attention'
 export const PROMOTE_PATH = '/api/dsh-persona-panel/promote'
 export const QUOTAS_PATH = '/api/dsh-persona-panel/quotas'
 export const QUOTA_PROVIDERS_PATH = '/api/dsh-persona-panel/quotas/providers'
-export const CLAUDE_QUOTA_REFRESH_PATH = '/api/dsh-persona-panel/quotas/claude/refresh'
+export const QUOTA_REFRESH_PATH = '/api/dsh-persona-panel/quotas/refresh'
 export const TOKEN_PATH = '/api/dsh-persona-panel/token'
 export const SETTINGS_PATH = '/api/dsh-persona-panel/settings'
+export const DOCS_PATH = '/api/dsh-persona-panel/docs'
+export const TODOS_PATH = '/api/dsh-persona-panel/todos'
 export const ANALYTICS_ROUTE = '/__analytics__'
+export const TODOS_ROUTE = '/__todos__'
+export const DOCS_ROUTE = '/__docs__'
 export const ROUTE_STORAGE_KEY = 'dsh-persona-panel:route'
 export const SOURCE_STORAGE_KEY = 'dsh-persona-panel:source'
 export const SIDEBAR_MODE_KEY = 'dsh-persona-panel:sidebar-mode'
@@ -27,9 +37,35 @@ export const SIDEBAR_PAGE_SIZE = 80
 export const SIDEBAR_TASKS_DEFAULT_LIMIT = 6
 export const HOME_TASKS_DEFAULT_LIMIT = 6
 export const HOME_DELIVERIES_DEFAULT_LIMIT = 5
+export const HOME_TODOS_DUE_DEFAULT_LIMIT = 6
+export const HOME_TODOS_PROJECT_DEFAULT_LIMIT = 5
+export const HOME_DOCS_DEFAULT_LIMIT = 5
 export const QUOTAS_REFRESH_INTERVAL_MS = 120_000
 export const DEFAULT_STALE_SESSION_ARCHIVE_DAYS = 3
 export const STYLE_ID = 'dsh-persona-panel-styles'
+
+export const GLASS_PRESET_IDS: readonly GlassPreset[] = [
+  'smoky',
+  'clear',
+  'solid',
+  'midnight',
+  'obsidian',
+] as const
+
+export interface GlassPresetOptionDef {
+  id: GlassPreset
+  enTag: string
+  labelKey: string
+  descKey: string
+}
+
+export const GLASS_PRESET_OPTIONS: readonly GlassPresetOptionDef[] = [
+  { id: 'smoky', enTag: 'Smoky', labelKey: 'settings.glassSmoky', descKey: 'settings.glassSmokyDesc' },
+  { id: 'clear', enTag: 'Clear', labelKey: 'settings.glassClear', descKey: 'settings.glassClearDesc' },
+  { id: 'solid', enTag: 'Solid', labelKey: 'settings.glassSolid', descKey: 'settings.glassSolidDesc' },
+  { id: 'midnight', enTag: 'Midnight', labelKey: 'settings.glassMidnight', descKey: 'settings.glassMidnightDesc' },
+  { id: 'obsidian', enTag: 'Obsidian', labelKey: 'settings.glassObsidian', descKey: 'settings.glassObsidianDesc' },
+] as const
 
 export interface BuiltinRouteDef extends RouteTabConfig {
   labelKey?: string
@@ -42,34 +78,22 @@ export const ROUTES: BuiltinRouteDef[] = [
   { id: 'inbox', path: '/inbox', labelKey: 'tab.inbox', labelZh: '收件箱', labelEn: 'Inbox', enabled: true, builtin: true },
   { id: 'new', path: '/j/new', labelKey: 'tab.new', labelZh: '新对话', labelEn: 'New chat', enabled: true, builtin: true },
   { id: 'analytics', path: ANALYTICS_ROUTE, labelKey: 'tab.analytics', labelZh: '统计', labelEn: 'Stats', enabled: true, builtin: true },
+  { id: 'todos', path: TODOS_ROUTE, labelKey: 'tab.todos', labelZh: '待办', labelEn: 'Todos', enabled: true, builtin: true },
+  { id: 'docs', path: DOCS_ROUTE, labelKey: 'tab.docs', labelZh: '文档', labelEn: 'Docs', enabled: true, builtin: true },
 ]
 
 export const DEFAULT_HOME_SECTIONS: HomeSectionConfig[] = [
-  { id: 'quotas', enabled: true },
   { id: 'needsYou', enabled: true },
+  { id: 'quotas', enabled: true },
+  { id: 'todos', enabled: true },
   { id: 'tasks', enabled: true },
+  { id: 'docs', enabled: true },
   { id: 'deliveries', enabled: true },
   { id: 'analytics', enabled: true },
 ]
 
-export interface ClientPluginSettings {
-  personaUrl: string
-  allowRemote: boolean
-  proxyPort: number
-  proxyPortMax: number
-  allowedRoots: string[]
-  extraBlockedPatterns: string[]
-  maxTextBytes: number
-  maxImageBytes: number
-  autoLanding: boolean
-  autoHidePersonaSectionsWhenOffline: boolean
-  quotasRefreshIntervalMs: number
-  staleSessionArchiveDays: number
-  homeSections: HomeSectionConfig[]
-  routes: RouteTabConfig[]
-  glassPreset: GlassPreset
-  customEngines: Array<Record<string, any>>
-  erasedEngineIds: string[]
+export type ClientPluginSettings = PluginSettings & {
+  customEngines: EngineAdapterDef[]
 }
 
 export const DEFAULT_CLIENT_SETTINGS: ClientPluginSettings = {
@@ -83,6 +107,7 @@ export const DEFAULT_CLIENT_SETTINGS: ClientPluginSettings = {
   maxImageBytes: 10 * 1024 * 1024,
   autoLanding: true,
   autoHidePersonaSectionsWhenOffline: true,
+  hidePersonaPixel: false,
   quotasRefreshIntervalMs: QUOTAS_REFRESH_INTERVAL_MS,
   staleSessionArchiveDays: DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   homeSections: DEFAULT_HOME_SECTIONS,
@@ -111,7 +136,6 @@ export const BUILTIN_ENGINE_META: Record<string, BuiltinEngineMeta> = {
   persona: { id: 'persona', label: 'Persona', color: '#fbbf24', builtin: true },
   agy: { id: 'agy', label: 'AGY', color: '#5eead4', builtin: true },
   codex: { id: 'codex', label: 'Codex', color: '#a78bfa', builtin: true },
-  claude: { id: 'claude', label: 'Claude', color: '#f97316', builtin: true },
   pi: { id: 'pi', label: 'Pi', color: '#34d399', builtin: true },
   omp: { id: 'omp', label: 'OMP', color: '#38bdf8', builtin: true },
   cursor: { id: 'cursor', label: 'Cursor', color: '#818cf8', builtin: true },
@@ -131,7 +155,6 @@ export const SOURCES = [
   { id: 'dsh', labelKey: 'source.dsh' },
   { id: 'agy', labelKey: 'source.agy' },
   { id: 'codex', labelKey: 'source.codex' },
-  { id: 'claude', labelKey: 'source.claude' },
 ] as const
 
 export const ANALYTICS_RANGES = [
