@@ -2,12 +2,12 @@ import type * as ReactNS from 'react'
 import type { GlassPreset } from '../../shared/types'
 import type { TranslateFn } from '../globals'
 import type { ClientRuntime } from '../runtime'
+import { isNativeTabRoute } from '../frame-host'
 import {
   ANALYTICS_ROUTE,
   DEFAULT_CLIENT_SETTINGS,
   DOCS_ROUTE,
   FILE_PATH,
-  LAUNCH_PATH,
   NS,
   PREVIEW_CHUNK_LINES,
   ROUTES,
@@ -21,25 +21,17 @@ import {
   formatSourceLabel,
   getRoutePathname,
   normalizeClientGlassPreset,
-  normalizeClientSafePath,
   resolveEngineStyle,
-  resolveTrustedProxyOrigin,
   formatTokens,
   parseFileUri,
   readPreviewWidth,
   savePreviewWidth,
-  saveRoute,
 } from '../utils'
 import { renderMarkdown } from '../markdown'
 import { AnalyticsDashboard } from './AnalyticsDashboard'
 import { DocsCenter } from './DocsCenter'
 import { PluginSettingsModal } from './PluginSettingsModal'
 import { TodoProjectionView } from './TodoProjectionView'
-
-function isNativeTabRoute(path: string): boolean {
-  const pathname = getRoutePathname(path)
-  return pathname === ANALYTICS_ROUTE || pathname === TODOS_ROUTE || pathname === DOCS_ROUTE
-}
 
 export interface PersonaPageProps {
   runtime: ClientRuntime
@@ -298,32 +290,10 @@ const PreviewCodeView = React.memo(function PreviewCodeView({
   )
 })
 
-const NAV_CONFIRM_TIMEOUT_MS = 380
-const HANDSHAKE_RETRY_MS = 180
-
-function normalizeComparablePath(raw: string): string {
-  const noHash = String(raw || '').split('#')[0] || '/'
-  const qIdx = noHash.indexOf('?')
-  const pathname = (qIdx >= 0 ? noHash.slice(0, qIdx) : noHash).replace(/\/+$/, '') || '/'
-  const search = qIdx >= 0 ? noHash.slice(qIdx) : ''
-  return `${pathname}${search}`
-}
-
-function doesRouteConfirmTarget(reportedPath: string, expectedPath: string): boolean {
-  if (!reportedPath || !expectedPath) return false
-  const rep = normalizeComparablePath(reportedPath)
-  const exp = normalizeComparablePath(expectedPath)
-  if (rep === exp) return true
-  if (!exp.includes('?')) {
-    const repPathname = (rep.split('?')[0] || '/').replace(/\/+$/, '') || '/'
-    return repPathname === exp
-  }
-  return false
-}
-
 export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPageProps) {
   const {
     ctx,
+    frameHost,
     usePluginSettings,
     usePreviewGlassPreset,
     setPreviewGlassPreset,
@@ -332,10 +302,10 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
     mutatePluginSettings,
     resolveRouteLabel,
     setSharedRoute,
-    notifyObservedRoute,
   } = runtime
   const t = tProp || ctx.locale.bind(NS)
   const isPreview = Boolean(preview)
+  const usePersistentDom = frameHost.isPersistentDomSupported && !isPreview
   const pluginSettingsState = usePluginSettings(isPreview)
   const livePreviewGlass = usePreviewGlassPreset(isPreview)
   const [localPreviewGlass, setLocalPreviewGlass] = React.useState<GlassPreset | null>(null)
@@ -349,23 +319,26 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
   const activeGlassPreset = normalizeClientGlassPreset(
     (isPreview ? localPreviewGlass : livePreviewGlass) || effectiveSettings.glassPreset,
   )
+  const hidePersonaPixel = Boolean(effectiveSettings.hidePersonaPixel)
+
+  const [hostSnap, setHostSnap] = React.useState(() => frameHost.getSnapshot())
+  const [nativeReloadNonce, setNativeReloadNonce] = React.useState(0)
   const [settingsOpen, setSettingsOpen] = React.useState(Boolean(preview?.settingsOpen))
-  const [route, setRoute] = React.useState(() => runtime.getActiveRoute())
-  const [iframeRoute, setIframeRoute] = React.useState(() => (isNativeTabRoute(runtime.getActiveRoute()) ? '/' : runtime.getActiveRoute()))
-  const [observedRoute, setObservedRoute] = React.useState(() => runtime.getActiveRoute())
-  const [telemetry, setTelemetry] = React.useState<any>(null)
-  const [nonce, setNonce] = React.useState(0)
-  const [target, setTarget] = React.useState<any>(null)
-  const [tabs, setTabs] = React.useState<any[]>([])
-  const [activeTabId, setActiveTabId] = React.useState<string | null>(null)
+  const [telemetry, setTelemetry] = React.useState<any>(() => frameHost.getSnapshot().telemetry)
+  const [tabs, setTabs] = React.useState<any[]>(() => (isPreview ? [] : frameHost.getSnapshot().savedTabs))
+  const [activeTabId, setActiveTabId] = React.useState<string | null>(() =>
+    isPreview ? null : frameHost.getSnapshot().savedActiveTabId,
+  )
   const [copiedTag, setCopiedTag] = React.useState('')
   const [previewPct, setPreviewPct] = React.useState(readPreviewWidth)
   const [dragging, setDragging] = React.useState(false)
+
   const splitRef = React.useRef<HTMLDivElement | null>(null)
+  const stageRef = React.useRef<HTMLDivElement | null>(null)
   const previewPanelRef = React.useRef<HTMLDivElement | null>(null)
   const codeBodyRef = React.useRef<HTMLDivElement | null>(null)
-  const iframeRef = React.useRef<HTMLIFrameElement | null>(null)
   const mountedRef = React.useRef(true)
+  const mountTokenRef = React.useRef<number>(0)
   const previewPctRef = React.useRef(previewPct)
   const dragCleanupRef = React.useRef<(() => void) | null>(null)
   const copiedTimerRef = React.useRef<number | null>(null)
@@ -373,74 +346,35 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
   const previewTabReqsRef = React.useRef<Map<string, { seq: number; controller: AbortController | null; rawPath: string; reqKey: string }>>(new Map())
   const closedPreviewGenRef = React.useRef<Map<string, number>>(new Map())
   const tabsRef = React.useRef<any[]>(tabs)
-  const bridgePortRef = React.useRef<MessagePort | null>(null)
-  const bridgeGenRef = React.useRef(0)
-  const frameGenRef = React.useRef(0)
-  const navSeqRef = React.useRef(0)
-  const establishBridgeRef = React.useRef<(() => boolean) | null>(null)
-  const frameReadyRef = React.useRef(false)
-  const pendingNavPathRef = React.useRef('')
-  const pendingConfirmPathRef = React.useRef('')
-  const pendingConfirmSeqRef = React.useRef(0)
-  const navConfirmTimerRef = React.useRef<number | null>(null)
-  const handshakeRetryTimerRef = React.useRef<number | null>(null)
-  const launchPathRef = React.useRef(iframeRoute)
-  const targetRef = React.useRef<any>(null)
-  const iframeRouteRef = React.useRef(iframeRoute)
-  const observedRouteRef = React.useRef(observedRoute)
-  const routeRef = React.useRef(route)
-  const wakeProbeTimerRef = React.useRef<number | null>(null)
-  const lastWakeProbeAtRef = React.useRef(0)
-  const lastAuthReconnectAtRef = React.useRef(0)
-  const expectedProxyOrigin = React.useMemo(() => resolveTrustedProxyOrigin(target?.url), [target?.url])
-  const expectedProxyOriginRef = React.useRef(expectedProxyOrigin)
+  const activeTabIdRef = React.useRef<string | null>(activeTabId)
 
   tabsRef.current = tabs
-  targetRef.current = target
-  iframeRouteRef.current = iframeRoute
-  observedRouteRef.current = observedRoute
-  routeRef.current = route
-  expectedProxyOriginRef.current = expectedProxyOrigin
+  activeTabIdRef.current = activeTabId
 
-  const clearWakeProbeTimer = React.useCallback(() => {
-    if (wakeProbeTimerRef.current !== null) {
-      window.clearTimeout(wakeProbeTimerRef.current)
-      wakeProbeTimerRef.current = null
-    }
-  }, [])
+  const { route, iframeRoute, observedRoute, nonce, target } = hostSnap
 
-  const clearNavConfirmTimer = React.useCallback(() => {
-    if (navConfirmTimerRef.current !== null) {
-      window.clearTimeout(navConfirmTimerRef.current)
-      navConfirmTimerRef.current = null
-    }
-  }, [])
+  React.useEffect(() => {
+    setHostSnap(frameHost.getSnapshot())
+    return frameHost.subscribe((next) => {
+      setHostSnap(next)
+    })
+  }, [frameHost])
 
-  const clearHandshakeRetryTimer = React.useCallback(() => {
-    if (handshakeRetryTimerRef.current !== null) {
-      window.clearTimeout(handshakeRetryTimerRef.current)
-      handshakeRetryTimerRef.current = null
-    }
-  }, [])
-
-  const closeBridgePort = React.useCallback(() => {
-    if (bridgePortRef.current) {
-      try {
-        bridgePortRef.current.onmessage = null
-        bridgePortRef.current.close()
-      } catch {}
-      bridgePortRef.current = null
-    }
-  }, [])
+  React.useEffect(() => {
+    if (isPreview) return
+    frameHost.savePreviewTabsSnapshot(tabs, activeTabId)
+  }, [frameHost, isPreview, tabs, activeTabId])
 
   React.useEffect(() => {
     mountedRef.current = true
+    const token = isPreview ? 0 : frameHost.attachMount()
+    mountTokenRef.current = token
     return () => {
       mountedRef.current = false
-      clearWakeProbeTimer()
-      clearNavConfirmTimer()
-      clearHandshakeRetryTimer()
-      closeBridgePort()
+      if (!isPreview && token > 0) {
+        frameHost.savePreviewTabsSnapshot(tabsRef.current, activeTabIdRef.current)
+        frameHost.detachMount(token)
+      }
       if (dragCleanupRef.current) {
         dragCleanupRef.current()
         dragCleanupRef.current = null
@@ -458,160 +392,20 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
       }
       previewTabReqsRef.current.clear()
     }
-  }, [])
-
-  const postMessageToIframe = React.useCallback((payload: Record<string, unknown>): boolean => {
-    const trustedOrigin = resolveTrustedProxyOrigin(targetRef.current?.url)
-    if (!trustedOrigin) return false
-    const bridgeToken = typeof targetRef.current?.bridgeToken === 'string' ? targetRef.current.bridgeToken : ''
-    const gen = bridgeGenRef.current
-    const enriched: Record<string, unknown> = {
-      ...payload,
-      ...(bridgeToken && payload.bridgeToken === undefined ? { bridgeToken } : {}),
-      ...(gen > 0 && payload.bridgeGen === undefined ? { bridgeGen: gen } : {}),
-    }
-    if (bridgePortRef.current) {
-      try {
-        bridgePortRef.current.postMessage(enriched)
-        return true
-      } catch {}
-    }
-    const frameWin = iframeRef.current?.contentWindow
-    if (!frameWin) return false
-    try {
-      frameWin.postMessage(enriched, trustedOrigin)
-      return true
-    } catch {
-      return false
-    }
-  }, [])
-
-  const buildExternalUrlForPath = React.useCallback((externalBase: string, nextPath: string) => {
-    if (!externalBase) return ''
-    const cleanBase = externalBase.replace(/\/+$/, '')
-    const suffix = !nextPath || nextPath === '/' ? '' : nextPath
-    return `${cleanBase}${suffix}`
-  }, [])
-
-  const triggerFrameRebuild = React.useCallback((nextPath?: string) => {
-    const candidatePath = normalizeClientSafePath(nextPath)
-    const fallbackObs = normalizeClientSafePath(observedRouteRef.current)
-    const safePath = candidatePath && !isNativeTabRoute(candidatePath)
-      ? candidatePath
-      : (fallbackObs && !isNativeTabRoute(fallbackObs) ? fallbackObs : '/')
-    frameGenRef.current += 1
-    bridgeGenRef.current += 1
-    clearNavConfirmTimer()
-    clearHandshakeRetryTimer()
-    clearWakeProbeTimer()
-    closeBridgePort()
-    frameReadyRef.current = false
-    pendingNavPathRef.current = ''
-    pendingConfirmPathRef.current = ''
-    pendingConfirmSeqRef.current = 0
-    launchPathRef.current = safePath
-    setTarget((prev: any) =>
-      prev
-        ? { ...prev, url: '', bridgeToken: '', launchNonce: -1 }
-        : null,
-    )
-    setNonce(n => n + 1)
-  }, [clearHandshakeRetryTimer, clearNavConfirmTimer, clearWakeProbeTimer, closeBridgePort])
-
-  const armNavConfirmFallback = React.useCallback((nextPath: string, navSeq: number) => {
-    clearNavConfirmTimer()
-    pendingConfirmPathRef.current = nextPath
-    pendingConfirmSeqRef.current = navSeq
-    const expectedFrameGen = frameGenRef.current
-    navConfirmTimerRef.current = window.setTimeout(() => {
-      navConfirmTimerRef.current = null
-      if (!mountedRef.current || frameGenRef.current !== expectedFrameGen) return
-      if (isNativeTabRoute(routeRef.current)) {
-        pendingConfirmPathRef.current = ''
-        pendingConfirmSeqRef.current = 0
-        return
-      }
-      if (pendingConfirmPathRef.current === nextPath && pendingConfirmSeqRef.current === navSeq) {
-        pendingConfirmPathRef.current = ''
-        pendingConfirmSeqRef.current = 0
-        triggerFrameRebuild(nextPath)
-      }
-    }, NAV_CONFIRM_TIMEOUT_MS)
-  }, [clearNavConfirmTimer, triggerFrameRebuild])
-
-  const navigateIframe = React.useCallback((rawNextPath: string) => {
-    const nextPath = normalizeClientSafePath(rawNextPath)
-    if (!nextPath || isNativeTabRoute(nextPath)) return
-    const curTarget = targetRef.current
-    if (curTarget?.externalBase) {
-      const nextExtUrl = buildExternalUrlForPath(curTarget.externalBase, nextPath)
-      setTarget((prev: any) => (prev && prev.externalUrl !== nextExtUrl ? { ...prev, externalUrl: nextExtUrl } : prev))
-    }
-    if (curTarget && curTarget.online === false) {
-      triggerFrameRebuild(nextPath)
-      return
-    }
-    const origin = resolveTrustedProxyOrigin(curTarget?.url)
-    const frameWin = iframeRef.current?.contentWindow
-    const seq = ++navSeqRef.current
-    if (curTarget && curTarget.online !== false && curTarget.url && origin) {
-      if (frameWin && frameReadyRef.current) {
-        if (postMessageToIframe({ type: 'dsh-persona-navigate', path: nextPath, navSeq: seq })) {
-          pendingNavPathRef.current = ''
-          armNavConfirmFallback(nextPath, seq)
-          return
-        }
-        triggerFrameRebuild(nextPath)
-        return
-      }
-      pendingNavPathRef.current = nextPath
-      if (frameWin && !bridgePortRef.current) {
-        establishBridgeRef.current?.()
-      }
-      armNavConfirmFallback(nextPath, seq)
-      return
-    }
-    pendingNavPathRef.current = nextPath
-    launchPathRef.current = nextPath
-    armNavConfirmFallback(nextPath, seq)
-  }, [armNavConfirmFallback, buildExternalUrlForPath, postMessageToIframe, triggerFrameRebuild])
+  }, [frameHost, isPreview])
 
   React.useEffect(() => {
-    const onChange = (nextPath: string) => {
-      setRoute(nextPath)
-      if (!isNativeTabRoute(nextPath)) {
-        setIframeRoute(nextPath)
-        setObservedRoute(nextPath)
-        navigateIframe(nextPath)
-      } else {
-        pendingConfirmPathRef.current = ''
-        clearNavConfirmTimer()
-      }
-    }
-    const offRoute = runtime.subscribeRoute(onChange)
-    return () => {
-      offRoute()
-    }
-  }, [clearNavConfirmTimer, navigateIframe])
+    if (isPreview) return
+    frameHost.ensureLaunched(nonce)
+  }, [nonce])
 
-  const hidePersonaPixel = Boolean(effectiveSettings.hidePersonaPixel)
-  const hidePersonaPixelRef = React.useRef(hidePersonaPixel)
-  const activeGlassPresetRef = React.useRef(activeGlassPreset)
-  hidePersonaPixelRef.current = hidePersonaPixel
-  activeGlassPresetRef.current = activeGlassPreset
-
-  const syncIframePrefs = React.useCallback(() => {
-    if (!frameReadyRef.current) return
-    postMessageToIframe({
-      type: 'dsh-persona-prefs',
-      hidePersonaPixel: hidePersonaPixelRef.current,
-      glassPreset: activeGlassPresetRef.current,
+  React.useEffect(() => {
+    if (isPreview) return
+    frameHost.syncPrefs({
+      hidePersonaPixel,
+      glassPreset: activeGlassPreset,
     })
-  }, [postMessageToIframe])
-
-  React.useEffect(() => {
-    syncIframePrefs()
-  }, [hidePersonaPixel, activeGlassPreset, syncIframePrefs])
+  }, [frameHost, isPreview, hidePersonaPixel, activeGlassPreset])
 
   const openPreviewFile = React.useCallback(async (rawPath: string, line: number | null = null, endLine: number | null = null, baseCwd = '') => {
     const seq = ++previewReqSeqRef.current
@@ -700,111 +494,6 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
     }
   }, [runtime, t])
 
-  const handleIframePayload = React.useCallback((msg: any) => {
-    const isValidLine = (v: unknown) => v === null || v === undefined || (typeof v === 'number' && Number.isInteger(v) && v > 0)
-    if (!msg || typeof msg !== 'object') return
-    const activeBridgeToken = typeof targetRef.current?.bridgeToken === 'string' ? targetRef.current.bridgeToken : ''
-    if (activeBridgeToken && typeof msg.bridgeToken === 'string' && msg.bridgeToken !== activeBridgeToken) return
-    if (msg.type === 'dsh-persona-auth-expired') {
-      const now = Date.now()
-      if (now - lastAuthReconnectAtRef.current >= 3000) {
-        lastAuthReconnectAtRef.current = now
-        triggerFrameRebuild()
-      }
-      return
-    }
-    if (msg.type === 'dsh-persona-pong') {
-      frameReadyRef.current = true
-      clearHandshakeRetryTimer()
-      clearWakeProbeTimer()
-      return
-    }
-    if (msg.type === 'dsh-persona-ready') {
-      frameReadyRef.current = true
-      clearHandshakeRetryTimer()
-      clearWakeProbeTimer()
-      postMessageToIframe({
-        type: 'dsh-persona-prefs',
-        hidePersonaPixel: hidePersonaPixelRef.current,
-        glassPreset: activeGlassPresetRef.current,
-      })
-      const readyPath = normalizeClientSafePath(msg.path) || normalizeClientSafePath(msg.pathname) || ''
-      if (pendingNavPathRef.current) {
-        const queued = pendingNavPathRef.current
-        pendingNavPathRef.current = ''
-        if (readyPath && doesRouteConfirmTarget(readyPath, queued)) {
-          if (pendingConfirmPathRef.current && doesRouteConfirmTarget(readyPath, pendingConfirmPathRef.current)) {
-            pendingConfirmPathRef.current = ''
-            pendingConfirmSeqRef.current = 0
-            clearNavConfirmTimer()
-          }
-          return
-        }
-        const seq = ++navSeqRef.current
-        if (!postMessageToIframe({ type: 'dsh-persona-navigate', path: queued, navSeq: seq })) {
-          triggerFrameRebuild(queued)
-        } else {
-          armNavConfirmFallback(queued, seq)
-        }
-      } else if (readyPath && pendingConfirmPathRef.current && doesRouteConfirmTarget(readyPath, pendingConfirmPathRef.current)) {
-        pendingConfirmPathRef.current = ''
-        pendingConfirmSeqRef.current = 0
-        clearNavConfirmTimer()
-      }
-      return
-    }
-    if (msg.type === 'dsh-persona-route') {
-      const safePathname = normalizeClientSafePath(msg.pathname)
-      if (!safePathname) return
-      frameReadyRef.current = true
-      clearHandshakeRetryTimer()
-      const fullPath = normalizeClientSafePath(msg.path) || safePathname
-      const expectedSeq = pendingConfirmSeqRef.current
-      const msgSeq = typeof msg.navSeq === 'number' && Number.isInteger(msg.navSeq) ? msg.navSeq : 0
-      const confirmedByApp = msg.navConfirmed === true
-      if (
-        pendingConfirmPathRef.current &&
-        confirmedByApp &&
-        (expectedSeq <= 0 || msgSeq === expectedSeq) &&
-        doesRouteConfirmTarget(fullPath, pendingConfirmPathRef.current)
-      ) {
-        pendingConfirmPathRef.current = ''
-        pendingConfirmSeqRef.current = 0
-        clearNavConfirmTimer()
-      }
-      setObservedRoute(fullPath)
-      setIframeRoute(fullPath)
-      if (!isNativeTabRoute(routeRef.current)) {
-        setRoute(fullPath)
-      }
-      const curTarget = targetRef.current
-      if (curTarget?.externalBase) {
-        const nextExtUrl = buildExternalUrlForPath(curTarget.externalBase, fullPath)
-        setTarget((prev: any) => (prev && prev.externalUrl !== nextExtUrl ? { ...prev, externalUrl: nextExtUrl } : prev))
-      }
-      notifyObservedRoute(fullPath)
-      return
-    }
-    if (msg.type !== 'dsh-persona-preview') return
-    if (typeof msg.path !== 'string' || !msg.path.trim() || msg.path.length > 2048) return
-    if (!isValidLine(msg.line) || !isValidLine(msg.endLine)) return
-    if (msg.cwd !== undefined && (typeof msg.cwd !== 'string' || msg.cwd.length > 2048)) return
-    void openPreviewFile(msg.path, msg.line ?? null, msg.endLine ?? null, typeof msg.cwd === 'string' ? msg.cwd : '')
-  }, [armNavConfirmFallback, buildExternalUrlForPath, clearHandshakeRetryTimer, clearNavConfirmTimer, clearWakeProbeTimer, notifyObservedRoute, openPreviewFile, postMessageToIframe, triggerFrameRebuild])
-
-  React.useEffect(() => {
-    const onMessage = (ev: MessageEvent) => {
-      const frameWin = iframeRef.current?.contentWindow
-      if (!frameWin || ev.source !== frameWin) return
-      if (!expectedProxyOrigin || ev.origin !== expectedProxyOrigin) return
-      const activeBridgeToken = typeof targetRef.current?.bridgeToken === 'string' ? targetRef.current.bridgeToken : ''
-      if (activeBridgeToken && (!ev?.data || ev.data.bridgeToken !== activeBridgeToken)) return
-      handleIframePayload(ev?.data)
-    }
-    window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
-  }, [expectedProxyOrigin, handleIframePayload])
-
   const routePathname = getRoutePathname(route)
   const isAnalyticsRoute = routePathname === ANALYTICS_ROUTE
   const isTodosRoute = routePathname === TODOS_ROUTE
@@ -813,8 +502,42 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
   const isNativeRoute = isAnalyticsRoute || isTodosRoute || isDocsRoute
   const isTelemetryLive = Boolean(!isNativeRoute && telemetry?.hasSession && (telemetry.status === 'working' || telemetry.turn?.live))
 
+  const activeTab = tabs.find(x => x.id === activeTabId) || tabs[tabs.length - 1] || null
+  const activeMdMode = activeTab?.mdMode || 'rendered'
+  const panelTitle = t('panel.title')
+  const hasSessionTelemetry = Boolean(telemetry?.hasSession)
+
   React.useEffect(() => {
-    if (isNativeRoute) return
+    if (isPreview) return
+    frameHost.updateStage({
+      mountToken: mountTokenRef.current,
+      stageEl: stageRef.current,
+      isNativeRoute,
+      isAnalyticsRoute,
+      dragging,
+      settingsOpen,
+      title: panelTitle,
+      onOpenPreviewFile: openPreviewFile,
+    })
+  }, [
+    frameHost,
+    isPreview,
+    isNativeRoute,
+    isAnalyticsRoute,
+    dragging,
+    settingsOpen,
+    panelTitle,
+    openPreviewFile,
+    Boolean(activeTab),
+    previewPct,
+    hasSessionTelemetry,
+    target?.url,
+    target?.online,
+    nonce,
+  ])
+
+  React.useEffect(() => {
+    if (isPreview || isNativeRoute) return
     let cancelled = false
     let reqSeq = 0
     let controller: AbortController | null = null
@@ -838,6 +561,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
         if (!res.ok) return
         const data = await res.json()
         if (!cancelled && seq === reqSeq && data && typeof data === 'object') {
+          frameHost.setTelemetry(data)
           setTelemetry(data)
         }
       } catch {}
@@ -884,10 +608,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
         } catch {}
       }
     }
-  }, [observedRoute, isTelemetryLive, isNativeRoute])
-
-  const activeTab = tabs.find(x => x.id === activeTabId) || tabs[tabs.length - 1] || null
-  const activeMdMode = activeTab?.mdMode || 'rendered'
+  }, [frameHost, isPreview, observedRoute, isTelemetryLive, isNativeRoute])
 
   const closeTab = React.useCallback((id: string) => {
     const closeGen = ++previewReqSeqRef.current
@@ -1015,242 +736,13 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
     } catch {}
   }
 
-  React.useEffect(() => {
-    let active = true
-    const currentNonce = nonce
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
-    const initialPath = normalizeClientSafePath(launchPathRef.current) || '/'
-    frameReadyRef.current = false
-    const load = async () => {
-      try {
-        const res = await fetch(LAUNCH_PATH, {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ path: initialPath }),
-          signal: controller?.signal,
-        })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = await res.json()
-        const trustedProxyOrigin = resolveTrustedProxyOrigin(data?.url)
-        if (active && typeof data?.url === 'string' && trustedProxyOrigin) {
-          const extBase = data.upstreamBase || data.baseUrl || ''
-          setTarget({
-            url: data.url,
-            bridgeToken: typeof data.bridgeToken === 'string' ? data.bridgeToken : '',
-            externalUrl: data.externalUrl || data.url,
-            externalBase: extBase,
-            online: data.online !== false,
-            upstreamBase: extBase,
-            launchNonce: currentNonce,
-          })
-          return
-        }
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return
-      }
-      if (active) {
-        setTarget({ url: '', bridgeToken: '', externalUrl: '', externalBase: '', online: false, upstreamBase: '', launchNonce: -1 })
-      }
-    }
-    void load()
-    return () => {
-      active = false
-      if (controller) {
-        try {
-          controller.abort()
-        } catch {}
-      }
-    }
-  }, [nonce])
-
-  React.useEffect(() => {
-    let wakeController: AbortController | null = null
-    const probeAndReconnect = async () => {
-      if (!mountedRef.current) return
-      const now = Date.now()
-      if (now - lastWakeProbeAtRef.current < 2000) return
-      lastWakeProbeAtRef.current = now
-      if (wakeController) {
-        try {
-          wakeController.abort()
-        } catch {}
-      }
-      wakeController = typeof AbortController !== 'undefined' ? new AbortController() : null
-      const resumePath = observedRouteRef.current && !isNativeTabRoute(observedRouteRef.current)
-        ? observedRouteRef.current
-        : (iframeRouteRef.current || '/')
-      try {
-        const res = await fetch(LAUNCH_PATH, {
-          method: 'GET',
-          credentials: 'same-origin',
-          cache: 'no-store',
-          signal: wakeController?.signal,
-        })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = await res.json()
-        if (!mountedRef.current) return
-        if (data?.online === false) {
-          setTarget((prev: any) => ({
-            url: prev?.url || '',
-            bridgeToken: prev?.bridgeToken || '',
-            externalUrl: prev?.externalUrl || '',
-            externalBase: prev?.externalBase || data?.upstreamBase || data?.baseUrl || '',
-            online: false,
-            upstreamBase: data?.upstreamBase || data?.baseUrl || prev?.upstreamBase || '',
-            launchNonce: prev?.launchNonce ?? -1,
-          }))
-          return
-        }
-        const nextOrigin = resolveTrustedProxyOrigin(data?.proxyOrigin || data?.url)
-        const curTarget = targetRef.current
-        const curOrigin = expectedProxyOriginRef.current
-        if (!curTarget || curTarget.online === false || !curTarget.url || !curOrigin || (nextOrigin && nextOrigin !== curOrigin)) {
-          triggerFrameRebuild(resumePath)
-          return
-        }
-        const frameWin = iframeRef.current?.contentWindow
-        if (!frameWin || !frameReadyRef.current) {
-          triggerFrameRebuild(resumePath)
-          return
-        }
-        const expectedFrameGen = frameGenRef.current
-        clearWakeProbeTimer()
-        wakeProbeTimerRef.current = window.setTimeout(() => {
-          wakeProbeTimerRef.current = null
-          if (mountedRef.current && frameGenRef.current === expectedFrameGen) {
-            triggerFrameRebuild(resumePath)
-          }
-        }, 2500)
-        if (!postMessageToIframe({ type: 'dsh-persona-ping' })) {
-          clearWakeProbeTimer()
-          triggerFrameRebuild(resumePath)
-        }
-      } catch (err: any) {
-        if (err?.name === 'AbortError' || !mountedRef.current) return
-        setTarget((prev: any) => (prev ? { ...prev, online: false } : { url: '', bridgeToken: '', externalUrl: '', externalBase: '', online: false, upstreamBase: '', launchNonce: -1 }))
-      }
-    }
-    const onOnline = () => {
-      void probeAndReconnect()
-    }
-    const onVisibility = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void probeAndReconnect()
-      }
-    }
-    window.addEventListener('online', onOnline)
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', onVisibility)
-    }
-    return () => {
-      clearWakeProbeTimer()
-      window.removeEventListener('online', onOnline)
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisibility)
-      }
-      if (wakeController) {
-        try {
-          wakeController.abort()
-        } catch {}
-      }
-    }
-  }, [clearWakeProbeTimer, postMessageToIframe, triggerFrameRebuild])
-
   const handleReload = () => {
-    let reloadPath = iframeRoute
-    if (
-      !isNativeRoute &&
-      observedRoute &&
-      observedRoute.startsWith('/') &&
-      !isNativeTabRoute(observedRoute) &&
-      observedRoute !== iframeRoute
-    ) {
-      reloadPath = observedRoute
-      setRoute(observedRoute)
-      setIframeRoute(observedRoute)
-      saveRoute(observedRoute)
+    if (isNativeRoute) {
+      setNativeReloadNonce((n) => n + 1)
+      return
     }
-    triggerFrameRebuild(reloadPath)
+    frameHost.handleReload()
   }
-
-  const establishBridgeConnection = React.useCallback(() => {
-    const frameWin = iframeRef.current?.contentWindow
-    const origin = resolveTrustedProxyOrigin(targetRef.current?.url)
-    if (!frameWin || !origin) return false
-    const bridgeToken = typeof targetRef.current?.bridgeToken === 'string' ? targetRef.current.bridgeToken.trim() : ''
-    const parentLocOrigin = typeof window !== 'undefined' && window.location ? String(window.location.origin || '') : ''
-    const isOpaqueParent = !parentLocOrigin || parentLocOrigin === 'null' || !/^https?:\/\//i.test(parentLocOrigin)
-    if (isOpaqueParent && !bridgeToken) return false
-    closeBridgePort()
-    const gen = ++bridgeGenRef.current
-    if (typeof MessageChannel === 'function') {
-      try {
-        const channel = new MessageChannel()
-        channel.port1.onmessage = (ev: MessageEvent) => {
-          if (bridgeGenRef.current !== gen || bridgePortRef.current !== channel.port1) return
-          const payload = ev?.data
-          if (!payload || typeof payload !== 'object') return
-          if (bridgeToken && payload.bridgeToken !== undefined && payload.bridgeToken !== bridgeToken) return
-          if (payload.bridgeGen !== undefined && payload.bridgeGen !== gen) return
-          handleIframePayload(payload)
-        }
-        if (typeof channel.port1.start === 'function') {
-          channel.port1.start()
-        }
-        bridgePortRef.current = channel.port1
-        frameWin.postMessage(
-          {
-            type: 'dsh-persona-connect',
-            ...(bridgeToken ? { bridgeToken } : {}),
-            bridgeGen: gen,
-            hidePersonaPixel: hidePersonaPixelRef.current,
-            glassPreset: activeGlassPresetRef.current,
-          },
-          origin,
-          [channel.port2],
-        )
-        return true
-      } catch {
-        closeBridgePort()
-      }
-    }
-    return false
-  }, [closeBridgePort, handleIframePayload])
-
-  establishBridgeRef.current = establishBridgeConnection
-
-  const handleIframeLoad = React.useCallback(() => {
-    const frameWin = iframeRef.current?.contentWindow
-    const origin = resolveTrustedProxyOrigin(targetRef.current?.url)
-    if (frameWin && origin) {
-      establishBridgeConnection()
-      postMessageToIframe({
-        type: 'dsh-persona-prefs',
-        hidePersonaPixel: hidePersonaPixelRef.current,
-        glassPreset: activeGlassPresetRef.current,
-      })
-      const expectedGen = bridgeGenRef.current
-      clearHandshakeRetryTimer()
-      handshakeRetryTimerRef.current = window.setTimeout(() => {
-        handshakeRetryTimerRef.current = null
-        if (mountedRef.current && bridgeGenRef.current === expectedGen && !frameReadyRef.current) {
-          establishBridgeConnection()
-        }
-      }, HANDSHAKE_RETRY_MS)
-    }
-    if (!pendingNavPathRef.current) return
-    if (frameWin && origin) {
-      const queued = pendingNavPathRef.current
-      pendingNavPathRef.current = ''
-      const seq = ++navSeqRef.current
-      if (!postMessageToIframe({ type: 'dsh-persona-navigate', path: queued, navSeq: seq })) {
-        triggerFrameRebuild(queued)
-      } else {
-        armNavConfirmFallback(queued, seq)
-      }
-    }
-  }, [armNavConfirmFallback, clearHandshakeRetryTimer, establishBridgeConnection, postMessageToIframe, triggerFrameRebuild])
 
   const activeTabPath = activeTab?.path || ''
   const handlePreviewMdLink = React.useCallback((href: string) => {
@@ -1266,7 +758,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
     }
     const dir = activeTabPath ? activeTabPath.replace(/[\\/][^\\/]+$/, '') : runtime.getActiveCwd()
     void openPreviewFile(clean, line, endLine, dir)
-  }, [activeTabPath, openPreviewFile])
+  }, [activeTabPath, openPreviewFile, runtime])
 
   const renderPreviewBody = () => {
     if (!activeTab) return null
@@ -1329,6 +821,8 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
     return filtered
   }, [effectiveSettings.routes, isDocsRoute, isTodosRoute])
 
+  const nativeViewKeySuffix = `${nonce}-${nativeReloadNonce}`
+
   return h(
     'div',
     { className: 'dsh-persona-panel', 'data-glass-preset': activeGlassPreset },
@@ -1337,7 +831,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
       { className: 'dsh-persona-panel-bar' },
       h(
         'div',
-        { className: 'dsh-persona-panel-tabs', role: 'group', 'aria-label': t('panel.title') },
+        { className: 'dsh-persona-panel-tabs', role: 'group', 'aria-label': panelTitle },
         visibleRoutes.map((item: any) =>
           h(
             'button',
@@ -1397,11 +891,11 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
       { className: 'dsh-persona-panel-split', ref: splitRef },
       h(
         'div',
-        { className: 'dsh-persona-panel-stage' },
-        isAnalyticsRoute && h(AnalyticsDashboard, { key: `an-${nonce}`, t, compact: false, glassPreset: activeGlassPreset }),
+        { className: 'dsh-persona-panel-stage', ref: stageRef },
+        isAnalyticsRoute && h(AnalyticsDashboard, { key: `an-${nativeViewKeySuffix}`, t, compact: false, glassPreset: activeGlassPreset }),
         isTodosRoute &&
           h(TodoProjectionView, {
-            key: `todos-${nonce}`,
+            key: `todos-${nativeViewKeySuffix}`,
             t,
             isPreview,
             glassPreset: activeGlassPreset,
@@ -1416,7 +910,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
           }),
         isDocsRoute &&
           h(DocsCenter, {
-            key: `docs-${nonce}`,
+            key: `docs-${nativeViewKeySuffix}`,
             t,
             glassPreset: activeGlassPreset,
             initialItems: preview?.docsItems,
@@ -1454,7 +948,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
                     type: 'button',
                     className: 'dsh-persona-offline-btn',
                     'data-primary': 'true',
-                    onClick: () => triggerFrameRebuild(),
+                    onClick: () => frameHost.triggerFrameRebuild(),
                   },
                   t('offline.retry'),
                 ),
@@ -1470,20 +964,22 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
               ),
             ),
           ),
-        target &&
+        !usePersistentDom &&
+          !isPreview &&
+          target &&
           target.online !== false &&
           target.url &&
           target.launchNonce === nonce &&
           h('iframe', {
-            ref: iframeRef,
+            ref: frameHost.iframeRef,
             key: `persona-frame-${nonce}`,
             className: isDocsRoute || isTodosRoute ? 'dsh-persona-panel-frame dsh-persona-frame-hidden' : 'dsh-persona-panel-frame',
             'data-dragging': dragging ? 'true' : 'false',
             'aria-hidden': isNativeRoute ? 'true' : undefined,
             style: { display: isAnalyticsRoute ? 'none' : undefined },
             src: target.url,
-            onLoad: handleIframeLoad,
-            title: t('panel.title'),
+            onLoad: frameHost.handleIframeLoad,
+            title: panelTitle,
             referrerPolicy: 'no-referrer',
             allow: 'clipboard-read; clipboard-write; fullscreen',
           }),
@@ -1505,7 +1001,9 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
           tabs.length > 1 &&
             h(
               'div',
-              { className: 'dsh-persona-preview-tabs' },
+              {
+                className: 'dsh-persona-preview-tabs',
+              },
               tabs.map((tab) =>
                 h(
                   'button',
@@ -1598,8 +1096,6 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
       onMutate: mutatePluginSettings,
       onPreviewGlassPreset: isPreview ? setLocalPreviewGlass : setPreviewGlassPreset,
       t,
-      isPreview,
     }),
   )
 }
-

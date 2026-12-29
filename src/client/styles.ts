@@ -254,6 +254,21 @@ const CSS = `
   overflow: hidden;
   background: transparent;
 }
+.dsh-persona-persistent-host {
+  position: fixed;
+  left: -20000px;
+  top: -20000px;
+  width: 960px;
+  height: 640px;
+  z-index: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: transparent;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
 .dsh-persona-panel-frame {
   display: block;
   width: 100%;

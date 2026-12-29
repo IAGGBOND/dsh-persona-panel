@@ -1,5 +1,6 @@
 import type { AttentionSnapshot, GlassPreset, RouteTabConfig, TokenSource } from '../shared/types'
 import type { DshPluginContext, TranslateFn } from './globals'
+import { createPersonaFrameHost, type PersonaFrameHost } from './frame-host'
 import {
   ATTENTION_PATH,
   AUTO_LANDING_KEY,
@@ -65,6 +66,8 @@ const SETTINGS_READ_DIAGNOSTIC = / \[site=(?:cross-site|same-site|same-origin|no
 
 export interface ClientRuntime {
   ctx: DshPluginContext
+  frameHost: PersonaFrameHost
+  dispose: () => void
   getT: () => TranslateFn
   getDshSessions: () => DshSessionRecord[]
   subscribeDsh: (fn: (sessions: DshSessionRecord[]) => void) => () => void
@@ -383,11 +386,19 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     } catch {}
   }
 
+  const syncFrameHostPrefs = () => {
+    frameHost.syncPrefs({
+      hidePersonaPixel: Boolean(latestSettingsState.settings?.hidePersonaPixel),
+      glassPreset: normalizeClientGlassPreset(previewGlassPreset || latestSettingsState.settings?.glassPreset),
+    })
+  }
+
   const notifySettings = (nextState: ClientSettingsState) => {
     latestSettingsState = nextState
     if (typeof nextState?.settings?.autoLanding === 'boolean') {
       syncAutoLandingStorage(nextState.settings.autoLanding)
     }
+    syncFrameHostPrefs()
     for (const fn of settingsListeners) {
       try {
         fn(nextState)
@@ -438,12 +449,14 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
 
   const updatePluginTokenStatus = ({ tokenConfigured, tokenSource }: ClientTokenStatus) => {
     notifySettings({ ...latestSettingsState, tokenConfigured, tokenSource })
+    frameHost.notifyUpstreamConfigChanged()
   }
 
   const mutatePluginSettings = async (
     payload: Record<string, any>,
   ): Promise<{ ok: boolean; data?: any; error?: string }> => {
     if (latestSettingsState.loaded !== true) return { ok: false, error: latestSettingsState.loadError }
+    const prevSettings = latestSettingsState.settings
     try {
       const res = await fetch(SETTINGS_PATH, {
         method: 'POST',
@@ -456,14 +469,23 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
         return { ok: false, error: data?.error || `HTTP ${res.status}` }
       }
       if (data.settings) {
+        const mergedSettings = { ...DEFAULT_CLIENT_SETTINGS, ...data.settings }
         notifySettings({
           ...latestSettingsState,
-          settings: { ...DEFAULT_CLIENT_SETTINGS, ...data.settings },
+          settings: mergedSettings,
           persisted: data.persisted || {},
           sources: data.sources || {},
           lockedByEnv: Array.isArray(data.lockedByEnv) ? data.lockedByEnv : [],
           engines: data.engines || latestSettingsState.engines,
         })
+        if (
+          prevSettings.personaUrl !== mergedSettings.personaUrl ||
+          prevSettings.allowRemote !== mergedSettings.allowRemote ||
+          prevSettings.proxyPort !== mergedSettings.proxyPort ||
+          prevSettings.proxyPortMax !== mergedSettings.proxyPortMax
+        ) {
+          frameHost.notifyUpstreamConfigChanged()
+        }
       }
       return { ok: true, data }
     } catch (err: any) {
@@ -509,6 +531,7 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
       if (previewGlassPreset === next) return
       previewGlassPreset = next
     }
+    syncFrameHostPrefs()
     for (const fn of previewGlassListeners) {
       try {
         fn(previewGlassPreset)
@@ -608,8 +631,42 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     }
   }
 
+  const frameHost = createPersonaFrameHost({
+    getInitialRoute: () => activeRoute,
+    getActiveRoute: () => activeRoute,
+    subscribeRoute: (fn) => {
+      routeListeners.add(fn)
+      return () => {
+        routeListeners.delete(fn)
+      }
+    },
+    notifyObservedRoute,
+    getInitialPrefs: () => ({
+      hidePersonaPixel: Boolean(latestSettingsState.settings?.hidePersonaPixel),
+      glassPreset: normalizeClientGlassPreset(previewGlassPreset || latestSettingsState.settings?.glassPreset),
+    }),
+  })
+
+  const dispose = () => {
+    if (attentionAbort) {
+      try {
+        attentionAbort.abort()
+      } catch {}
+      attentionAbort = null
+    }
+    frameHost.dispose()
+    dshListeners.clear()
+    routeListeners.clear()
+    observedRouteListeners.clear()
+    attentionListeners.clear()
+    settingsListeners.clear()
+    previewGlassListeners.clear()
+  }
+
   return {
     ctx,
+    frameHost,
+    dispose,
     getT,
     getDshSessions: () => dshSessions,
     subscribeDsh: (fn) => {

@@ -68,7 +68,7 @@ test('sessions & attention: 子 Agent（is_subagent/folded_under）与内部助�
     session_id: 'sub-1',
     machine_id: 'm1',
     agent: 'codex',
-    title: 'ggnp',
+    title: 'subagent-worker',
     is_subagent: true,
     folded_under: 'root-1',
     parent_session_id: 'root-1',
@@ -110,8 +110,8 @@ test('sessions & attention: 子 Agent（is_subagent/folded_under）与内部助�
         sessions: [
           { session_id: 'main', machine_id: 'm1', assistant: true, title: 'Persona', status: 'idle' },
           { session_id: 'sup-1', machine_id: 'm1', assistant: true, title: '后台督办', status: 'working', updated_at: '2026-12-21T03:00:00Z' },
-          { session_id: 'sub-1', machine_id: 'm1', agent: 'codex', title: 'ggnp', is_subagent: true, status: 'working', updated_at: '2026-12-21T03:00:00Z' },
-          { session_id: 'fold-1', machine_id: 'm1', agent: 'agy', title: 'ggnp', folded_under: 'real-1', status: 'waiting', updated_at: '2026-12-21T03:00:00Z' },
+          { session_id: 'sub-1', machine_id: 'm1', agent: 'codex', title: 'subagent-worker', is_subagent: true, status: 'working', updated_at: '2026-12-21T03:00:00Z' },
+          { session_id: 'fold-1', machine_id: 'm1', agent: 'agy', title: 'subagent-worker', folded_under: 'real-1', status: 'waiting', updated_at: '2026-12-21T03:00:00Z' },
           { session_id: 'real-1', machine_id: 'm1', agent: 'codex', title: 'Real Active Task', status: 'working', updated_at: '2026-12-21T03:00:00Z' },
           { session_id: 'idle-1', machine_id: 'm1', agent: 'codex', title: 'Idle Session', status: 'idle', updated_at: '2026-12-21T02:00:00Z' },
         ],
@@ -492,7 +492,7 @@ test('client UI: 侧栏「长任务 · 进行中」净化、子 Agent/后台督�
           { id: 's-done', machineId: 'm1', source: 'codex', title: 'Done Session', cwd: '/repo/c', workspace: 'c', status: 'done', updatedAt: now - 5 * DAY_MS, route: '/s/m1/s-done' },
           { id: 's-idle', machineId: 'm1', source: 'codex', title: 'Idle Session', cwd: '/repo/d', workspace: 'd', status: 'idle', updatedAt: now - 6 * DAY_MS, route: '/s/m1/s-idle' },
           { id: 's-offline', machineId: 'm1', source: 'agy', title: 'Offline Session', cwd: '/repo/e', workspace: 'e', status: 'offline', updatedAt: now - 1 * DAY_MS, route: '/s/m1/s-offline' },
-          { id: 's-sub', machineId: 'm1', source: 'codex', title: 'ggnp', isSubagent: true, foldedUnder: 's-working', cwd: '/repo/a', workspace: 'a', status: 'working', updatedAt: now - 500, route: '/s/m1/s-sub' },
+          { id: 's-sub', machineId: 'm1', source: 'codex', title: 'subagent-worker', isSubagent: true, foldedUnder: 's-working', cwd: '/repo/a', workspace: 'a', status: 'working', updatedAt: now - 500, route: '/s/m1/s-sub' },
           { id: 's-sup', machineId: 'm1', source: 'codex', assistant: true, internalAssistant: true, title: '后台督办', cwd: '/repo/a', workspace: 'a', status: 'working', updatedAt: now - 500, route: '/persona/s-sup' },
         ],
         archivedSessions: [],
@@ -603,7 +603,7 @@ test('client UI: 侧栏「长任务 · 进行中」净化、子 Agent/后台督�
   assert.ok(!activeText.includes('Idle Session'), 'idle 会话不得进入长任务进行中')
   assert.ok(!activeText.includes('Offline Session'), 'offline 会话不得进入长任务进行中')
   assert.ok(!activeText.includes('Open Todo Not Running'), 'open 待办不得进入长任务进行中')
-  assert.ok(!activeText.includes('ggnp'), '子 Agent 不得进入长任务进行中')
+  assert.ok(!activeText.includes('subagent-worker'), '子 Agent 不得进入长任务进行中')
   assert.ok(!activeText.includes('后台督办'), '后台督办辅助会话不得进入长任务进行中')
 
   const badge = collect(activeSection, (n) => n.props?.className === 'dsh-att-sec-badge')[0]

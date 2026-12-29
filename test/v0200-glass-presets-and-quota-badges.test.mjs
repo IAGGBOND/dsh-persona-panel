@@ -28,11 +28,11 @@ test('v0.20.0: 版本号 0.20.0 全链路一致性与服务端零 :id 动态路�
   const pkgLock = JSON.parse(await readFile(path.join(ROOT_DIR, 'package-lock.json'), 'utf8'))
   const readme = await readFile(path.join(ROOT_DIR, 'README.md'), 'utf8')
 
-  assert.equal(pkg.version, '0.20.0')
-  assert.equal(pkgLock.version, '0.20.0')
-  assert.equal(pkgLock.packages?.['']?.version, '0.20.0')
-  assert.equal(PLUGIN_VERSION, '0.20.0')
-  assert.ok(readme.includes('v0.20.0'), 'README.md 应同步更新至 v0.20.0')
+  assert.equal(pkg.version, '0.20.1')
+  assert.equal(pkgLock.version, '0.20.1')
+  assert.equal(pkgLock.packages?.['']?.version, '0.20.1')
+  assert.equal(PLUGIN_VERSION, '0.20.1')
+  assert.ok(readme.includes('v0.20.1'), 'README.md 应同步更新至 v0.20.1')
   assert.ok(readme.includes('midnight') && readme.includes('obsidian'), 'README.md 应记录新增玻璃预设')
 
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'dsh-v0200-ver-'))
@@ -41,7 +41,7 @@ test('v0.20.0: 版本号 0.20.0 全链路一致性与服务端零 :id 动态路�
       settingsFile: path.join(tmpDir, 'settings.json'),
       env: {},
     })
-    assert.equal(state.version, '0.20.0')
+    assert.equal(state.version, '0.20.1')
   } finally {
     clearSettingsCache()
     await rm(tmpDir, { recursive: true, force: true })

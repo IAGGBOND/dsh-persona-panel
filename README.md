@@ -1,6 +1,6 @@
 # @iaggbond/dsh-persona-panel
 
-适用于 **DeepSeek Harness（DSH）桌面端** 的社区开源集成插件（`v0.20.0`），用于对接 **[nwverse/persona](https://github.com/nwverse/persona) 多端个人 AI 助手与 Agent 编排中枢**（而非单个工作区内的角色人设记忆卡）。
+适用于 **DeepSeek Harness（DSH）桌面端** 的社区开源集成插件（`v0.20.1`），用于对接 **[nwverse/persona](https://github.com/nwverse/persona) 多端个人 AI 助手与 Agent 编排中枢**（而非单个工作区内的角色人设记忆卡）。
 
 所有功能均以标准 DSH 插件（`manifestVersion: 1`）与严格模式 TypeScript / TSX 模块化架构实现，保持 **0 运行时依赖**，无需修改 DSH 或 Persona 源码。
 
@@ -8,6 +8,9 @@
 
 ## 功能特性
 
+- **跨 DSH 主面板 `<iframe>` 常驻保活与桌面切窗无感唤醒（v0.20.1 新增）**：
+  - 将嵌入式 Persona `<iframe>` 与 `MessageChannel` 桥接通道提升至插件生命周期级常驻宿主层，并通过 `ResizeObserver` 与视口同步精准贴合内容区槽位；切换至首页、终端或其他 DSH 插件面板再切回，或从左侧会话栏跨面板跳回会话时，直接复用保活实例与无刷新路由导航，彻底消除切出重载与白屏等待（插件禁用/卸载时自动移除容器、关闭通道并释放全部监听）；
+  - 加固桌面端 `visibilitychange` 切窗回显探活逻辑：当代理源 `proxyOrigin` 未变且会话在线时，不再因 Electron 切窗节流或瞬时 `ping` 延迟误触发整页重建或闪现离线卡片，仅在代理端口实际变更或离线恢复时重建。
 - **全插件统一 CSS 变量毛玻璃预设体系、每日待办投影与文档中心（v0.20.0 新增）**：
   - 升级为 CSS Variables 驱动的全插件统一玻璃主题体系，内置 5 套和谐暗色磨砂预设：`smoky`（默认 · 烟熏炭灰）、`clear`（通透微雾，亮暗背景对比度均满足 WCAG AA）、`solid`（沉稳哑光）、`midnight`（午夜蓝调）、`obsidian`（暖雾黑曜），覆盖指挥台首页、Persona 面板顶栏、待办投影页、文档中心、统计页、右侧文件预览抽屉、设置抽屉以及 `boot-inject` 内嵌玻璃样式（初始注入与热切换共享同一套 CSS 变量选择器），并在设置抽屉提供色块预览点与中英名称实时切换；
   - 新增以 Persona 待办为唯一真相源的「每日待办投影」（含即时乐观更新与 8 秒可重试撤销）与白名单工作区范围内的本地 Markdown「文档中心」（支持按文件串行乐观锁复选框回写，版本冲突返回 `409`），并在指挥台首页构建「左每日待办 + 右长任务/常用文档」双栏主工作区（零待拍板自动收敛为单行清零条，支持设置项一键隐藏嵌入页 `persona-pixel` 浮窗）；

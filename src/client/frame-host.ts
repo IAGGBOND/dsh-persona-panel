@@ -1,0 +1,1347 @@
+import type { GlassPreset } from '../shared/types'
+import {
+  ANALYTICS_ROUTE,
+  DOCS_ROUTE,
+  LAUNCH_PATH,
+  TODOS_ROUTE,
+} from './constants'
+import {
+  getRoutePathname,
+  normalizeClientGlassPreset,
+  normalizeClientSafePath,
+  resolveTrustedProxyOrigin,
+  saveRoute,
+} from './utils'
+
+const NAV_CONFIRM_TIMEOUT_MS = 380
+const HANDSHAKE_RETRY_MS = 180
+const WAKE_PROBE_DEBOUNCE_MS = 2000
+const WAKE_PING_TIMEOUT_MS = 2500
+const WAKE_OFFLINE_CONFIRM_MS = 1500
+const DEFAULT_HOST_WIDTH = 960
+const DEFAULT_HOST_HEIGHT = 640
+const MODAL_OVERLAY_SELECTOR = '.dsh-settings-backdrop, .dsh-confirm-backdrop, [aria-modal="true"], [role="alertdialog"], [role="dialog"]'
+
+export function isNativeTabRoute(path: string): boolean {
+  const pathname = getRoutePathname(path)
+  return pathname === ANALYTICS_ROUTE || pathname === TODOS_ROUTE || pathname === DOCS_ROUTE
+}
+
+function normalizeComparablePath(raw: string): string {
+  const noHash = String(raw || '').split('#')[0] || '/'
+  const qIdx = noHash.indexOf('?')
+  const pathname = (qIdx >= 0 ? noHash.slice(0, qIdx) : noHash).replace(/\/+$/, '') || '/'
+  const search = qIdx >= 0 ? noHash.slice(qIdx) : ''
+  return `${pathname}${search}`
+}
+
+function doesRouteConfirmTarget(reportedPath: string, expectedPath: string): boolean {
+  if (!reportedPath || !expectedPath) return false
+  const rep = normalizeComparablePath(reportedPath)
+  const exp = normalizeComparablePath(expectedPath)
+  if (rep === exp) return true
+  if (!exp.includes('?')) {
+    const repPathname = (rep.split('?')[0] || '/').replace(/\/+$/, '') || '/'
+    return repPathname === exp
+  }
+  return false
+}
+
+function detectPersistentDomSupport(): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    Boolean(document?.body) &&
+    typeof document.createElement === 'function' &&
+    typeof document.body.appendChild === 'function'
+  )
+}
+
+function parseEffectivePositiveZIndex(zIndex: unknown): boolean {
+  if (typeof zIndex !== 'string') return false
+  const trimmed = zIndex.trim()
+  if (!trimmed || trimmed === 'auto') return false
+  const num = Number(trimmed)
+  return Number.isFinite(num) && num > 0
+}
+
+function elementCreatesStackingContext(el: HTMLElement): boolean {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return false
+  try {
+    const cs = window.getComputedStyle(el)
+    if (!cs) return false
+    const parentEl = el.parentElement
+    const parentDisplay = parentEl ? String(window.getComputedStyle(parentEl)?.display || '') : ''
+    const isFlexOrGridChild = /\b(?:flex|inline-flex|grid|inline-grid)\b/.test(parentDisplay)
+    const hasZIndexStacking = cs.zIndex !== 'auto' && cs.zIndex !== '' && (cs.position !== 'static' || isFlexOrGridChild)
+    const backdropFilter = String((cs as any).backdropFilter || (cs as any).webkitBackdropFilter || 'none')
+    const willChange = String((cs as any).willChange || 'auto')
+    return (
+      cs.isolation === 'isolate' ||
+      hasZIndexStacking ||
+      (cs.opacity !== '' && cs.opacity !== '1') ||
+      (Boolean(cs.transform) && cs.transform !== 'none') ||
+      (Boolean(cs.filter) && cs.filter !== 'none') ||
+      (Boolean(backdropFilter) && backdropFilter !== 'none') ||
+      (Boolean((cs as any).perspective) && (cs as any).perspective !== 'none') ||
+      (Boolean((cs as any).clipPath) && (cs as any).clipPath !== 'none') ||
+      (Boolean((cs as any).mixBlendMode) && (cs as any).mixBlendMode !== 'normal') ||
+      /\b(?:paint|layout|strict|content)\b/.test(cs.contain || '') ||
+      /\b(?:transform|opacity|filter|backdrop-filter|-webkit-backdrop-filter|perspective|isolation|clip-path|mix-blend-mode)\b/.test(willChange)
+    )
+  } catch {
+    return false
+  }
+}
+
+function rectsIntersect(
+  a: { left: number; top: number; width: number; height: number },
+  b: { left: number; top: number; width: number; height: number },
+): boolean {
+  const aRight = a.left + a.width
+  const aBottom = a.top + a.height
+  const bRight = b.left + b.width
+  const bBottom = b.top + b.height
+  return a.left < bRight && aRight > b.left && a.top < bBottom && aBottom > b.top
+}
+
+function isElementVisiblyOpen(el: HTMLElement): boolean {
+  if (el.getAttribute?.('aria-hidden') === 'true' || el.hasAttribute?.('hidden')) return false
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    try {
+      const cs = window.getComputedStyle(el)
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) {
+        return false
+      }
+    } catch {}
+  }
+  return true
+}
+
+function isModalOccludedByHost(modalEl: HTMLElement, hostEl: HTMLElement): boolean {
+  if (typeof document === 'undefined' || !document.body) return false
+  let cur: HTMLElement | null = modalEl.parentElement
+  let topBodyChild: HTMLElement = modalEl
+  let trappedInLowAncestor = false
+
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    if (elementCreatesStackingContext(cur)) {
+      const cs = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+        ? window.getComputedStyle(cur)
+        : null
+      if (!parseEffectivePositiveZIndex(cs?.zIndex)) {
+        trappedInLowAncestor = true
+      }
+    }
+    topBodyChild = cur
+    cur = cur.parentElement
+  }
+  if (cur !== document.body) {
+    topBodyChild = modalEl
+  }
+  if (trappedInLowAncestor) return true
+
+  const bodyChildren = Array.from(document.body.children || [])
+  const modalTopIdx = bodyChildren.indexOf(topBodyChild)
+  const hostIdx = bodyChildren.indexOf(hostEl)
+  if (modalTopIdx >= 0 && hostIdx >= 0 && modalTopIdx < hostIdx) {
+    const topCs = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(topBodyChild)
+      : null
+    const modalCs = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(modalEl)
+      : null
+    const hasPositiveRootZ =
+      (elementCreatesStackingContext(topBodyChild) && parseEffectivePositiveZIndex(topCs?.zIndex)) ||
+      (!elementCreatesStackingContext(topBodyChild) && parseEffectivePositiveZIndex(modalCs?.zIndex))
+    if (!hasPositiveRootZ) return true
+  }
+  return false
+}
+
+function isBlockedByModalOverlay(stageEl: HTMLElement, hostEl: HTMLElement): boolean {
+  if (typeof document === 'undefined' || !document.body || typeof document.body.querySelectorAll !== 'function') {
+    return false
+  }
+  const stageRect = stageEl.getBoundingClientRect()
+  if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) return false
+  try {
+    const modals = document.body.querySelectorAll(MODAL_OVERLAY_SELECTOR)
+    for (const node of Array.from(modals)) {
+      const modal = node as HTMLElement
+      if (!modal || hostEl.contains(modal)) continue
+      if (!isElementVisiblyOpen(modal)) continue
+      const rect = modal.getBoundingClientRect?.()
+      if (rect && (rect.width <= 0 || rect.height <= 0 || !rectsIntersect(stageRect, rect))) {
+        continue
+      }
+      if (isModalOccludedByHost(modal, hostEl)) {
+        return true
+      }
+    }
+  } catch {}
+  return false
+}
+
+export interface PersonaLaunchTarget {
+  url: string
+  bridgeToken: string
+  externalUrl: string
+  externalBase: string
+  online: boolean
+  upstreamBase: string
+  launchNonce: number
+}
+
+export interface PersonaFrameSnapshot {
+  route: string
+  iframeRoute: string
+  observedRoute: string
+  nonce: number
+  target: PersonaLaunchTarget | null
+  telemetry: any
+  savedTabs: any[]
+  savedActiveTabId: string | null
+}
+
+export interface AttachedStageState {
+  mountToken: number
+  stageEl: HTMLDivElement | null
+  isNativeRoute: boolean
+  isAnalyticsRoute: boolean
+  dragging: boolean
+  settingsOpen: boolean
+  title: string
+  onOpenPreviewFile: ((rawPath: string, line: number | null, endLine: number | null, baseCwd: string) => void) | null
+}
+
+export interface CreatePersonaFrameHostDeps {
+  getInitialRoute: () => string
+  getActiveRoute: () => string
+  subscribeRoute: (fn: (nextPath: string, nextKey: string) => void) => () => void
+  notifyObservedRoute: (nextPath: string) => void
+  getInitialPrefs: () => { hidePersonaPixel: boolean; glassPreset: GlassPreset }
+}
+
+export interface PersonaFrameHost {
+  readonly isPersistentDomSupported: boolean
+  readonly iframeRef: { current: HTMLIFrameElement | null }
+  getSnapshot: () => PersonaFrameSnapshot
+  subscribe: (fn: (snap: PersonaFrameSnapshot) => void) => () => void
+  ensureLaunched: (requestedNonce?: number) => void
+  navigateIframe: (rawNextPath: string) => void
+  triggerFrameRebuild: (nextPath?: string) => void
+  notifyUpstreamConfigChanged: () => void
+  handleReload: () => void
+  handleIframeLoad: () => void
+  syncPrefs: (prefs: { hidePersonaPixel?: boolean; glassPreset?: GlassPreset }) => void
+  setTelemetry: (nextTelemetry: any) => void
+  savePreviewTabsSnapshot: (tabs: any[], activeTabId: string | null) => void
+  attachMount: () => number
+  updateStage: (state: AttachedStageState) => void
+  detachMount: (mountToken: number) => void
+  syncHostLayout: () => void
+  dispose: () => void
+}
+
+export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): PersonaFrameHost {
+  const isPersistentDomSupported = detectPersistentDomSupport()
+  const initialRoute = deps.getInitialRoute()
+  const initialIframeRoute = isNativeTabRoute(initialRoute) ? '/' : initialRoute
+  const initialPrefs = deps.getInitialPrefs()
+
+  let disposed = false
+  let route = initialRoute
+  let iframeRoute = initialIframeRoute
+  let observedRoute = initialRoute
+  let nonce = 0
+  let target: PersonaLaunchTarget | null = null
+  let telemetry: any = null
+  let savedTabs: any[] = []
+  let savedActiveTabId: string | null = null
+
+  const stateListeners = new Set<(snap: PersonaFrameSnapshot) => void>()
+
+  const iframeRef: { current: HTMLIFrameElement | null } = { current: null }
+  const bridgePortRef: { current: MessagePort | null } = { current: null }
+  const bridgeGenRef = { current: 0 }
+  const frameGenRef = { current: 0 }
+  const navSeqRef = { current: 0 }
+  const frameReadyRef = { current: false }
+  const confirmedIframePathRef = { current: '' }
+  const pendingNavPathRef = { current: '' }
+  const pendingConfirmPathRef = { current: '' }
+  const pendingConfirmSeqRef = { current: 0 }
+  const navConfirmTimerRef: { current: number | null } = { current: null }
+  const handshakeRetryTimerRef: { current: number | null } = { current: null }
+  const wakeProbeTimerRef: { current: number | null } = { current: null }
+  const wakeOfflineConfirmTimerRef: { current: number | null } = { current: null }
+  const launchPathRef = { current: initialIframeRoute }
+  const launchedNonceRef = { current: -1 }
+  const launchInFlightRef = { current: false }
+  const launchControllerRef: { current: AbortController | null } = { current: null }
+  const wakeControllerRef: { current: AbortController | null } = { current: null }
+  const lastWakeProbeAtRef = { current: 0 }
+  const lastAuthReconnectAtRef = { current: 0 }
+  const hidePersonaPixelRef = { current: Boolean(initialPrefs.hidePersonaPixel) }
+  const activeGlassPresetRef = { current: normalizeClientGlassPreset(initialPrefs.glassPreset) }
+
+  let hostEl: HTMLDivElement | null = null
+  let persistentIframeEl: HTMLIFrameElement | null = null
+  let mountedIframeNonce = -1
+  let mountedIframeUrl = ''
+  let lastValidWidth = DEFAULT_HOST_WIDTH
+  let lastValidHeight = DEFAULT_HOST_HEIGHT
+  let stageResizeObserver: ResizeObserver | null = null
+  let bodyModalObserver: MutationObserver | null = null
+  let modalSyncRafId: number | null = null
+  let observedStageEl: HTMLElement | null = null
+  let nextMountToken = 1
+  let activeStage: AttachedStageState | null = null
+
+  const getSnapshot = (): PersonaFrameSnapshot => ({
+    route,
+    iframeRoute,
+    observedRoute,
+    nonce,
+    target,
+    telemetry,
+    savedTabs,
+    savedActiveTabId,
+  })
+
+  const notifyState = () => {
+    if (disposed) return
+    const snap = getSnapshot()
+    for (const fn of stateListeners) {
+      try {
+        fn(snap)
+      } catch {}
+    }
+  }
+
+  const clearWakeProbeTimer = () => {
+    if (wakeProbeTimerRef.current !== null) {
+      window.clearTimeout(wakeProbeTimerRef.current)
+      wakeProbeTimerRef.current = null
+    }
+  }
+
+  const clearWakeOfflineConfirmTimer = () => {
+    if (wakeOfflineConfirmTimerRef.current !== null) {
+      window.clearTimeout(wakeOfflineConfirmTimerRef.current)
+      wakeOfflineConfirmTimerRef.current = null
+    }
+  }
+
+  const clearNavConfirmTimer = () => {
+    if (navConfirmTimerRef.current !== null) {
+      window.clearTimeout(navConfirmTimerRef.current)
+      navConfirmTimerRef.current = null
+    }
+  }
+
+  const clearHandshakeRetryTimer = () => {
+    if (handshakeRetryTimerRef.current !== null) {
+      window.clearTimeout(handshakeRetryTimerRef.current)
+      handshakeRetryTimerRef.current = null
+    }
+  }
+
+  const clearModalSyncRaf = () => {
+    if (modalSyncRafId !== null && typeof window !== 'undefined') {
+      if (typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(modalSyncRafId)
+      } else {
+        window.clearTimeout(modalSyncRafId)
+      }
+      modalSyncRafId = null
+    }
+  }
+
+  const closeBridgePort = () => {
+    if (bridgePortRef.current) {
+      try {
+        bridgePortRef.current.onmessage = null
+        bridgePortRef.current.close()
+      } catch {}
+      bridgePortRef.current = null
+    }
+  }
+
+  const disconnectStageObserver = () => {
+    if (stageResizeObserver) {
+      try {
+        stageResizeObserver.disconnect()
+      } catch {}
+      stageResizeObserver = null
+    }
+    if (bodyModalObserver) {
+      try {
+        bodyModalObserver.disconnect()
+      } catch {}
+      bodyModalObserver = null
+    }
+    clearModalSyncRaf()
+    observedStageEl = null
+  }
+
+  const ensureHostContainer = (): HTMLDivElement | null => {
+    if (!isPersistentDomSupported || disposed) return null
+    if (hostEl && document.body.contains(hostEl)) return hostEl
+    const el = document.createElement('div')
+    el.className = 'dsh-persona-persistent-host'
+    el.setAttribute('data-dsh-persona-host', '1')
+    el.style.position = 'fixed'
+    el.style.left = '-20000px'
+    el.style.top = '-20000px'
+    el.style.width = `${lastValidWidth}px`
+    el.style.height = `${lastValidHeight}px`
+    el.style.zIndex = '0'
+    el.style.borderRadius = '16px'
+    el.style.overflow = 'hidden'
+    el.style.boxSizing = 'border-box'
+    el.style.background = 'transparent'
+    el.style.visibility = 'hidden'
+    el.style.opacity = '0'
+    el.style.pointerEvents = 'none'
+    el.setAttribute('aria-hidden', 'true')
+    try {
+      ;(el as any).inert = true
+    } catch {}
+    document.body.appendChild(el)
+    hostEl = el
+    return el
+  }
+
+  const hideHostContainer = () => {
+    if (!hostEl) return
+    if (typeof document !== 'undefined' && persistentIframeEl && document.activeElement === persistentIframeEl) {
+      try {
+        persistentIframeEl.blur()
+      } catch {}
+    }
+    hostEl.style.position = 'fixed'
+    hostEl.style.left = '-20000px'
+    hostEl.style.top = '-20000px'
+    hostEl.style.width = `${lastValidWidth}px`
+    hostEl.style.height = `${lastValidHeight}px`
+    hostEl.style.visibility = 'hidden'
+    hostEl.style.opacity = '0'
+    hostEl.style.pointerEvents = 'none'
+    hostEl.setAttribute('aria-hidden', 'true')
+    try {
+      ;(hostEl as any).inert = true
+    } catch {}
+    if (persistentIframeEl) {
+      persistentIframeEl.setAttribute('data-dragging', 'false')
+      persistentIframeEl.style.pointerEvents = 'none'
+    }
+  }
+
+  const destroyPersistentIframeOnly = () => {
+    if (persistentIframeEl) {
+      try {
+        persistentIframeEl.onload = null
+        persistentIframeEl.removeAttribute('src')
+        persistentIframeEl.remove()
+      } catch {}
+      if (iframeRef.current === persistentIframeEl) {
+        iframeRef.current = null
+      }
+      persistentIframeEl = null
+    }
+    mountedIframeNonce = -1
+    mountedIframeUrl = ''
+    hideHostContainer()
+  }
+
+  const syncHostLayout = () => {
+    if (!isPersistentDomSupported || disposed || !hostEl) return
+    const st = activeStage
+    const stageEl = st?.stageEl || null
+    const canDisplay = Boolean(
+      st &&
+        stageEl &&
+        stageEl.isConnected !== false &&
+        !st.isNativeRoute &&
+        persistentIframeEl &&
+        target &&
+        target.online !== false &&
+        target.url &&
+        target.launchNonce === nonce &&
+        !isBlockedByModalOverlay(stageEl, hostEl),
+    )
+    if (!canDisplay || !stageEl || !st) {
+      hideHostContainer()
+      return
+    }
+    const rect = stageEl.getBoundingClientRect()
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      hideHostContainer()
+      return
+    }
+    lastValidWidth = rect.width
+    lastValidHeight = rect.height
+    const disablePointer = Boolean(st.dragging || st.settingsOpen)
+    hostEl.style.position = 'fixed'
+    hostEl.style.left = `${rect.left}px`
+    hostEl.style.top = `${rect.top}px`
+    hostEl.style.width = `${rect.width}px`
+    hostEl.style.height = `${rect.height}px`
+    hostEl.style.visibility = 'visible'
+    hostEl.style.opacity = '1'
+    hostEl.style.pointerEvents = disablePointer ? 'none' : 'auto'
+    hostEl.removeAttribute('aria-hidden')
+    try {
+      ;(hostEl as any).inert = false
+    } catch {}
+    if (persistentIframeEl) {
+      if (st.title && persistentIframeEl.title !== st.title) {
+        persistentIframeEl.title = st.title
+      }
+      persistentIframeEl.setAttribute('data-dragging', st.dragging ? 'true' : 'false')
+      persistentIframeEl.style.pointerEvents = disablePointer ? 'none' : 'auto'
+    }
+  }
+
+  const scheduleModalLayoutSync = () => {
+    if (disposed || modalSyncRafId !== null || typeof window === 'undefined') return
+    const schedule = typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame.bind(window)
+      : (cb: () => void) => window.setTimeout(cb, 16)
+    modalSyncRafId = schedule(() => {
+      modalSyncRafId = null
+      syncHostLayout()
+    })
+  }
+
+  const syncPersistentIframeDom = () => {
+    if (!isPersistentDomSupported || disposed) return
+    if (!target || target.online === false || !target.url || target.launchNonce !== nonce) {
+      destroyPersistentIframeOnly()
+      return
+    }
+    const container = ensureHostContainer()
+    if (!container) return
+    if (!persistentIframeEl || mountedIframeNonce !== nonce || mountedIframeUrl !== target.url) {
+      destroyPersistentIframeOnly()
+      const frame = document.createElement('iframe')
+      frame.className = 'dsh-persona-panel-frame'
+      frame.referrerPolicy = 'no-referrer'
+      frame.allow = 'clipboard-read; clipboard-write; fullscreen'
+      frame.title = activeStage?.title || 'Persona'
+      frame.setAttribute('data-frame-nonce', String(nonce))
+      frame.setAttribute('data-dragging', activeStage?.dragging ? 'true' : 'false')
+      frame.onload = () => {
+        handleIframeLoad()
+      }
+      persistentIframeEl = frame
+      mountedIframeNonce = nonce
+      mountedIframeUrl = target.url
+      iframeRef.current = frame
+      frame.src = target.url
+      container.appendChild(frame)
+    }
+    syncHostLayout()
+  }
+
+  const observeStageElement = (stageEl: HTMLDivElement | null) => {
+    if (!isPersistentDomSupported) return
+    if (observedStageEl === stageEl && (stageResizeObserver || bodyModalObserver)) return
+    disconnectStageObserver()
+    if (!stageEl) return
+    const RO = (typeof ResizeObserver === 'function' ? ResizeObserver : (window as any)?.ResizeObserver) as
+      | typeof ResizeObserver
+      | undefined
+    if (typeof RO === 'function') {
+      try {
+        const ro = new RO(() => {
+          syncHostLayout()
+        })
+        ro.observe(stageEl)
+        if (stageEl.parentElement) {
+          ro.observe(stageEl.parentElement)
+        }
+        if (document.body) {
+          ro.observe(document.body)
+        }
+        stageResizeObserver = ro
+      } catch {
+        if (stageResizeObserver) {
+          try {
+            stageResizeObserver.disconnect()
+          } catch {}
+          stageResizeObserver = null
+        }
+      }
+    }
+    const MO = (typeof MutationObserver === 'function' ? MutationObserver : (window as any)?.MutationObserver) as
+      | typeof MutationObserver
+      | undefined
+    if (typeof MO === 'function' && document.body) {
+      try {
+        const mo = new MO((records) => {
+          for (const rec of records) {
+            const targetNode = rec?.target as any
+            if (hostEl && targetNode && typeof hostEl.contains === 'function' && hostEl.contains(targetNode)) {
+              continue
+            }
+            scheduleModalLayoutSync()
+            break
+          }
+        })
+        mo.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['class', 'style', 'open', 'aria-modal', 'aria-hidden', 'hidden', 'role'],
+        })
+        bodyModalObserver = mo
+      } catch {
+        if (bodyModalObserver) {
+          try {
+            bodyModalObserver.disconnect()
+          } catch {}
+          bodyModalObserver = null
+        }
+      }
+    }
+    observedStageEl = stageEl
+  }
+
+  const postMessageToIframe = (payload: Record<string, unknown>): boolean => {
+    const trustedOrigin = resolveTrustedProxyOrigin(target?.url)
+    if (!trustedOrigin) return false
+    const bridgeToken = typeof target?.bridgeToken === 'string' ? target.bridgeToken : ''
+    const gen = bridgeGenRef.current
+    const enriched: Record<string, unknown> = {
+      ...payload,
+      ...(bridgeToken && payload.bridgeToken === undefined ? { bridgeToken } : {}),
+      ...(gen > 0 && payload.bridgeGen === undefined ? { bridgeGen: gen } : {}),
+    }
+    if (bridgePortRef.current) {
+      try {
+        bridgePortRef.current.postMessage(enriched)
+        return true
+      } catch {}
+    }
+    const frameWin = iframeRef.current?.contentWindow
+    if (!frameWin) return false
+    try {
+      frameWin.postMessage(enriched, trustedOrigin)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const syncIframePrefs = () => {
+    if (!frameReadyRef.current) return
+    postMessageToIframe({
+      type: 'dsh-persona-prefs',
+      hidePersonaPixel: hidePersonaPixelRef.current,
+      glassPreset: activeGlassPresetRef.current,
+    })
+  }
+
+  const buildExternalUrlForPath = (externalBase: string, nextPath: string) => {
+    if (!externalBase) return ''
+    const cleanBase = externalBase.replace(/\/+$/, '')
+    const suffix = !nextPath || nextPath === '/' ? '' : nextPath
+    return `${cleanBase}${suffix}`
+  }
+
+  const ensureLaunched = (requestedNonce = nonce) => {
+    if (disposed) return
+    if (launchedNonceRef.current === requestedNonce) return
+    launchedNonceRef.current = requestedNonce
+    launchInFlightRef.current = true
+    frameReadyRef.current = false
+    confirmedIframePathRef.current = ''
+
+    if (launchControllerRef.current) {
+      try {
+        launchControllerRef.current.abort()
+      } catch {}
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    launchControllerRef.current = controller
+    const currentNonce = requestedNonce
+    const initialPath = normalizeClientSafePath(launchPathRef.current) || '/'
+
+    const load = async () => {
+      try {
+        const res = await fetch(LAUNCH_PATH, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path: initialPath }),
+          signal: controller?.signal,
+        })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const data = await res.json()
+        const trustedProxyOrigin = resolveTrustedProxyOrigin(data?.url)
+        if (!disposed && currentNonce === nonce && typeof data?.url === 'string' && trustedProxyOrigin) {
+          launchInFlightRef.current = false
+          const extBase = data.upstreamBase || data.baseUrl || ''
+          target = {
+            url: data.url,
+            bridgeToken: typeof data.bridgeToken === 'string' ? data.bridgeToken : '',
+            externalUrl: data.externalUrl || data.url,
+            externalBase: extBase,
+            online: data.online !== false,
+            upstreamBase: extBase,
+            launchNonce: currentNonce,
+          }
+          syncPersistentIframeDom()
+          notifyState()
+          return
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return
+      }
+      if (!disposed && currentNonce === nonce) {
+        launchInFlightRef.current = false
+        target = {
+          url: '',
+          bridgeToken: '',
+          externalUrl: '',
+          externalBase: '',
+          online: false,
+          upstreamBase: '',
+          launchNonce: -1,
+        }
+        syncPersistentIframeDom()
+        notifyState()
+      }
+    }
+    void load()
+  }
+
+  const triggerFrameRebuild = (nextPath?: string) => {
+    if (disposed) return
+    const candidatePath = normalizeClientSafePath(nextPath)
+    const fallbackObs = normalizeClientSafePath(observedRoute)
+    const safePath = candidatePath && !isNativeTabRoute(candidatePath)
+      ? candidatePath
+      : (fallbackObs && !isNativeTabRoute(fallbackObs) ? fallbackObs : '/')
+    frameGenRef.current += 1
+    bridgeGenRef.current += 1
+    clearNavConfirmTimer()
+    clearHandshakeRetryTimer()
+    clearWakeProbeTimer()
+    clearWakeOfflineConfirmTimer()
+    closeBridgePort()
+    frameReadyRef.current = false
+    confirmedIframePathRef.current = ''
+    pendingNavPathRef.current = ''
+    pendingConfirmPathRef.current = ''
+    pendingConfirmSeqRef.current = 0
+    launchPathRef.current = safePath
+    if (target) {
+      target = { ...target, url: '', bridgeToken: '', launchNonce: -1 }
+    }
+    nonce += 1
+    destroyPersistentIframeOnly()
+    notifyState()
+    if (isPersistentDomSupported || activeStage !== null) {
+      ensureLaunched(nonce)
+    }
+  }
+
+  const armNavConfirmFallback = (nextPath: string, navSeq: number) => {
+    clearNavConfirmTimer()
+    pendingConfirmPathRef.current = nextPath
+    pendingConfirmSeqRef.current = navSeq
+    const expectedFrameGen = frameGenRef.current
+    navConfirmTimerRef.current = window.setTimeout(() => {
+      navConfirmTimerRef.current = null
+      if (disposed || frameGenRef.current !== expectedFrameGen) return
+      if (!isPersistentDomSupported && activeStage === null) return
+      if (isNativeTabRoute(route)) {
+        pendingConfirmPathRef.current = ''
+        pendingConfirmSeqRef.current = 0
+        return
+      }
+      if (pendingConfirmPathRef.current === nextPath && pendingConfirmSeqRef.current === navSeq) {
+        pendingConfirmPathRef.current = ''
+        pendingConfirmSeqRef.current = 0
+        triggerFrameRebuild(nextPath)
+      }
+    }, NAV_CONFIRM_TIMEOUT_MS)
+  }
+
+  const establishBridgeConnection = (): boolean => {
+    if (disposed) return false
+    const frameWin = iframeRef.current?.contentWindow
+    const origin = resolveTrustedProxyOrigin(target?.url)
+    if (!frameWin || !origin) return false
+    const bridgeToken = typeof target?.bridgeToken === 'string' ? target.bridgeToken.trim() : ''
+    const parentLocOrigin = typeof window !== 'undefined' && window.location ? String(window.location.origin || '') : ''
+    const isOpaqueParent = !parentLocOrigin || parentLocOrigin === 'null' || !/^https?:\/\//i.test(parentLocOrigin)
+    if (isOpaqueParent && !bridgeToken) return false
+    closeBridgePort()
+    const gen = ++bridgeGenRef.current
+    if (typeof MessageChannel === 'function') {
+      try {
+        const channel = new MessageChannel()
+        channel.port1.onmessage = (ev: MessageEvent) => {
+          if (disposed || bridgeGenRef.current !== gen || bridgePortRef.current !== channel.port1) return
+          const payload = ev?.data
+          if (!payload || typeof payload !== 'object') return
+          if (bridgeToken && payload.bridgeToken !== bridgeToken) return
+          if (payload.bridgeGen !== undefined && payload.bridgeGen !== gen) return
+          handleIframePayload(payload)
+        }
+        if (typeof channel.port1.start === 'function') {
+          channel.port1.start()
+        }
+        if (typeof (channel.port1 as any).unref === 'function') {
+          ;(channel.port1 as any).unref()
+        }
+        bridgePortRef.current = channel.port1
+        frameWin.postMessage(
+          {
+            type: 'dsh-persona-connect',
+            ...(bridgeToken ? { bridgeToken } : {}),
+            bridgeGen: gen,
+            hidePersonaPixel: hidePersonaPixelRef.current,
+            glassPreset: activeGlassPresetRef.current,
+          },
+          origin,
+          [channel.port2],
+        )
+        return true
+      } catch {
+        closeBridgePort()
+      }
+    }
+    return false
+  }
+
+  const navigateIframe = (rawNextPath: string) => {
+    if (disposed) return
+    const nextPath = normalizeClientSafePath(rawNextPath)
+    if (!nextPath || isNativeTabRoute(nextPath)) return
+    if (target?.externalBase) {
+      const nextExtUrl = buildExternalUrlForPath(target.externalBase, nextPath)
+      if (target.externalUrl !== nextExtUrl) {
+        target = { ...target, externalUrl: nextExtUrl }
+        notifyState()
+      }
+    }
+    // Before first launch has ever started, just store launchPathRef so the upcoming mount launches straight to nextPath
+    if (launchedNonceRef.current < 0) {
+      launchPathRef.current = nextPath
+      return
+    }
+    if (target && target.online === false) {
+      triggerFrameRebuild(nextPath)
+      return
+    }
+    const origin = resolveTrustedProxyOrigin(target?.url)
+    const frameWin = iframeRef.current?.contentWindow
+    if (target && target.online !== false && target.url && origin) {
+      if (
+        frameWin &&
+        frameReadyRef.current &&
+        !pendingConfirmPathRef.current &&
+        !pendingNavPathRef.current &&
+        confirmedIframePathRef.current &&
+        normalizeComparablePath(confirmedIframePathRef.current) === normalizeComparablePath(nextPath)
+      ) {
+        syncIframePrefs()
+        return
+      }
+      const seq = ++navSeqRef.current
+      confirmedIframePathRef.current = ''
+      if (frameWin && frameReadyRef.current) {
+        if (postMessageToIframe({ type: 'dsh-persona-navigate', path: nextPath, navSeq: seq })) {
+          pendingNavPathRef.current = ''
+          armNavConfirmFallback(nextPath, seq)
+          return
+        }
+        triggerFrameRebuild(nextPath)
+        return
+      }
+      pendingNavPathRef.current = nextPath
+      if (frameWin && !bridgePortRef.current) {
+        establishBridgeConnection()
+      }
+      armNavConfirmFallback(nextPath, seq)
+      return
+    }
+    const seq = ++navSeqRef.current
+    pendingNavPathRef.current = nextPath
+    launchPathRef.current = nextPath
+    armNavConfirmFallback(nextPath, seq)
+  }
+
+  const handleIframePayload = (msg: any) => {
+    if (disposed || !msg || typeof msg !== 'object') return
+    const isValidLine = (v: unknown) =>
+      v === null || v === undefined || (typeof v === 'number' && Number.isInteger(v) && v > 0)
+    const activeBridgeToken = typeof target?.bridgeToken === 'string' ? target.bridgeToken : ''
+    if (activeBridgeToken && typeof msg.bridgeToken === 'string' && msg.bridgeToken !== activeBridgeToken) return
+    if (msg.type === 'dsh-persona-auth-expired') {
+      const now = Date.now()
+      if (now - lastAuthReconnectAtRef.current >= 3000) {
+        lastAuthReconnectAtRef.current = now
+        triggerFrameRebuild()
+      }
+      return
+    }
+    if (msg.type === 'dsh-persona-pong') {
+      frameReadyRef.current = true
+      const pongPath = normalizeClientSafePath(msg.path) || normalizeClientSafePath(msg.pathname) || ''
+      if (pongPath) confirmedIframePathRef.current = pongPath
+      clearHandshakeRetryTimer()
+      clearWakeProbeTimer()
+      return
+    }
+    if (msg.type === 'dsh-persona-ready') {
+      frameReadyRef.current = true
+      clearHandshakeRetryTimer()
+      clearWakeProbeTimer()
+      postMessageToIframe({
+        type: 'dsh-persona-prefs',
+        hidePersonaPixel: hidePersonaPixelRef.current,
+        glassPreset: activeGlassPresetRef.current,
+      })
+      const readyPath = normalizeClientSafePath(msg.path) || normalizeClientSafePath(msg.pathname) || ''
+      if (readyPath) confirmedIframePathRef.current = readyPath
+      if (pendingNavPathRef.current) {
+        const queued = pendingNavPathRef.current
+        pendingNavPathRef.current = ''
+        if (readyPath && doesRouteConfirmTarget(readyPath, queued)) {
+          if (pendingConfirmPathRef.current && doesRouteConfirmTarget(readyPath, pendingConfirmPathRef.current)) {
+            pendingConfirmPathRef.current = ''
+            pendingConfirmSeqRef.current = 0
+            clearNavConfirmTimer()
+          }
+          return
+        }
+        confirmedIframePathRef.current = ''
+        const seq = ++navSeqRef.current
+        if (!postMessageToIframe({ type: 'dsh-persona-navigate', path: queued, navSeq: seq })) {
+          triggerFrameRebuild(queued)
+        } else {
+          armNavConfirmFallback(queued, seq)
+        }
+      } else if (readyPath && pendingConfirmPathRef.current && doesRouteConfirmTarget(readyPath, pendingConfirmPathRef.current)) {
+        pendingConfirmPathRef.current = ''
+        pendingConfirmSeqRef.current = 0
+        clearNavConfirmTimer()
+      }
+      return
+    }
+    if (msg.type === 'dsh-persona-route') {
+      const safePathname = normalizeClientSafePath(msg.pathname)
+      if (!safePathname) return
+      frameReadyRef.current = true
+      clearHandshakeRetryTimer()
+      clearWakeProbeTimer()
+      const fullPath = normalizeClientSafePath(msg.path) || safePathname
+      confirmedIframePathRef.current = fullPath
+      const expectedSeq = pendingConfirmSeqRef.current
+      const msgSeq = typeof msg.navSeq === 'number' && Number.isInteger(msg.navSeq) ? msg.navSeq : 0
+      const confirmedByApp = msg.navConfirmed === true
+      if (
+        pendingConfirmPathRef.current &&
+        confirmedByApp &&
+        (expectedSeq <= 0 || msgSeq === expectedSeq) &&
+        doesRouteConfirmTarget(fullPath, pendingConfirmPathRef.current)
+      ) {
+        pendingConfirmPathRef.current = ''
+        pendingConfirmSeqRef.current = 0
+        clearNavConfirmTimer()
+      }
+      iframeRoute = fullPath
+      const onNativeTab = isNativeTabRoute(route)
+      if (!onNativeTab) {
+        observedRoute = fullPath
+        route = fullPath
+      }
+      if (target?.externalBase) {
+        const nextExtUrl = buildExternalUrlForPath(target.externalBase, fullPath)
+        if (target.externalUrl !== nextExtUrl) {
+          target = { ...target, externalUrl: nextExtUrl }
+        }
+      }
+      notifyState()
+      // Never hijack persisted native tab routes (/__todos__, /__docs__, /__analytics__) or
+      // steal left-sidebar DSH session selection while PersonaPage is unmounted in the background.
+      if (!onNativeTab && (!isPersistentDomSupported || activeStage !== null)) {
+        deps.notifyObservedRoute(fullPath)
+      }
+      return
+    }
+    if (msg.type !== 'dsh-persona-preview') return
+    if (typeof msg.path !== 'string' || !msg.path.trim() || msg.path.length > 2048) return
+    if (!isValidLine(msg.line) || !isValidLine(msg.endLine)) return
+    if (msg.cwd !== undefined && (typeof msg.cwd !== 'string' || msg.cwd.length > 2048)) return
+    const previewCb = activeStage?.onOpenPreviewFile
+    if (typeof previewCb === 'function') {
+      previewCb(msg.path, msg.line ?? null, msg.endLine ?? null, typeof msg.cwd === 'string' ? msg.cwd : '')
+    }
+  }
+
+  const handleIframeLoad = () => {
+    if (disposed) return
+    const frameWin = iframeRef.current?.contentWindow
+    const origin = resolveTrustedProxyOrigin(target?.url)
+    if (frameWin && origin) {
+      establishBridgeConnection()
+      postMessageToIframe({
+        type: 'dsh-persona-prefs',
+        hidePersonaPixel: hidePersonaPixelRef.current,
+        glassPreset: activeGlassPresetRef.current,
+      })
+      const expectedGen = bridgeGenRef.current
+      clearHandshakeRetryTimer()
+      handshakeRetryTimerRef.current = window.setTimeout(() => {
+        handshakeRetryTimerRef.current = null
+        if (!disposed && bridgeGenRef.current === expectedGen && !frameReadyRef.current) {
+          establishBridgeConnection()
+        }
+      }, HANDSHAKE_RETRY_MS)
+    }
+    if (!pendingNavPathRef.current) return
+    if (frameWin && origin) {
+      const queued = pendingNavPathRef.current
+      pendingNavPathRef.current = ''
+      const seq = ++navSeqRef.current
+      if (!postMessageToIframe({ type: 'dsh-persona-navigate', path: queued, navSeq: seq })) {
+        triggerFrameRebuild(queued)
+      } else {
+        armNavConfirmFallback(queued, seq)
+      }
+    }
+  }
+
+  const probeAndReconnect = async (isOfflineConfirmRetry = false) => {
+    if (disposed) return
+    if (launchedNonceRef.current < 0 || launchInFlightRef.current) return
+    if (!isPersistentDomSupported && activeStage === null) return
+
+    const now = Date.now()
+    if (!isOfflineConfirmRetry) {
+      if (now - lastWakeProbeAtRef.current < WAKE_PROBE_DEBOUNCE_MS) return
+      lastWakeProbeAtRef.current = now
+    }
+
+    if (wakeControllerRef.current) {
+      try {
+        wakeControllerRef.current.abort()
+      } catch {}
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    wakeControllerRef.current = controller
+    clearWakeOfflineConfirmTimer()
+
+    const resumePath = observedRoute && !isNativeTabRoute(observedRoute)
+      ? observedRoute
+      : (iframeRoute || '/')
+
+    try {
+      const res = await fetch(LAUNCH_PATH, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller?.signal,
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const data = await res.json()
+      if (disposed || launchInFlightRef.current) return
+
+      if (data?.online === false) {
+        if (target && target.online !== false && target.url && !isOfflineConfirmRetry) {
+          // Confirm once after 1.5s so wake-from-sleep jitter never flashes a healthy online target to offline
+          wakeOfflineConfirmTimerRef.current = window.setTimeout(() => {
+            wakeOfflineConfirmTimerRef.current = null
+            if (!disposed && !launchInFlightRef.current) {
+              void probeAndReconnect(true)
+            }
+          }, WAKE_OFFLINE_CONFIRM_MS)
+          return
+        }
+        target = {
+          url: target?.url || '',
+          bridgeToken: target?.bridgeToken || '',
+          externalUrl: target?.externalUrl || '',
+          externalBase: target?.externalBase || data?.upstreamBase || data?.baseUrl || '',
+          online: false,
+          upstreamBase: data?.upstreamBase || data?.baseUrl || target?.upstreamBase || '',
+          launchNonce: target?.launchNonce ?? -1,
+        }
+        syncHostLayout()
+        notifyState()
+        return
+      }
+
+      const nextOrigin = resolveTrustedProxyOrigin(data?.proxyOrigin || data?.url)
+      const curTarget = target
+      const curOrigin = resolveTrustedProxyOrigin(curTarget?.url)
+
+      // Rebuild ONLY when previously offline, missing target/iframe, or proxyOrigin genuinely changed
+      if (
+        !curTarget ||
+        curTarget.online === false ||
+        !curTarget.url ||
+        !curOrigin ||
+        (nextOrigin && nextOrigin !== curOrigin)
+      ) {
+        triggerFrameRebuild(resumePath)
+        return
+      }
+
+      const frameWin = iframeRef.current?.contentWindow
+      if (!frameWin) {
+        triggerFrameRebuild(resumePath)
+        return
+      }
+
+      // Healthy iframe with unchanged proxyOrigin: if bridge is not ready yet, silently re-handshake without rebuilding!
+      if (!frameReadyRef.current || !bridgePortRef.current) {
+        establishBridgeConnection()
+        syncIframePrefs()
+        return
+      }
+
+      // Send non-destructive ping; if throttled / timed out, silently refresh MessageChannel bridge instead of rebuilding DOM
+      const expectedFrameGen = frameGenRef.current
+      clearWakeProbeTimer()
+      wakeProbeTimerRef.current = window.setTimeout(() => {
+        wakeProbeTimerRef.current = null
+        if (!disposed && frameGenRef.current === expectedFrameGen) {
+          frameReadyRef.current = false
+          establishBridgeConnection()
+        }
+      }, WAKE_PING_TIMEOUT_MS)
+
+      if (!postMessageToIframe({ type: 'dsh-persona-ping' })) {
+        clearWakeProbeTimer()
+        frameReadyRef.current = false
+        establishBridgeConnection()
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || disposed || launchInFlightRef.current) return
+      // Never flash an already-online loaded target into offline state on a transient wake probe failure
+      if (target && target.online !== false && target.url) {
+        return
+      }
+      if (!target) {
+        target = {
+          url: '',
+          bridgeToken: '',
+          externalUrl: '',
+          externalBase: '',
+          online: false,
+          upstreamBase: '',
+          launchNonce: -1,
+        }
+        notifyState()
+      }
+    }
+  }
+
+  const handleReload = () => {
+    let reloadPath = iframeRoute
+    const isNativeRoute = isNativeTabRoute(route)
+    if (
+      !isNativeRoute &&
+      observedRoute &&
+      observedRoute.startsWith('/') &&
+      !isNativeTabRoute(observedRoute) &&
+      observedRoute !== iframeRoute
+    ) {
+      reloadPath = observedRoute
+      route = observedRoute
+      iframeRoute = observedRoute
+      saveRoute(observedRoute)
+      notifyState()
+    }
+    triggerFrameRebuild(reloadPath)
+  }
+
+  const offRoute = deps.subscribeRoute((nextPath: string) => {
+    if (disposed) return
+    route = nextPath
+    if (!isNativeTabRoute(nextPath)) {
+      iframeRoute = nextPath
+      observedRoute = nextPath
+      notifyState()
+      navigateIframe(nextPath)
+    } else {
+      pendingConfirmPathRef.current = ''
+      pendingConfirmSeqRef.current = 0
+      clearNavConfirmTimer()
+      syncHostLayout()
+      notifyState()
+    }
+  })
+
+  const onWindowMessage = (ev: MessageEvent) => {
+    if (disposed) return
+    const frameWin = iframeRef.current?.contentWindow
+    if (!frameWin || ev.source !== frameWin) return
+    const expectedProxyOrigin = resolveTrustedProxyOrigin(target?.url)
+    if (!expectedProxyOrigin || ev.origin !== expectedProxyOrigin) return
+    const activeBridgeToken = typeof target?.bridgeToken === 'string' ? target.bridgeToken : ''
+    if (activeBridgeToken && (!ev?.data || ev.data.bridgeToken !== activeBridgeToken)) return
+    handleIframePayload(ev?.data)
+  }
+
+  const onWindowOnline = () => {
+    void probeAndReconnect(false)
+  }
+
+  const onDocumentVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      void probeAndReconnect(false)
+    }
+  }
+
+  const onViewportChange = () => {
+    syncHostLayout()
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('message', onWindowMessage)
+    window.addEventListener('online', onWindowOnline)
+    if (isPersistentDomSupported) {
+      window.addEventListener('resize', onViewportChange)
+      window.addEventListener('scroll', onViewportChange, true)
+    }
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onDocumentVisibility)
+  }
+
+  return {
+    isPersistentDomSupported,
+    iframeRef,
+    getSnapshot,
+    subscribe(fn) {
+      stateListeners.add(fn)
+      return () => {
+        stateListeners.delete(fn)
+      }
+    },
+    ensureLaunched,
+    navigateIframe,
+    triggerFrameRebuild,
+    notifyUpstreamConfigChanged() {
+      if (disposed || launchedNonceRef.current < 0) return
+      triggerFrameRebuild()
+    },
+    handleReload,
+    handleIframeLoad,
+    syncPrefs(prefs) {
+      let changed = false
+      if (typeof prefs.hidePersonaPixel === 'boolean' && hidePersonaPixelRef.current !== prefs.hidePersonaPixel) {
+        hidePersonaPixelRef.current = prefs.hidePersonaPixel
+        changed = true
+      }
+      if (prefs.glassPreset !== undefined) {
+        const nextGlass = normalizeClientGlassPreset(prefs.glassPreset)
+        if (activeGlassPresetRef.current !== nextGlass) {
+          activeGlassPresetRef.current = nextGlass
+          changed = true
+        }
+      }
+      if (changed) {
+        syncIframePrefs()
+      }
+    },
+    setTelemetry(nextTelemetry) {
+      telemetry = nextTelemetry
+    },
+    savePreviewTabsSnapshot(tabs, activeTabId) {
+      const cleanTabs = Array.isArray(tabs) ? tabs.filter((x) => x && !x.loading) : []
+      savedTabs = cleanTabs
+      savedActiveTabId = cleanTabs.some((x) => x.id === activeTabId)
+        ? activeTabId
+        : (cleanTabs.length > 0 ? cleanTabs[cleanTabs.length - 1].id : null)
+    },
+    attachMount() {
+      return nextMountToken++
+    },
+    updateStage(state) {
+      if (disposed) return
+      const wasDetached = activeStage === null
+      activeStage = state
+      if (wasDetached && !state.isNativeRoute && observedRoute && !isNativeTabRoute(observedRoute)) {
+        if (deps.getActiveRoute() !== observedRoute) {
+          deps.notifyObservedRoute(observedRoute)
+        }
+      }
+      if (isPersistentDomSupported) {
+        syncPersistentIframeDom()
+        observeStageElement(state.stageEl)
+        syncHostLayout()
+      }
+    },
+    detachMount(mountToken) {
+      if (activeStage && activeStage.mountToken !== mountToken) {
+        return
+      }
+      activeStage = null
+      if (isPersistentDomSupported) {
+        disconnectStageObserver()
+        hideHostContainer()
+      } else {
+        // In headless virtual-tree test environments without document.body, unmounting PersonaPage destroys the virtual iframe
+        clearWakeProbeTimer()
+        clearWakeOfflineConfirmTimer()
+        clearNavConfirmTimer()
+        clearHandshakeRetryTimer()
+        closeBridgePort()
+      }
+    },
+    syncHostLayout,
+    dispose() {
+      if (disposed) return
+      disposed = true
+      activeStage = null
+      offRoute()
+      clearWakeProbeTimer()
+      clearWakeOfflineConfirmTimer()
+      clearNavConfirmTimer()
+      clearHandshakeRetryTimer()
+      closeBridgePort()
+      disconnectStageObserver()
+      if (launchControllerRef.current) {
+        try {
+          launchControllerRef.current.abort()
+        } catch {}
+        launchControllerRef.current = null
+      }
+      if (wakeControllerRef.current) {
+        try {
+          wakeControllerRef.current.abort()
+        } catch {}
+        wakeControllerRef.current = null
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('message', onWindowMessage)
+        window.removeEventListener('online', onWindowOnline)
+        if (isPersistentDomSupported) {
+          window.removeEventListener('resize', onViewportChange)
+          window.removeEventListener('scroll', onViewportChange, true)
+        }
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onDocumentVisibility)
+      }
+      destroyPersistentIframeOnly()
+      if (hostEl) {
+        try {
+          hostEl.remove()
+        } catch {}
+        hostEl = null
+      }
+      stateListeners.clear()
+    },
+  }
+}

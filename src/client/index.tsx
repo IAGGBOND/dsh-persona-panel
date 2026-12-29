@@ -18,6 +18,7 @@ const plugin = {
     ctx.effect(() => ctx.locale.register(NS, dictionaries), 'dsh-persona-panel: locale')
 
     const runtime = createClientRuntime(ctx)
+    ctx.effect(() => () => runtime.dispose(), 'dsh-persona-panel: client runtime')
 
     function BoundPersonaPage(props?: any) {
       return <PersonaPage runtime={runtime} {...props} />
