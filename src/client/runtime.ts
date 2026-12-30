@@ -103,16 +103,31 @@ export interface ClientRuntime {
 
 export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
   const getT = () => ctx.locale.bind(NS)
+  const isDocHidden = () =>
+    typeof document !== 'undefined' && (document.hidden === true || document.visibilityState === 'hidden')
 
+  const DSH_REBUILD_DEBOUNCE_MS = 250
   let dshSessions: DshSessionRecord[] = []
   let dshArchivedIds = new Set<string>()
   let latestRawDshById: Record<string, any> = {}
   const dshListeners = new Set<(sessions: DshSessionRecord[]) => void>()
+  let dshRebuildTimer: number | null = null
+  let dshRebuildDirtyWhileHidden = false
+  let dshVisibilityBound = false
   const notifyDsh = () => {
     for (const fn of dshListeners) fn(dshSessions)
   }
 
+  const clearDshRebuildTimer = () => {
+    if (dshRebuildTimer !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+      window.clearTimeout(dshRebuildTimer)
+    }
+    dshRebuildTimer = null
+  }
+
   const rebuildDshSessions = () => {
+    clearDshRebuildTimer()
+    dshRebuildDirtyWhileHidden = false
     const next: DshSessionRecord[] = []
     for (const [id, raw] of Object.entries(latestRawDshById)) {
       if (!raw || typeof raw !== 'object') continue
@@ -149,6 +164,48 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     next.sort((a, b) => b.updatedAt - a.updatedAt)
     dshSessions = next
     notifyDsh()
+  }
+
+  const onDshVisibilityChange = () => {
+    if (isDocHidden()) {
+      if (dshRebuildTimer !== null) {
+        clearDshRebuildTimer()
+        dshRebuildDirtyWhileHidden = true
+      }
+      return
+    }
+    if (dshRebuildDirtyWhileHidden) {
+      dshRebuildDirtyWhileHidden = false
+      rebuildDshSessions()
+    }
+  }
+
+  const ensureDshVisibilityBound = () => {
+    if (dshVisibilityBound || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+    document.addEventListener('visibilitychange', onDshVisibilityChange)
+    dshVisibilityBound = true
+  }
+
+  const scheduleRebuildDshSessions = () => {
+    ensureDshVisibilityBound()
+    if (isDocHidden()) {
+      clearDshRebuildTimer()
+      dshRebuildDirtyWhileHidden = true
+      return
+    }
+    if (typeof window === 'undefined' || typeof window.setTimeout !== 'function') {
+      rebuildDshSessions()
+      return
+    }
+    clearDshRebuildTimer()
+    dshRebuildTimer = window.setTimeout(() => {
+      dshRebuildTimer = null
+      if (isDocHidden()) {
+        dshRebuildDirtyWhileHidden = true
+        return
+      }
+      rebuildDshSessions()
+    }, DSH_REBUILD_DEBOUNCE_MS)
   }
 
   let activeRoute = readSavedRoute()
@@ -224,29 +281,31 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     const workspaces = scoped.get('workspaces')
     const list = workspaces?.list
     if (!list || typeof list.getSnapshot !== 'function') return
-    const syncArchived = () => {
+    const syncArchived = (immediate = false) => {
       const snap = list.getSnapshot()
       const ids = Array.isArray(snap?.archivedSessionIds) ? snap.archivedSessionIds : []
       dshArchivedIds = new Set(ids)
-      rebuildDshSessions()
+      if (immediate) rebuildDshSessions()
+      else scheduleRebuildDshSessions()
     }
-    syncArchived()
+    syncArchived(true)
     if (typeof list.subscribe === 'function') {
-      scoped.effect(() => list.subscribe(syncArchived), 'dsh-persona-panel: dsh archived ids')
+      scoped.effect(() => list.subscribe(() => syncArchived(false)), 'dsh-persona-panel: dsh archived ids')
     }
   })
 
   ctx.inject(['sessions'], (scoped) => {
     const list = scoped.get('sessions')?.list
     if (!list || typeof list.getSnapshot !== 'function') return
-    const sync = () => {
+    const sync = (immediate = false) => {
       const snap = list.getSnapshot()
       latestRawDshById = snap?.byId && typeof snap.byId === 'object' ? snap.byId : {}
-      rebuildDshSessions()
+      if (immediate) rebuildDshSessions()
+      else scheduleRebuildDshSessions()
     }
-    sync()
+    sync(true)
     if (typeof list.subscribe === 'function') {
-      scoped.effect(() => list.subscribe(sync), 'dsh-persona-panel: dsh sessions')
+      scoped.effect(() => list.subscribe(() => sync(false)), 'dsh-persona-panel: dsh sessions')
     }
   })
 
@@ -280,11 +339,20 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
   const attentionListeners = new Set<(snap: AttentionSnapshot | null) => void>()
   let attentionReqSeq = 0
   let attentionAbort: AbortController | null = null
+  let attentionInFlight: Promise<AttentionSnapshot | null> | null = null
+  let attentionLastFetchAt = 0
+  let attentionPollTimer: number | null = null
+  let attentionEventsBound = false
+  let attentionRefCount = 0
+
   const notifyAttention = () => {
     for (const fn of attentionListeners) fn(attentionSnapshot)
   }
 
   const refreshAttention = async (opts: { fresh?: boolean } = {}) => {
+    if (!opts?.fresh && attentionInFlight) {
+      return attentionInFlight
+    }
     const seq = ++attentionReqSeq
     if (attentionAbort) {
       try {
@@ -293,22 +361,95 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     }
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
     attentionAbort = controller
-    try {
-      const url = opts?.fresh ? `${ATTENTION_PATH}?fresh=1` : ATTENTION_PATH
-      const res = await fetch(url, {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: controller?.signal,
-      })
-      if (!res.ok) return attentionSnapshot
-      const data = await res.json()
-      if (seq !== attentionReqSeq || !data || typeof data !== 'object') return attentionSnapshot
-      attentionSnapshot = data
-      notifyAttention()
-      return data
-    } catch {
-      return attentionSnapshot
+    let task: Promise<AttentionSnapshot | null> | null = null
+    task = (async (): Promise<AttentionSnapshot | null> => {
+      try {
+        const url = opts?.fresh ? `${ATTENTION_PATH}?fresh=1` : ATTENTION_PATH
+        const res = await fetch(url, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal: controller?.signal,
+        })
+        if (!res.ok) return attentionSnapshot
+        const data = await res.json()
+        if (seq !== attentionReqSeq || !data || typeof data !== 'object') return attentionSnapshot
+        attentionSnapshot = data
+        attentionLastFetchAt = Date.now()
+        notifyAttention()
+        if (data?.health?.online === true) {
+          frameHost.notifyHubOnline()
+        }
+        return data
+      } catch {
+        return attentionSnapshot
+      } finally {
+        if (attentionAbort === controller) {
+          attentionAbort = null
+        }
+        if (attentionInFlight === task) {
+          attentionInFlight = null
+        }
+      }
+    })()
+    attentionInFlight = task
+    return task
+  }
+
+  const stopAttentionPolling = () => {
+    if (attentionPollTimer !== null && typeof window !== 'undefined' && typeof window.clearInterval === 'function') {
+      window.clearInterval(attentionPollTimer)
     }
+    attentionPollTimer = null
+  }
+
+  const startAttentionPolling = () => {
+    if (attentionPollTimer !== null || attentionRefCount <= 0 || isDocHidden()) return
+    if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
+      attentionPollTimer = window.setInterval(() => {
+        if (isDocHidden()) {
+          stopAttentionPolling()
+          return
+        }
+        void refreshAttention()
+      }, 10_000)
+    }
+  }
+
+  const onAttentionVisibility = () => {
+    if (isDocHidden()) {
+      stopAttentionPolling()
+    } else if (attentionRefCount > 0) {
+      void refreshAttention()
+      startAttentionPolling()
+    }
+  }
+
+  const onAttentionOnline = () => {
+    if (attentionRefCount <= 0) return
+    void refreshAttention({ fresh: true })
+    if (!isDocHidden()) startAttentionPolling()
+  }
+
+  const bindAttentionSharedEvents = () => {
+    if (attentionEventsBound) return
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', onAttentionOnline)
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onAttentionVisibility)
+    }
+    attentionEventsBound = true
+  }
+
+  const unbindAttentionSharedEvents = () => {
+    if (!attentionEventsBound) return
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('online', onAttentionOnline)
+    }
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onAttentionVisibility)
+    }
+    attentionEventsBound = false
   }
 
   function useAttention(disabled = false): AttentionSnapshot | null {
@@ -317,47 +458,22 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
       if (disabled) return () => {}
       const onUpdate = (next: AttentionSnapshot | null) => setSnap(next)
       attentionListeners.add(onUpdate)
+      attentionRefCount += 1
       if (attentionSnapshot) setSnap(attentionSnapshot)
-      let timer: number | null = null
-      const startPolling = () => {
-        if (timer !== null) return
-        timer = window.setInterval(() => {
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-          void refreshAttention()
-        }, 10_000)
-      }
-      const stopPolling = () => {
-        if (timer !== null) {
-          window.clearInterval(timer)
-          timer = null
+      if (attentionRefCount === 1) {
+        bindAttentionSharedEvents()
+        if (!isDocHidden()) {
+          const isStale = !attentionSnapshot || (Date.now() - attentionLastFetchAt >= 2_000)
+          if (isStale) void refreshAttention()
+          startAttentionPolling()
         }
-      }
-      const onVisibility = () => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-          stopPolling()
-        } else {
-          void refreshAttention()
-          startPolling()
-        }
-      }
-      const onOnline = () => {
-        void refreshAttention({ fresh: true })
-        startPolling()
-      }
-      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
-        void refreshAttention()
-        startPolling()
-      }
-      window.addEventListener('online', onOnline)
-      if (typeof document !== 'undefined') {
-        document.addEventListener('visibilitychange', onVisibility)
       }
       return () => {
         attentionListeners.delete(onUpdate)
-        stopPolling()
-        window.removeEventListener('online', onOnline)
-        if (typeof document !== 'undefined') {
-          document.removeEventListener('visibilitychange', onVisibility)
+        attentionRefCount = Math.max(0, attentionRefCount - 1)
+        if (attentionRefCount === 0) {
+          stopAttentionPolling()
+          unbindAttentionSharedEvents()
         }
       }
     }, [disabled])
@@ -390,6 +506,10 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     frameHost.syncPrefs({
       hidePersonaPixel: Boolean(latestSettingsState.settings?.hidePersonaPixel),
       glassPreset: normalizeClientGlassPreset(previewGlassPreset || latestSettingsState.settings?.glassPreset),
+      idleHibernateMinutes:
+        typeof latestSettingsState.settings?.iframeIdleHibernateMinutes === 'number'
+          ? latestSettingsState.settings.iframeIdleHibernateMinutes
+          : DEFAULT_CLIENT_SETTINGS.iframeIdleHibernateMinutes,
     })
   }
 
@@ -641,13 +761,26 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
       }
     },
     notifyObservedRoute,
+    isPersonaGenerating: () => Boolean(attentionSnapshot?.mainWorking),
     getInitialPrefs: () => ({
       hidePersonaPixel: Boolean(latestSettingsState.settings?.hidePersonaPixel),
       glassPreset: normalizeClientGlassPreset(previewGlassPreset || latestSettingsState.settings?.glassPreset),
+      idleHibernateMinutes:
+        typeof latestSettingsState.settings?.iframeIdleHibernateMinutes === 'number'
+          ? latestSettingsState.settings.iframeIdleHibernateMinutes
+          : DEFAULT_CLIENT_SETTINGS.iframeIdleHibernateMinutes,
     }),
   })
 
   const dispose = () => {
+    clearDshRebuildTimer()
+    if (dshVisibilityBound && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onDshVisibilityChange)
+      dshVisibilityBound = false
+    }
+    stopAttentionPolling()
+    unbindAttentionSharedEvents()
+    attentionRefCount = 0
     if (attentionAbort) {
       try {
         attentionAbort.abort()

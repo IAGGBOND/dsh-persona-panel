@@ -9,6 +9,7 @@ import {
   getQuotaTone,
   groupAntigravityWindows,
 } from '../utils'
+import { useSharedRelativeClock } from './RelativeTime'
 import {
   QuotaProviderIcon,
   QuotaRefreshIcon,
@@ -32,7 +33,7 @@ export interface HomeQuotasCardProps {
   effectiveQuotas: any
   quotasLoading: boolean
   refreshingProviders: Record<string, boolean>
-  nowTick: number
+  nowTick?: number
   quotaManageOpen: boolean
   setQuotaManageOpen: ReactNS.Dispatch<ReactNS.SetStateAction<boolean>>
   quotaAddFormOpen: boolean
@@ -95,6 +96,8 @@ export function HomeQuotasCard({
   onMutateQuotaProviders,
   onSubmitCustomQuota,
 }: HomeQuotasCardProps) {
+  const sharedClockNow = useSharedRelativeClock(isPreview || typeof nowTick === 'number')
+  const effectiveNow = typeof nowTick === 'number' ? nowTick : sharedClockNow
   const initialLoading = !effectiveQuotas && quotasLoading
   const anyProviderRefreshing = Object.keys(refreshingProviders).length > 0
   const builtinMeta: Record<string, { id: string; label: string; accentColor: string; builtin: boolean; kind: string }> = {
@@ -147,7 +150,7 @@ export function HomeQuotasCard({
     const pct = Math.max(0, Math.min(100, Number.isFinite(Number(remainingPercent)) ? Number(remainingPercent) : 0))
     const tone = getQuotaTone(pct)
     const exhausted = tone === 'exhausted'
-    const resetDetail = formatQuotaResetDetail(resetsAt, t, { now: nowTick, exhausted })
+    const resetDetail = formatQuotaResetDetail(resetsAt, t, { now: effectiveNow, exhausted })
     const barWidth = exhausted ? 0 : (tone === 'low' ? Math.max(4, pct) : pct)
     return h(
       'div',

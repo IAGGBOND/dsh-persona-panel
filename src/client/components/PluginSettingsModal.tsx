@@ -5,6 +5,7 @@ import {
   ARCHIVE_PATH,
   BUILTIN_ENGINE_META,
   DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES,
   DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   GLASS_PRESET_OPTIONS,
   QUOTAS_REFRESH_INTERVAL_MS,
@@ -135,6 +136,10 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
     autoLanding: current.autoLanding !== false,
     autoHidePersonaSectionsWhenOffline: current.autoHidePersonaSectionsWhenOffline !== false,
     hidePersonaPixel: Boolean(current.hidePersonaPixel),
+    iframeIdleHibernateMinutes:
+      typeof current.iframeIdleHibernateMinutes === 'number' && Number.isFinite(current.iframeIdleHibernateMinutes)
+        ? current.iframeIdleHibernateMinutes
+        : DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES,
     quotasRefreshSec: Math.round((current.quotasRefreshIntervalMs || QUOTAS_REFRESH_INTERVAL_MS) / 1000),
     staleSessionArchiveDays: Number(current.staleSessionArchiveDays) || DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
     glassPreset: normalizeClientGlassPreset(current.glassPreset),
@@ -196,6 +201,10 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
       autoLanding: current.autoLanding !== false,
       autoHidePersonaSectionsWhenOffline: current.autoHidePersonaSectionsWhenOffline !== false,
       hidePersonaPixel: Boolean(current.hidePersonaPixel),
+      iframeIdleHibernateMinutes:
+        typeof current.iframeIdleHibernateMinutes === 'number' && Number.isFinite(current.iframeIdleHibernateMinutes)
+          ? current.iframeIdleHibernateMinutes
+          : DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES,
       quotasRefreshSec: Math.round((current.quotasRefreshIntervalMs || QUOTAS_REFRESH_INTERVAL_MS) / 1000),
       staleSessionArchiveDays: Number(current.staleSessionArchiveDays) || DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
       glassPreset: normalizeClientGlassPreset(current.glassPreset),
@@ -287,6 +296,11 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
       setStatusMsg(t('settings.staleArchiveInvalid'))
       return
     }
+    const idleHibernateMins = Number(draft.iframeIdleHibernateMinutes)
+    if (!Number.isInteger(idleHibernateMins) || idleHibernateMins < 0 || idleHibernateMins > 240) {
+      setStatusMsg(t('settings.idleHibernateInvalid'))
+      return
+    }
     const saveOwnerId = previewOwnerRef.current
     setSaving(true)
     setStatusMsg('')
@@ -301,6 +315,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
       autoLanding: Boolean(draft.autoLanding),
       autoHidePersonaSectionsWhenOffline: Boolean(draft.autoHidePersonaSectionsWhenOffline),
       hidePersonaPixel: Boolean(draft.hidePersonaPixel),
+      iframeIdleHibernateMinutes: idleHibernateMins,
       quotasRefreshIntervalMs: intervalMs,
       staleSessionArchiveDays: staleDays,
       glassPreset: draft.glassPreset,
@@ -541,6 +556,23 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
                 ),
               ),
             ),
+          ),
+          h(
+            'label',
+            { className: 'dsh-settings-row', title: t('settings.idleHibernateHint') },
+            h('span', null, t('settings.idleHibernateMinutes'), ' ', envBadge('iframeIdleHibernateMinutes')),
+            h('input', {
+              type: 'number',
+              min: 0,
+              max: 240,
+              step: 1,
+              className: 'dsh-settings-input',
+              'data-setting': 'iframeIdleHibernateMinutes',
+              style: { width: '90px' },
+              value: draft.iframeIdleHibernateMinutes,
+              disabled: lockedSet.has('iframeIdleHibernateMinutes'),
+              onChange: (e) => setDraft((p) => ({ ...p, iframeIdleHibernateMinutes: Number(e.target.value) })),
+            }),
           ),
           h(
             'label',

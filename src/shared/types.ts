@@ -1,4 +1,4 @@
-export type GlassPreset = 'smoky' | 'clear' | 'solid' | 'midnight' | 'obsidian'
+export type GlassPreset = 'smoky' | 'clear' | 'solid' | 'midnight' | 'obsidian' | 'flat'
 
 export type HomeSectionId = 'needsYou' | 'quotas' | 'todos' | 'tasks' | 'docs' | 'deliveries' | 'analytics'
 
@@ -55,6 +55,7 @@ export interface PluginSettings {
   autoLanding: boolean
   autoHidePersonaSectionsWhenOffline: boolean
   hidePersonaPixel: boolean
+  iframeIdleHibernateMinutes: number
   quotasRefreshIntervalMs: number
   staleSessionArchiveDays: number
   homeSections: HomeSectionConfig[]

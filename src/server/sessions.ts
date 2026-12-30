@@ -7,6 +7,8 @@ import type {
 } from '../shared/types'
 import {
   DEFAULT_MACHINE_ID,
+  DEFAULT_RAW_SESSIONS_CACHE_TTL_MS,
+  MAX_PARSE_CACHE_ENTRIES,
   classifySource,
   folderName,
 } from './constants'
@@ -118,12 +120,59 @@ export function filterStaleSessions<T extends RawPersonaSession | ExternalSessio
 export interface FetchRawSessionsOptions extends LogOptions {
   config?: PersonaConfig
   fetchImpl?: typeof fetch
+  timeoutMs?: number
+  cacheTtlMs?: number
+  bypassCache?: boolean
+  now?: number
 }
 
 export interface FetchRawSessionsResult {
   rawList: RawPersonaSession[]
   authenticated: boolean
+  latencyMs?: number
   error?: string
+}
+
+interface RawSessionsCacheEntry {
+  fetchedAt: number
+  result: FetchRawSessionsResult
+}
+
+interface RawSessionsCacheBucket {
+  entries: Map<string, RawSessionsCacheEntry>
+  inFlight: Map<string, Promise<FetchRawSessionsResult>>
+}
+
+let rawSessionsBuckets = new WeakMap<Function, RawSessionsCacheBucket>()
+
+function getRawSessionsBucket(fetchImpl: typeof fetch): RawSessionsCacheBucket {
+  let bucket = rawSessionsBuckets.get(fetchImpl)
+  if (!bucket) {
+    bucket = {
+      entries: new Map(),
+      inFlight: new Map(),
+    }
+    rawSessionsBuckets.set(fetchImpl, bucket)
+  }
+  return bucket
+}
+
+function setBoundedRawSessionsEntry(
+  entries: Map<string, RawSessionsCacheEntry>,
+  key: string,
+  value: RawSessionsCacheEntry,
+): void {
+  if (entries.has(key)) {
+    entries.delete(key)
+  } else if (entries.size >= MAX_PARSE_CACHE_ENTRIES) {
+    const oldest = entries.keys().next().value
+    if (oldest !== undefined) entries.delete(oldest)
+  }
+  entries.set(key, value)
+}
+
+export function clearRawSessionsCache(): void {
+  rawSessionsBuckets = new WeakMap<Function, RawSessionsCacheBucket>()
 }
 
 export interface SessionTrackerLike {
@@ -152,30 +201,70 @@ export async function fetchRawPersonaSessions(
   if (cfg.remoteBlocked) return { rawList: [], authenticated: false, error: 'remote-upstream-blocked' }
   if (cfg.token === null) return { rawList: [], authenticated: false }
   const fetchImpl = options.fetchImpl || fetch
-  try {
-    const response = await fetchImpl(`${cfg.baseUrl}/api/v1/sessions`, {
-      headers: { ...personaHeaders, authorization: `Bearer ${cfg.token}`, accept: 'application/json' },
-      signal: AbortSignal.timeout(4_000),
-    })
-    if (!response.ok) {
-      logWarn('sessions.fetch', 'Upstream /api/v1/sessions returned non-OK status', {
-        route: '/api/v1/sessions',
-        status: response.status,
-      }, options)
-      return { rawList: [], authenticated: true, error: `http-${response.status}` }
+  const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
+  const cacheTtlMs = typeof options.cacheTtlMs === 'number' && options.cacheTtlMs >= 0
+    ? options.cacheTtlMs
+    : DEFAULT_RAW_SESSIONS_CACHE_TTL_MS
+  const bypassCache = options.bypassCache === true
+  const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : 4_000
+  const bucket = getRawSessionsBucket(fetchImpl)
+  const cacheKey = `${cfg.baseUrl}\0${cfg.token}`
+
+  if (!bypassCache && cacheTtlMs > 0) {
+    const cached = bucket.entries.get(cacheKey)
+    if (cached && now - cached.fetchedAt < cacheTtlMs) {
+      return cached.result
     }
-    const data = await response.json() as { sessions?: unknown }
-    const rawList = Array.isArray(data?.sessions) ? (data.sessions as RawPersonaSession[]) : []
-    return { rawList, authenticated: true }
-  } catch (err) {
-    const code = extractErrorCode(err)
-    logWarn('sessions.fetch', 'Failed to fetch Persona sessions', {
-      route: '/api/v1/sessions',
-      code,
-    }, options)
-    const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
-    return { rawList: [], authenticated: true, error: errName === 'TimeoutError' ? 'timeout' : 'offline' }
+    const existingInFlight = bucket.inFlight.get(cacheKey)
+    if (existingInFlight) {
+      return existingInFlight
+    }
   }
+
+  const startedAt = Date.now()
+  let run: Promise<FetchRawSessionsResult> | null = null
+  run = (async (): Promise<FetchRawSessionsResult> => {
+    try {
+      const response = await fetchImpl(`${cfg.baseUrl}/api/v1/sessions`, {
+        headers: { ...personaHeaders, authorization: `Bearer ${cfg.token}`, accept: 'application/json' },
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      const latencyMs = Math.max(0, Date.now() - startedAt)
+      if (!response.ok) {
+        logWarn('sessions.fetch', 'Upstream /api/v1/sessions returned non-OK status', {
+          route: '/api/v1/sessions',
+          status: response.status,
+        }, options)
+        return { rawList: [], authenticated: true, latencyMs, error: `http-${response.status}` }
+      }
+      const data = await response.json() as { sessions?: unknown }
+      const rawList = Array.isArray(data?.sessions) ? (data.sessions as RawPersonaSession[]) : []
+      const result: FetchRawSessionsResult = { rawList, authenticated: true, latencyMs }
+      if (cacheTtlMs > 0) {
+        const storedAt = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
+        setBoundedRawSessionsEntry(bucket.entries, cacheKey, { fetchedAt: storedAt, result })
+      }
+      return result
+    } catch (err) {
+      const latencyMs = Math.max(0, Date.now() - startedAt)
+      const code = extractErrorCode(err)
+      logWarn('sessions.fetch', 'Failed to fetch Persona sessions', {
+        route: '/api/v1/sessions',
+        code,
+      }, options)
+      const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
+      return { rawList: [], authenticated: true, latencyMs, error: errName === 'TimeoutError' ? 'timeout' : 'offline' }
+    } finally {
+      if (bucket.inFlight.get(cacheKey) === run) {
+        bucket.inFlight.delete(cacheKey)
+      }
+    }
+  })()
+
+  if (!bypassCache && cacheTtlMs > 0) {
+    bucket.inFlight.set(cacheKey, run)
+  }
+  return run
 }
 
 export function normalizeExternalItem(
@@ -462,6 +551,7 @@ export async function togglePersonaArchive(
       }, options)
       return { ok: false, status: res.status, error: `Persona 返回 HTTP ${res.status}` }
     }
+    clearRawSessionsCache()
     return { ok: true, status: 200 }
   } catch (err) {
     logWarn('sessions.archive', 'Archive toggle request failed', {

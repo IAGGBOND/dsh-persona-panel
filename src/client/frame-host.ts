@@ -1,8 +1,10 @@
 import type { GlassPreset } from '../shared/types'
 import {
   ANALYTICS_ROUTE,
+  DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES,
   DOCS_ROUTE,
   LAUNCH_PATH,
+  MAX_PREVIEW_TABS,
   TODOS_ROUTE,
 } from './constants'
 import {
@@ -18,9 +20,70 @@ const HANDSHAKE_RETRY_MS = 180
 const WAKE_PROBE_DEBOUNCE_MS = 2000
 const WAKE_PING_TIMEOUT_MS = 2500
 const WAKE_OFFLINE_CONFIRM_MS = 1500
+const LAUNCH_RETRY_DELAYS_MS = [1_000, 3_000] as const
+const HUB_ONLINE_RECOVER_COOLDOWN_MS = 5_000
 const DEFAULT_HOST_WIDTH = 960
 const DEFAULT_HOST_HEIGHT = 640
+const IDLE_DEFER_RECHECK_MS = 60_000
 const MODAL_OVERLAY_SELECTOR = '.dsh-settings-backdrop, .dsh-confirm-backdrop, [aria-modal="true"], [role="alertdialog"], [role="dialog"]'
+
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && (document.hidden === true || document.visibilityState === 'hidden')
+}
+
+function unloadTabContent(tab: any): any {
+  if (!tab || typeof tab !== 'object') return tab
+  if (typeof tab.content !== 'string') return tab
+  const clone = { ...tab, contentUnloaded: true }
+  delete clone.content
+  return clone
+}
+
+export function trimPreviewTabsLru(
+  tabs: any[],
+  activeTabId: string | null,
+  options: { maxTabs?: number; unloadInactive?: boolean; unloadAll?: boolean } = {},
+): { tabs: any[]; activeTabId: string | null } {
+  const maxTabs = typeof options.maxTabs === 'number' && options.maxTabs > 0 ? Math.floor(options.maxTabs) : MAX_PREVIEW_TABS
+  const list = Array.isArray(tabs) ? tabs.filter((x) => x && typeof x === 'object') : []
+  let resolvedActiveId = list.some((x) => x.id === activeTabId)
+    ? activeTabId
+    : (list.length > 0 ? list[list.length - 1].id : null)
+
+  let kept = list
+  if (kept.length > maxTabs) {
+    const ranked = kept.map((tab, idx) => ({
+      id: tab.id,
+      idx,
+      isActive: tab.id === resolvedActiveId,
+      ts: typeof tab.lastAccessedAt === 'number' && Number.isFinite(tab.lastAccessedAt) ? tab.lastAccessedAt : idx,
+    }))
+    ranked.sort((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? 1 : -1
+      if (a.ts !== b.ts) return a.ts - b.ts
+      return a.idx - b.idx
+    })
+    const evictIds = new Set<string>()
+    const toEvict = kept.length - maxTabs
+    for (let i = 0; i < ranked.length && evictIds.size < toEvict; i++) {
+      if (!ranked[i].isActive) {
+        evictIds.add(ranked[i].id)
+      }
+    }
+    kept = kept.filter((tab) => !evictIds.has(tab.id))
+    if (resolvedActiveId && !kept.some((x) => x.id === resolvedActiveId)) {
+      resolvedActiveId = kept.length > 0 ? kept[kept.length - 1].id : null
+    }
+  }
+
+  if (options.unloadAll) {
+    kept = kept.map((tab) => unloadTabContent(tab))
+  } else if (options.unloadInactive) {
+    kept = kept.map((tab) => (tab.id === resolvedActiveId ? tab : unloadTabContent(tab)))
+  }
+
+  return { tabs: kept, activeTabId: resolvedActiveId }
+}
 
 export function isNativeTabRoute(path: string): boolean {
   const pathname = getRoutePathname(path)
@@ -190,6 +253,8 @@ export interface PersonaLaunchTarget {
   online: boolean
   upstreamBase: string
   launchNonce: number
+  error?: string
+  errorStatus?: number | null
 }
 
 export interface PersonaFrameSnapshot {
@@ -201,6 +266,9 @@ export interface PersonaFrameSnapshot {
   telemetry: any
   savedTabs: any[]
   savedActiveTabId: string | null
+  hibernated: boolean
+  hibernatedReason: 'idle' | 'manual' | null
+  hibernatedAt: number | null
 }
 
 export interface AttachedStageState {
@@ -219,7 +287,12 @@ export interface CreatePersonaFrameHostDeps {
   getActiveRoute: () => string
   subscribeRoute: (fn: (nextPath: string, nextKey: string) => void) => () => void
   notifyObservedRoute: (nextPath: string) => void
-  getInitialPrefs: () => { hidePersonaPixel: boolean; glassPreset: GlassPreset }
+  isPersonaGenerating?: () => boolean
+  getInitialPrefs: () => {
+    hidePersonaPixel: boolean
+    glassPreset: GlassPreset
+    idleHibernateMinutes?: number
+  }
 }
 
 export interface PersonaFrameHost {
@@ -230,12 +303,15 @@ export interface PersonaFrameHost {
   ensureLaunched: (requestedNonce?: number) => void
   navigateIframe: (rawNextPath: string) => void
   triggerFrameRebuild: (nextPath?: string) => void
+  hibernate: (reason?: 'idle' | 'manual') => void
+  wake: (nextPath?: string) => void
+  notifyHubOnline: () => void
   notifyUpstreamConfigChanged: () => void
   handleReload: () => void
   handleIframeLoad: () => void
-  syncPrefs: (prefs: { hidePersonaPixel?: boolean; glassPreset?: GlassPreset }) => void
+  syncPrefs: (prefs: { hidePersonaPixel?: boolean; glassPreset?: GlassPreset; idleHibernateMinutes?: number }) => void
   setTelemetry: (nextTelemetry: any) => void
-  savePreviewTabsSnapshot: (tabs: any[], activeTabId: string | null) => void
+  savePreviewTabsSnapshot: (tabs: any[], activeTabId: string | null, opts?: { unloadAll?: boolean }) => void
   attachMount: () => number
   updateStage: (state: AttachedStageState) => void
   detachMount: (mountToken: number) => void
@@ -258,6 +334,9 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
   let telemetry: any = null
   let savedTabs: any[] = []
   let savedActiveTabId: string | null = null
+  let hibernated = false
+  let hibernatedReason: 'idle' | 'manual' | null = null
+  let hibernatedAt: number | null = null
 
   const stateListeners = new Set<(snap: PersonaFrameSnapshot) => void>()
 
@@ -282,8 +361,18 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
   const wakeControllerRef: { current: AbortController | null } = { current: null }
   const lastWakeProbeAtRef = { current: 0 }
   const lastAuthReconnectAtRef = { current: 0 }
+  const lastHubOnlineRecoverAtRef = { current: 0 }
+  const launchRetryTimerRef: { current: number | null } = { current: null }
   const hidePersonaPixelRef = { current: Boolean(initialPrefs.hidePersonaPixel) }
   const activeGlassPresetRef = { current: normalizeClientGlassPreset(initialPrefs.glassPreset) }
+  const idleHibernateMinutesRef = {
+    current:
+      typeof initialPrefs.idleHibernateMinutes === 'number' && Number.isFinite(initialPrefs.idleHibernateMinutes)
+        ? Math.max(0, Math.min(240, Math.floor(initialPrefs.idleHibernateMinutes)))
+        : DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES,
+  }
+  const hasUnsentDraftRef = { current: false }
+  const idleHibernateTimerRef: { current: number | null } = { current: null }
 
   let hostEl: HTMLDivElement | null = null
   let persistentIframeEl: HTMLIFrameElement | null = null
@@ -295,6 +384,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
   let bodyModalObserver: MutationObserver | null = null
   let modalSyncRafId: number | null = null
   let observedStageEl: HTMLElement | null = null
+  let viewportListenersBound = false
   let nextMountToken = 1
   let activeStage: AttachedStageState | null = null
 
@@ -307,6 +397,9 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     telemetry,
     savedTabs,
     savedActiveTabId,
+    hibernated,
+    hibernatedReason,
+    hibernatedAt,
   })
 
   const notifyState = () => {
@@ -344,6 +437,20 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     if (handshakeRetryTimerRef.current !== null) {
       window.clearTimeout(handshakeRetryTimerRef.current)
       handshakeRetryTimerRef.current = null
+    }
+  }
+
+  const clearIdleHibernateTimer = () => {
+    if (idleHibernateTimerRef.current !== null) {
+      window.clearTimeout(idleHibernateTimerRef.current)
+      idleHibernateTimerRef.current = null
+    }
+  }
+
+  const clearLaunchRetryTimer = () => {
+    if (launchRetryTimerRef.current !== null) {
+      window.clearTimeout(launchRetryTimerRef.current)
+      launchRetryTimerRef.current = null
     }
   }
 
@@ -442,6 +549,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     if (persistentIframeEl) {
       try {
         persistentIframeEl.onload = null
+        persistentIframeEl.src = 'about:blank'
         persistentIframeEl.removeAttribute('src')
         persistentIframeEl.remove()
       } catch {}
@@ -545,11 +653,14 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     syncHostLayout()
   }
 
-  const observeStageElement = (stageEl: HTMLDivElement | null) => {
+  const observeStageElement = (stageEl: HTMLDivElement | null, enabled = true) => {
     if (!isPersistentDomSupported) return
+    if (!enabled || !stageEl || hibernated || isDocumentHidden()) {
+      disconnectStageObserver()
+      return
+    }
     if (observedStageEl === stageEl && (stageResizeObserver || bodyModalObserver)) return
     disconnectStageObserver()
-    if (!stageEl) return
     const RO = (typeof ResizeObserver === 'function' ? ResizeObserver : (window as any)?.ResizeObserver) as
       | typeof ResizeObserver
       | undefined
@@ -592,9 +703,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
         })
         mo.observe(document.body, {
           childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['class', 'style', 'open', 'aria-modal', 'aria-hidden', 'hidden', 'role'],
+          subtree: false,
         })
         bodyModalObserver = mo
       } catch {
@@ -651,13 +760,18 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     return `${cleanBase}${suffix}`
   }
 
-  const ensureLaunched = (requestedNonce = nonce) => {
-    if (disposed) return
-    if (launchedNonceRef.current === requestedNonce) return
+  const isNonRetryableLaunchStatus = (status: number | null | undefined): boolean =>
+    status === 400 || status === 401 || status === 403 || status === 415
+
+  const ensureLaunched = (requestedNonce = nonce, retryAttempt = 0) => {
+    if (disposed || hibernated) return
+    if (retryAttempt === 0 && launchedNonceRef.current === requestedNonce) return
+    clearLaunchRetryTimer()
     launchedNonceRef.current = requestedNonce
     launchInFlightRef.current = true
     frameReadyRef.current = false
     confirmedIframePathRef.current = ''
+    hasUnsentDraftRef.current = false
 
     if (launchControllerRef.current) {
       try {
@@ -670,6 +784,9 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     const initialPath = normalizeClientSafePath(launchPathRef.current) || '/'
 
     const load = async () => {
+      let launchError = ''
+      let launchStatus: number | null = null
+      let shouldRetry = false
       try {
         const res = await fetch(LAUNCH_PATH, {
           method: 'POST',
@@ -678,27 +795,43 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
           body: JSON.stringify({ path: initialPath }),
           signal: controller?.signal,
         })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const data = await res.json()
-        const trustedProxyOrigin = resolveTrustedProxyOrigin(data?.url)
-        if (!disposed && currentNonce === nonce && typeof data?.url === 'string' && trustedProxyOrigin) {
-          launchInFlightRef.current = false
-          const extBase = data.upstreamBase || data.baseUrl || ''
-          target = {
-            url: data.url,
-            bridgeToken: typeof data.bridgeToken === 'string' ? data.bridgeToken : '',
-            externalUrl: data.externalUrl || data.url,
-            externalBase: extBase,
-            online: data.online !== false,
-            upstreamBase: extBase,
-            launchNonce: currentNonce,
+        if (!res.ok) {
+          launchStatus = res.status
+          let errDetail = ''
+          try {
+            const errBody = await res.json()
+            if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+              errDetail = errBody.error.trim()
+            }
+          } catch {}
+          launchError = errDetail ? `HTTP ${res.status}: ${errDetail}` : `HTTP ${res.status}`
+          shouldRetry = !isNonRetryableLaunchStatus(res.status)
+        } else {
+          const data = await res.json()
+          const trustedProxyOrigin = resolveTrustedProxyOrigin(data?.url)
+          if (!disposed && currentNonce === nonce && typeof data?.url === 'string' && trustedProxyOrigin) {
+            launchInFlightRef.current = false
+            const extBase = data.upstreamBase || data.baseUrl || ''
+            target = {
+              url: data.url,
+              bridgeToken: typeof data.bridgeToken === 'string' ? data.bridgeToken : '',
+              externalUrl: data.externalUrl || data.url,
+              externalBase: extBase,
+              online: data.online !== false,
+              upstreamBase: extBase,
+              launchNonce: currentNonce,
+            }
+            syncPersistentIframeDom()
+            notifyState()
+            return
           }
-          syncPersistentIframeDom()
-          notifyState()
-          return
+          launchError = 'invalid-launch-target'
+          shouldRetry = true
         }
       } catch (err: any) {
         if (err?.name === 'AbortError') return
+        launchError = typeof err?.message === 'string' && err.message.trim() ? err.message.trim() : 'network-error'
+        shouldRetry = true
       }
       if (!disposed && currentNonce === nonce) {
         launchInFlightRef.current = false
@@ -710,16 +843,153 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
           online: false,
           upstreamBase: '',
           launchNonce: -1,
+          ...(launchError ? { error: launchError } : {}),
+          ...(launchStatus !== null ? { errorStatus: launchStatus } : {}),
         }
         syncPersistentIframeDom()
         notifyState()
+        if (
+          shouldRetry &&
+          !hibernated &&
+          retryAttempt < LAUNCH_RETRY_DELAYS_MS.length &&
+          (isPersistentDomSupported || activeStage !== null)
+        ) {
+          const delayMs = LAUNCH_RETRY_DELAYS_MS[retryAttempt]
+          launchRetryTimerRef.current = window.setTimeout(() => {
+            launchRetryTimerRef.current = null
+            if (!disposed && !hibernated && currentNonce === nonce && target?.online === false) {
+              ensureLaunched(currentNonce, retryAttempt + 1)
+            }
+          }, delayMs)
+        }
       }
     }
     void load()
   }
 
+  const shouldArmIdleHibernate = (): boolean => {
+    if (disposed || hibernated) return false
+    if (idleHibernateMinutesRef.current <= 0) return false
+    if (launchedNonceRef.current < 0) return false
+    return activeStage === null || activeStage.isNativeRoute === true || isDocumentHidden()
+  }
+
+  const shouldDeferAutoHibernate = (): boolean => {
+    if (hasUnsentDraftRef.current) return true
+    if (telemetry?.hasSession && (telemetry.status === 'working' || telemetry.turn?.live)) return true
+    if (typeof deps.isPersonaGenerating === 'function' && deps.isPersonaGenerating()) return true
+    return false
+  }
+
+  const hibernate = (reason: 'idle' | 'manual' = 'manual') => {
+    if (disposed || hibernated) return
+    const fallbackObs = normalizeClientSafePath(observedRoute)
+    const fallbackIframe = normalizeClientSafePath(iframeRoute)
+    const safePath =
+      (fallbackObs && !isNativeTabRoute(fallbackObs) ? fallbackObs : null) ||
+      (fallbackIframe && !isNativeTabRoute(fallbackIframe) ? fallbackIframe : null) ||
+      '/'
+    clearIdleHibernateTimer()
+    clearLaunchRetryTimer()
+    clearNavConfirmTimer()
+    clearHandshakeRetryTimer()
+    clearWakeProbeTimer()
+    clearWakeOfflineConfirmTimer()
+    closeBridgePort()
+    if (launchControllerRef.current) {
+      try {
+        launchControllerRef.current.abort()
+      } catch {}
+      launchControllerRef.current = null
+    }
+    if (wakeControllerRef.current) {
+      try {
+        wakeControllerRef.current.abort()
+      } catch {}
+      wakeControllerRef.current = null
+    }
+    frameGenRef.current += 1
+    bridgeGenRef.current += 1
+    frameReadyRef.current = false
+    confirmedIframePathRef.current = ''
+    hasUnsentDraftRef.current = false
+    pendingNavPathRef.current = ''
+    pendingConfirmPathRef.current = ''
+    pendingConfirmSeqRef.current = 0
+    launchPathRef.current = safePath
+    if (!isNativeTabRoute(route)) {
+      observedRoute = safePath
+    }
+    iframeRoute = safePath
+    launchedNonceRef.current = -1
+    launchInFlightRef.current = false
+    hibernated = true
+    hibernatedReason = reason
+    hibernatedAt = Date.now()
+    target = null
+    nonce += 1
+    disconnectStageObserver()
+    destroyPersistentIframeOnly()
+    notifyState()
+  }
+
+  const scheduleIdleHibernateCheck = (delayOverrideMs?: number) => {
+    if (!shouldArmIdleHibernate()) {
+      clearIdleHibernateTimer()
+      return
+    }
+    if (delayOverrideMs === undefined && idleHibernateTimerRef.current !== null) {
+      return
+    }
+    clearIdleHibernateTimer()
+    const idleMs = idleHibernateMinutesRef.current * 60_000
+    const delayMs = delayOverrideMs !== undefined ? delayOverrideMs : idleMs
+    idleHibernateTimerRef.current = window.setTimeout(() => {
+      idleHibernateTimerRef.current = null
+      if (!shouldArmIdleHibernate()) return
+      if (shouldDeferAutoHibernate()) {
+        scheduleIdleHibernateCheck(Math.min(idleMs, IDLE_DEFER_RECHECK_MS))
+        return
+      }
+      hibernate('idle')
+    }, delayMs)
+  }
+
+  const wake = (nextPath?: string) => {
+    if (disposed || !hibernated) return
+    clearIdleHibernateTimer()
+    const candidatePath = normalizeClientSafePath(nextPath)
+    const fallbackObs = normalizeClientSafePath(observedRoute)
+    const fallbackLaunch = normalizeClientSafePath(launchPathRef.current)
+    const safePath =
+      (candidatePath && !isNativeTabRoute(candidatePath) ? candidatePath : null) ||
+      (fallbackObs && !isNativeTabRoute(fallbackObs) ? fallbackObs : null) ||
+      (fallbackLaunch && !isNativeTabRoute(fallbackLaunch) ? fallbackLaunch : null) ||
+      '/'
+    hibernated = false
+    hibernatedReason = null
+    hibernatedAt = null
+    launchPathRef.current = safePath
+    iframeRoute = safePath
+    if (!isNativeTabRoute(route)) {
+      observedRoute = safePath
+      route = safePath
+    }
+    notifyState()
+    if (isPersistentDomSupported || activeStage !== null) {
+      ensureLaunched(nonce)
+    }
+    if (isPersistentDomSupported && activeStage && !activeStage.isNativeRoute && !isDocumentHidden()) {
+      observeStageElement(activeStage.stageEl, true)
+      syncHostLayout()
+    }
+  }
+
   const triggerFrameRebuild = (nextPath?: string) => {
     if (disposed) return
+    hibernated = false
+    hibernatedReason = null
+    hibernatedAt = null
     const candidatePath = normalizeClientSafePath(nextPath)
     const fallbackObs = normalizeClientSafePath(observedRoute)
     const safePath = candidatePath && !isNativeTabRoute(candidatePath)
@@ -727,6 +997,8 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
       : (fallbackObs && !isNativeTabRoute(fallbackObs) ? fallbackObs : '/')
     frameGenRef.current += 1
     bridgeGenRef.current += 1
+    clearIdleHibernateTimer()
+    clearLaunchRetryTimer()
     clearNavConfirmTimer()
     clearHandshakeRetryTimer()
     clearWakeProbeTimer()
@@ -734,12 +1006,13 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     closeBridgePort()
     frameReadyRef.current = false
     confirmedIframePathRef.current = ''
+    hasUnsentDraftRef.current = false
     pendingNavPathRef.current = ''
     pendingConfirmPathRef.current = ''
     pendingConfirmSeqRef.current = 0
     launchPathRef.current = safePath
     if (target) {
-      target = { ...target, url: '', bridgeToken: '', launchNonce: -1 }
+      target = { ...target, url: '', bridgeToken: '', launchNonce: -1, error: undefined, errorStatus: null }
     }
     nonce += 1
     destroyPersistentIframeOnly()
@@ -823,6 +1096,10 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     if (disposed) return
     const nextPath = normalizeClientSafePath(rawNextPath)
     if (!nextPath || isNativeTabRoute(nextPath)) return
+    if (hibernated) {
+      wake(nextPath)
+      return
+    }
     if (target?.externalBase) {
       const nextExtUrl = buildExternalUrlForPath(target.externalBase, nextPath)
       if (target.externalUrl !== nextExtUrl) {
@@ -889,6 +1166,10 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
         lastAuthReconnectAtRef.current = now
         triggerFrameRebuild()
       }
+      return
+    }
+    if (msg.type === 'dsh-persona-draft-state') {
+      hasUnsentDraftRef.current = Boolean(msg.hasDraft)
       return
     }
     if (msg.type === 'dsh-persona-pong') {
@@ -1020,9 +1301,9 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
   }
 
   const probeAndReconnect = async (isOfflineConfirmRetry = false) => {
-    if (disposed) return
+    if (disposed || hibernated) return
+    if (activeStage === null) return
     if (launchedNonceRef.current < 0 || launchInFlightRef.current) return
-    if (!isPersistentDomSupported && activeStage === null) return
 
     const now = Date.now()
     if (!isOfflineConfirmRetry) {
@@ -1193,12 +1474,34 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
   }
 
   const onWindowOnline = () => {
+    if (activeStage === null || hibernated) return
     void probeAndReconnect(false)
   }
 
   const onDocumentVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      void probeAndReconnect(false)
+    if (disposed) return
+    if (isDocumentHidden()) {
+      disconnectStageObserver()
+      if (shouldArmIdleHibernate()) {
+        scheduleIdleHibernateCheck()
+      }
+      return
+    }
+    if (activeStage !== null) {
+      if (!activeStage.isNativeRoute) {
+        if (hibernated && hibernatedReason === 'idle') {
+          wake()
+          return
+        }
+        clearIdleHibernateTimer()
+        if (isPersistentDomSupported) {
+          observeStageElement(activeStage.stageEl, true)
+          syncHostLayout()
+        }
+      }
+      if (!hibernated) {
+        void probeAndReconnect(false)
+      }
     }
   }
 
@@ -1206,13 +1509,23 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     syncHostLayout()
   }
 
+  const bindViewportListeners = () => {
+    if (!isPersistentDomSupported || viewportListenersBound || typeof window === 'undefined') return
+    window.addEventListener('resize', onViewportChange)
+    window.addEventListener('scroll', onViewportChange, true)
+    viewportListenersBound = true
+  }
+
+  const unbindViewportListeners = () => {
+    if (!viewportListenersBound || typeof window === 'undefined') return
+    window.removeEventListener('resize', onViewportChange)
+    window.removeEventListener('scroll', onViewportChange, true)
+    viewportListenersBound = false
+  }
+
   if (typeof window !== 'undefined') {
     window.addEventListener('message', onWindowMessage)
     window.addEventListener('online', onWindowOnline)
-    if (isPersistentDomSupported) {
-      window.addEventListener('resize', onViewportChange)
-      window.addEventListener('scroll', onViewportChange, true)
-    }
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onDocumentVisibility)
@@ -1231,8 +1544,20 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     ensureLaunched,
     navigateIframe,
     triggerFrameRebuild,
+    hibernate,
+    wake,
+    notifyHubOnline() {
+      if (disposed || hibernated || launchInFlightRef.current) return
+      if (activeStage === null || activeStage.isNativeRoute) return
+      if (!target || target.online !== false) return
+      if (isNonRetryableLaunchStatus(target.errorStatus)) return
+      const now = Date.now()
+      if (now - lastHubOnlineRecoverAtRef.current < HUB_ONLINE_RECOVER_COOLDOWN_MS) return
+      lastHubOnlineRecoverAtRef.current = now
+      triggerFrameRebuild()
+    },
     notifyUpstreamConfigChanged() {
-      if (disposed || launchedNonceRef.current < 0) return
+      if (disposed || hibernated || launchedNonceRef.current < 0) return
       triggerFrameRebuild()
     },
     handleReload,
@@ -1250,6 +1575,17 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
           changed = true
         }
       }
+      if (typeof prefs.idleHibernateMinutes === 'number' && Number.isFinite(prefs.idleHibernateMinutes)) {
+        const nextMins = Math.max(0, Math.min(240, Math.floor(prefs.idleHibernateMinutes)))
+        if (idleHibernateMinutesRef.current !== nextMins) {
+          idleHibernateMinutesRef.current = nextMins
+          if (nextMins === 0) {
+            clearIdleHibernateTimer()
+          } else if (shouldArmIdleHibernate()) {
+            scheduleIdleHibernateCheck(nextMins * 60_000)
+          }
+        }
+      }
       if (changed) {
         syncIframePrefs()
       }
@@ -1257,12 +1593,15 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     setTelemetry(nextTelemetry) {
       telemetry = nextTelemetry
     },
-    savePreviewTabsSnapshot(tabs, activeTabId) {
+    savePreviewTabsSnapshot(tabs, activeTabId, opts = {}) {
       const cleanTabs = Array.isArray(tabs) ? tabs.filter((x) => x && !x.loading) : []
-      savedTabs = cleanTabs
-      savedActiveTabId = cleanTabs.some((x) => x.id === activeTabId)
-        ? activeTabId
-        : (cleanTabs.length > 0 ? cleanTabs[cleanTabs.length - 1].id : null)
+      const trimmed = trimPreviewTabsLru(cleanTabs, activeTabId, {
+        maxTabs: MAX_PREVIEW_TABS,
+        unloadInactive: true,
+        unloadAll: opts?.unloadAll === true,
+      })
+      savedTabs = trimmed.tabs
+      savedActiveTabId = trimmed.activeTabId
     },
     attachMount() {
       return nextMountToken++
@@ -1271,14 +1610,26 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
       if (disposed) return
       const wasDetached = activeStage === null
       activeStage = state
-      if (wasDetached && !state.isNativeRoute && observedRoute && !isNativeTabRoute(observedRoute)) {
-        if (deps.getActiveRoute() !== observedRoute) {
-          deps.notifyObservedRoute(observedRoute)
+      if (isPersistentDomSupported) {
+        bindViewportListeners()
+      }
+      if (wasDetached && !state.isNativeRoute) {
+        if (hibernated) {
+          wake()
+        } else if (observedRoute && !isNativeTabRoute(observedRoute)) {
+          if (deps.getActiveRoute() !== observedRoute) {
+            deps.notifyObservedRoute(observedRoute)
+          }
         }
+      }
+      if (!hibernated && !state.isNativeRoute && !isDocumentHidden()) {
+        clearIdleHibernateTimer()
+      } else if (shouldArmIdleHibernate()) {
+        scheduleIdleHibernateCheck()
       }
       if (isPersistentDomSupported) {
         syncPersistentIframeDom()
-        observeStageElement(state.stageEl)
+        observeStageElement(state.stageEl, !state.isNativeRoute && !hibernated)
         syncHostLayout()
       }
     },
@@ -1289,9 +1640,15 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
       activeStage = null
       if (isPersistentDomSupported) {
         disconnectStageObserver()
+        unbindViewportListeners()
         hideHostContainer()
+        if (shouldArmIdleHibernate()) {
+          scheduleIdleHibernateCheck()
+        }
       } else {
         // In headless virtual-tree test environments without document.body, unmounting PersonaPage destroys the virtual iframe
+        clearIdleHibernateTimer()
+        clearLaunchRetryTimer()
         clearWakeProbeTimer()
         clearWakeOfflineConfirmTimer()
         clearNavConfirmTimer()
@@ -1305,12 +1662,15 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
       disposed = true
       activeStage = null
       offRoute()
+      clearIdleHibernateTimer()
+      clearLaunchRetryTimer()
       clearWakeProbeTimer()
       clearWakeOfflineConfirmTimer()
       clearNavConfirmTimer()
       clearHandshakeRetryTimer()
       closeBridgePort()
       disconnectStageObserver()
+      unbindViewportListeners()
       if (launchControllerRef.current) {
         try {
           launchControllerRef.current.abort()
@@ -1326,10 +1686,6 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
       if (typeof window !== 'undefined') {
         window.removeEventListener('message', onWindowMessage)
         window.removeEventListener('online', onWindowOnline)
-        if (isPersistentDomSupported) {
-          window.removeEventListener('resize', onViewportChange)
-          window.removeEventListener('scroll', onViewportChange, true)
-        }
       }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onDocumentVisibility)

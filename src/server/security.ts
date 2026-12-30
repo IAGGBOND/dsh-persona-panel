@@ -44,6 +44,7 @@ export interface RequestLike {
 
 export interface RequestValidationOptions {
   requireSourceHeader?: boolean
+  strictLoopbackPort?: boolean
 }
 
 export function normalizeSafeRelativePath(rawPath: unknown): string | null {
@@ -223,6 +224,7 @@ function validateRequestSource(
   options: RequestValidationOptions = {},
 ): RequestValidationResult {
   const requireSourceHeader = options.requireSourceHeader === true
+  const strictLoopbackPort = options.strictLoopbackPort === true
   const secFetchSite = String(request?.headers?.get?.('sec-fetch-site') || '').trim().toLowerCase()
   const originHeader = String(request?.headers?.get?.('origin') || '').trim()
   const refererHeader = String(request?.headers?.get?.('referer') || '').trim()
@@ -287,7 +289,7 @@ function validateRequestSource(
       if (source.hostname === DSH_INTERNAL_HOST) return true
       if (!isLoopbackHost(source.hostname)) return false
       if (isInternalTarget) {
-        if (requireSourceHeader && hostLoopbackPort) {
+        if ((requireSourceHeader || strictLoopbackPort) && hostLoopbackPort) {
           const srcPort = source.port || (source.protocol === 'https:' ? '443' : '80')
           return srcPort === hostLoopbackPort
         }
@@ -617,5 +619,9 @@ export function resolveTrustedParentOriginsFromRequest(request: RequestLike | nu
   }
   if (refererHeader) add(refererHeader)
   if (request?.url) add(request.url)
+  // DSH Desktop Electron forwardWebRequest strips origin/referer/sec-fetch-site before forwarding to local host.
+  if (!originHeader && !refererHeader && out.length > 0) {
+    add('dsh-app:')
+  }
   return out
 }

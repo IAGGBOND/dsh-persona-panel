@@ -20,7 +20,12 @@ import {
 import { extractErrorCode, logWarn, type LogOptions } from './logger'
 import { personaHeaders, supportsTasksKernel } from './protocol'
 import { sanitizeHttpUrl } from './security'
-import type { RawPersonaSession, SessionTrackerLike } from './sessions'
+import {
+  clearRawSessionsCache,
+  fetchRawPersonaSessions,
+  type RawPersonaSession,
+  type SessionTrackerLike,
+} from './sessions'
 import type {
   ProjectedTodoItem,
   TodoAgentStatusBadge,
@@ -61,6 +66,7 @@ export interface GetTodoProjectionOptions extends LogOptions {
   timeZone?: string
   cacheTtlMs?: number
   bypassCache?: boolean
+  includeMarkdown?: boolean
   fetchImpl?: typeof fetch
   timeoutMs?: number
   tracker?: SessionTrackerLike | null
@@ -75,6 +81,7 @@ export interface ProjectTodosInput {
   timeZone?: string
   tasksKernel?: boolean
   personalTodosModule?: boolean
+  includeMarkdown?: boolean
   health?: Partial<TodoProjectionHealth>
   stale?: boolean
   degraded?: boolean
@@ -140,6 +147,7 @@ export function clearTodosCache(): void {
   todosMutationEpoch += 1
   todosSnapshotCache.clear()
   lastValidTodosSnapshots.clear()
+  clearRawSessionsCache()
 }
 
 export function isValidTimeZone(candidate: unknown): candidate is string {
@@ -838,7 +846,7 @@ export function projectTodosPayload(input: ProjectTodosInput): TodoProjectionSna
     dueGroups,
     projectGroups,
     completedGroups,
-    markdownSnapshot: renderTodoProjectionMarkdown(partialSnapshot),
+    markdownSnapshot: input.includeMarkdown === false ? '' : renderTodoProjectionMarkdown(partialSnapshot),
     health,
   }
 }
@@ -893,13 +901,25 @@ export async function getTodoProjectionSnapshot(
     ? options.cacheTtlMs
     : DEFAULT_TODOS_CACHE_TTL_MS
   const bypassCache = options.bypassCache === true
+  const includeMarkdown = options.includeMarkdown !== false
   const cacheKey = `${cfg.baseUrl || 'default'}::${requestedTz}`
+
+  const formatForMode = (snap: TodoProjectionSnapshot): TodoProjectionSnapshot => {
+    if (!includeMarkdown) {
+      return snap.markdownSnapshot ? { ...snap, markdownSnapshot: '' } : snap
+    }
+    if (!snap.markdownSnapshot) {
+      return { ...snap, markdownSnapshot: renderTodoProjectionMarkdown(snap) }
+    }
+    return snap
+  }
 
   if (cfg.remoteBlocked) {
     return projectTodosPayload({
       rawTodos: [],
       now,
       timeZone: requestedTz,
+      includeMarkdown,
       degraded: true,
       degradedReason: 'remote-upstream-blocked',
       cachedAt: null,
@@ -918,6 +938,7 @@ export async function getTodoProjectionSnapshot(
       rawTodos: [],
       now,
       timeZone: requestedTz,
+      includeMarkdown,
       degraded: true,
       degradedReason: 'unauthenticated',
       cachedAt: null,
@@ -933,7 +954,10 @@ export async function getTodoProjectionSnapshot(
 
   const cached = todosSnapshotCache.get(cacheKey)
   if (!bypassCache && cached && cacheTtlMs > 0 && now - cached.fetchedAt < cacheTtlMs) {
-    return cached.snapshot
+    if (includeMarkdown && !cached.snapshot.markdownSnapshot) {
+      cached.snapshot = { ...cached.snapshot, markdownSnapshot: renderTodoProjectionMarkdown(cached.snapshot) }
+    }
+    return formatForMode(cached.snapshot)
   }
   const fallbackValid = cached || lastValidTodosSnapshots.get(cacheKey)
   const startEpoch = todosMutationEpoch
@@ -944,11 +968,22 @@ export async function getTodoProjectionSnapshot(
   const authHeaders = { ...personaHeaders, authorization: `Bearer ${cfg.token}`, accept: 'application/json' }
   const plainHeaders = { ...personaHeaders, accept: 'application/json' }
 
-  const [healthRes, todosRes, sessionsRes] = await Promise.all([
+  const [healthRes, todosRes, rawSessionsRes] = await Promise.all([
     fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/health`, { method: 'GET', headers: plainHeaders }, Math.min(timeoutMs, 2_000), 'todos.health', '/api/v1/health', options),
     fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/todos?closed_limit=120&fields=list`, { method: 'GET', headers: authHeaders }, timeoutMs, 'todos.list', '/api/v1/todos', options),
-    fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/sessions`, { method: 'GET', headers: authHeaders }, timeoutMs, 'todos.sessions', '/api/v1/sessions', options),
+    fetchRawPersonaSessions({
+      config: cfg,
+      fetchImpl,
+      timeoutMs,
+      bypassCache,
+      now,
+      logger: options.logger,
+    }),
   ])
+  const sessionsRes = {
+    ok: !rawSessionsRes.error,
+    rawList: rawSessionsRes.rawList,
+  }
 
   const todosListPayloadValid = Boolean(
     todosRes.ok &&
@@ -971,7 +1006,7 @@ export async function getTodoProjectionSnapshot(
     const newerCached = todosSnapshotCache.get(cacheKey)
     const preserved = newerCached || (todosMutationEpoch === startEpoch ? fallbackValid : undefined)
     if (preserved?.snapshot) {
-      return {
+      return formatForMode({
         ...preserved.snapshot,
         stale: true,
         degraded: true,
@@ -984,12 +1019,13 @@ export async function getTodoProjectionSnapshot(
           status: 'offline',
           error: reason,
         },
-      }
+      })
     }
     return projectTodosPayload({
       rawTodos: [],
       now,
       timeZone: requestedTz,
+      includeMarkdown,
       degraded: true,
       degradedReason: reason,
       cachedAt: null,
@@ -1031,8 +1067,8 @@ export async function getTodoProjectionSnapshot(
   const rawTodos = Array.isArray(todosRes.data?.todos)
     ? (todosRes.data!.todos as Record<string, unknown>[])
     : []
-  const rawSessions = Array.isArray(sessionsRes.data?.sessions)
-    ? (sessionsRes.data!.sessions as RawPersonaSession[])
+  const rawSessions = Array.isArray(sessionsRes.rawList)
+    ? sessionsRes.rawList
     : []
 
   if (options.tracker && rawSessions.length > 0) {
@@ -1053,6 +1089,7 @@ export async function getTodoProjectionSnapshot(
     timeZone: effectiveTz,
     tasksKernel,
     personalTodosModule: hasPersonalModule,
+    includeMarkdown,
     cachedAt: now,
     health: {
       online: true,
@@ -1079,7 +1116,7 @@ export async function getTodoProjectionSnapshot(
     return snapshot
   }
   if (existingAfter && supersededByNewer) {
-    return existingAfter.snapshot
+    return formatForMode(existingAfter.snapshot)
   }
   return snapshot
 }
@@ -1158,12 +1195,16 @@ export async function handleTodosMutation(
     const postWriteTimeoutMs = typeof options.postWriteTimeoutMs === 'number' && options.postWriteTimeoutMs > 0
       ? options.postWriteTimeoutMs
       : Math.min(timeoutMs, 1_200)
+    const includeMarkdown = payload.lite === true || payload.includeMarkdown === false
+      ? false
+      : options.includeMarkdown
     try {
       const snapshot = await getTodoProjectionSnapshot({
         ...options,
         config: cfg,
         now,
         timeZone,
+        includeMarkdown,
         timeoutMs: postWriteTimeoutMs,
         bypassCache: true,
       })

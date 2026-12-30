@@ -1,7 +1,8 @@
 import type { DocFavoriteItem } from '../../shared/types'
 import type { TranslateFn } from '../globals'
 import { DOCS_PATH, HOME_DOCS_DEFAULT_LIMIT } from '../constants'
-import { formatRelative, shortenDocPath } from '../utils'
+import { shortenDocPath } from '../utils'
+import { RelativeTime } from './RelativeTime'
 
 export interface HomeDocsCardProps {
   t: TranslateFn
@@ -171,7 +172,7 @@ export function HomeDocsCard({
                   doc.exists &&
                     typeof doc.mtimeMs === 'number' &&
                     doc.mtimeMs > 0 &&
-                    h('span', { className: 'dsh-home-item-time' }, formatRelative(doc.mtimeMs, t)),
+                    h(RelativeTime, { ts: doc.mtimeMs, t, isPreview }),
                 ),
               ),
               hiddenCount > 0 &&

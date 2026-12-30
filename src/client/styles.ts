@@ -2,7 +2,7 @@ import { STYLE_ID } from './constants'
 
 // === 3. Styles ===
 const CSS = `
-/* Unified Plugin-Wide Glass Preset CSS Variables (v0.20.0: smoky / clear / solid / midnight / obsidian) */
+/* Unified Plugin-Wide Glass Preset CSS Variables (smoky / clear / solid / midnight / obsidian / flat) */
 :root,
 [data-glass-preset="smoky"] {
   --dsh-glass-scrim: rgba(8, 10, 16, 0.22);
@@ -40,8 +40,8 @@ const CSS = `
   --dsh-glass-border: rgba(255, 255, 255, 0.12);
   --dsh-glass-sub-border: rgba(255, 255, 255, 0.085);
   --dsh-glass-highlight: rgba(255, 255, 255, 0.10);
-  --dsh-glass-blur: 24px;
-  --dsh-glass-sat: 115%;
+  --dsh-glass-blur: 12px;
+  --dsh-glass-sat: 108%;
 }
 [data-glass-preset="midnight"] {
   --dsh-glass-scrim: rgba(6, 12, 24, 0.24);
@@ -68,6 +68,26 @@ const CSS = `
   --dsh-glass-highlight: rgba(255, 238, 220, 0.11);
   --dsh-glass-blur: 22px;
   --dsh-glass-sat: 112%;
+}
+[data-glass-preset="flat"] {
+  --dsh-glass-scrim: rgba(12, 14, 19, 0.88);
+  --dsh-glass-bg: rgba(20, 23, 30, 0.96);
+  --dsh-glass-bar-bg: rgba(18, 21, 28, 0.97);
+  --dsh-glass-drawer-bg: rgba(20, 23, 30, 0.99);
+  --dsh-glass-sub-bg: rgba(14, 16, 22, 0.94);
+  --dsh-glass-sub-hover-bg: rgba(24, 28, 38, 0.96);
+  --dsh-glass-border: rgba(255, 255, 255, 0.11);
+  --dsh-glass-sub-border: rgba(255, 255, 255, 0.08);
+  --dsh-glass-highlight: rgba(255, 255, 255, 0.08);
+  --dsh-glass-blur: 0px;
+  --dsh-glass-sat: 100%;
+}
+html[data-dsh-anim-paused="1"] .dsh-home-spin,
+html[data-dsh-anim-paused="1"] .dsh-persona-tel-dot[data-live="true"],
+html[data-dsh-anim-paused="1"] .dsh-unified-ws-spinner,
+html[data-dsh-anim-paused="1"] .dsh-home-quotas-refresh-icon[data-spinning="true"],
+html[data-dsh-anim-paused="1"] .dsh-todos-pulse-dot {
+  animation-play-state: paused !important;
 }
 @keyframes dsh-home-spin {
   to { transform: rotate(360deg); }
@@ -3045,6 +3065,10 @@ rgba(239, 68, 68, 0.18) 12px
   background: linear-gradient(135deg, rgba(84, 66, 52, 0.96), rgba(20, 16, 14, 0.98));
   box-shadow: inset 0 0 0 1px rgba(245, 220, 194, 0.56);
 }
+.dsh-settings-glass-swatch[data-swatch="flat"] {
+  background: rgba(28, 32, 42, 1);
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.42);
+}
 .dsh-settings-seg-label {
   font-weight: 550;
 }
@@ -4161,6 +4185,28 @@ rgba(239, 68, 68, 0.18) 12px
     padding-left: 24px;
   }
 }
+[data-glass-preset="flat"] .dsh-home-glass,
+[data-glass-preset="flat"] .dsh-persona-panel-bar,
+[data-glass-preset="flat"] .dsh-persona-telemetry,
+[data-glass-preset="flat"] .dsh-persona-preview,
+[data-glass-preset="flat"] .dsh-an-root,
+[data-glass-preset="flat"] .dsh-docs-sidebar,
+[data-glass-preset="flat"] .dsh-docs-reader,
+[data-glass-preset="flat"] .dsh-todos-glass,
+[data-glass-preset="flat"] .dsh-settings-drawer,
+[data-glass-preset="flat"] .dsh-settings-backdrop,
+[data-glass-preset="flat"] .dsh-confirm-backdrop,
+[data-glass-preset="flat"] .dsh-confirm-card,
+.dsh-persona-preview[data-glass-preset="flat"],
+.dsh-an-root[data-glass-preset="flat"],
+.dsh-settings-backdrop[data-glass-preset="flat"],
+.dsh-settings-drawer[data-glass-preset="flat"],
+.dsh-todos-root[data-glass-preset="flat"] .dsh-todos-glass,
+.dsh-docs-center[data-glass-preset="flat"] .dsh-docs-sidebar,
+.dsh-docs-center[data-glass-preset="flat"] .dsh-docs-reader {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
 `
 
 
@@ -4173,7 +4219,37 @@ export function ensureStyles(): () => void {
     el.textContent = CSS
     document.head.appendChild(el)
   }
+  const setAnimPaused = (paused: boolean) => {
+    const root = document.documentElement
+    if (!root || !root.dataset) return
+    if (paused) root.dataset.dshAnimPaused = '1'
+    else delete root.dataset.dshAnimPaused
+  }
+  const onVisibility = () => {
+    setAnimPaused(Boolean(document.hidden || document.visibilityState === 'hidden'))
+  }
+  const onBlur = () => {
+    setAnimPaused(true)
+  }
+  const onFocus = () => {
+    setAnimPaused(Boolean(document.hidden || document.visibilityState === 'hidden'))
+  }
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibility)
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('blur', onBlur)
+    window.addEventListener('focus', onFocus)
+  }
   return () => {
+    setAnimPaused(false)
+    if (typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('focus', onFocus)
+    }
     const node = document.getElementById(STYLE_ID)
     if (node) node.remove()
   }

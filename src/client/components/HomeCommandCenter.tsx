@@ -3,12 +3,14 @@ import { HubTools } from './HubTools'
 import { HomeDocsCard } from './HomeDocsCard'
 import { HomeQuotasCard } from './HomeQuotasCard'
 import { HomeTodosCard } from './HomeTodosCard'
+import { RelativeTime } from './RelativeTime'
 import type { TranslateFn } from '../globals'
 import type { ClientRuntime } from '../runtime'
 import { useHasActiveTodoUndo } from '../todo-controller'
 import {
   DEFAULT_CLIENT_SETTINGS,
   HOME_DELIVERIES_DEFAULT_LIMIT,
+  HOME_QUOTAS_VISIBILITY_COOLDOWN_MS,
   HOME_TASKS_DEFAULT_LIMIT,
   QUOTA_PROVIDERS_PATH,
   QUOTA_REFRESH_PATH,
@@ -17,7 +19,6 @@ import {
 } from '../constants'
 import {
   buildDocsRoute,
-  formatRelative,
   formatSourceLabel,
   getGreetingKey,
   normalizeClientGlassPreset,
@@ -90,11 +91,11 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
     currency: '',
     accentColor: '#f472b6',
   })
-  const [nowTick, setNowTick] = React.useState(() => Date.now())
   const feedbackTimerRef = React.useRef<number | null>(null)
   const mountedRef = React.useRef(true)
   const quotasReqSeqRef = React.useRef(0)
   const providerReqSeqRef = React.useRef<Record<string, number>>({})
+  const lastQuotasRefreshAtRef = React.useRef<number>(0)
 
   React.useEffect(() => {
     mountedRef.current = true
@@ -234,7 +235,6 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
       if (!mountedRef.current || providerReqSeqRef.current[providerId] !== seq) return
       if (body && body.ok === true && body.quota && typeof body.quota === 'object') {
         patchSingleProviderQuota(providerId, body.quota)
-        setNowTick(Date.now())
       }
     } catch {
       // Gracefully ignore when single provider refresh fails; backend preserves previous cache
@@ -252,6 +252,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
 
   const refreshAllProviders = React.useCallback((providerIds: string[]) => {
     if (isPreview) return
+    lastQuotasRefreshAtRef.current = Date.now()
     for (const id of providerIds) {
       if (id) void refreshSingleProvider(id)
     }
@@ -259,6 +260,9 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
 
   const loadQuotas = React.useCallback(async (triggerRefresh = true) => {
     if (isPreview) return
+    if (triggerRefresh) {
+      lastQuotasRefreshAtRef.current = Date.now()
+    }
     const seq = ++quotasReqSeqRef.current
     setQuotasLoading(true)
     try {
@@ -272,7 +276,6 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
       if (!mountedRef.current || seq !== quotasReqSeqRef.current) return
       if (body && body.ok === true) {
         setQuotas((prev: any) => mergeIncomingQuotasSnapshot(prev, body))
-        setNowTick(Date.now())
         if (triggerRefresh) {
           const ids = Array.isArray(body.providers)
             ? body.providers.map((p: any) => String(p?.id || p?.provider || '')).filter(Boolean)
@@ -289,23 +292,22 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
     }
   }, [isPreview, mergeIncomingQuotasSnapshot, refreshAllProviders])
 
-  // Mount-immediate snapshot + independent per-provider refresh + visibility return refresh + periodic silent refresh
+  // Mount-immediate snapshot + independent per-provider refresh + cooldown-gated visibility return refresh + periodic silent refresh
   const quotasIntervalMs = Math.max(15_000, Math.min(3_600_000, Number(effectiveSettings.quotasRefreshIntervalMs) || QUOTAS_REFRESH_INTERVAL_MS))
   React.useEffect(() => {
     if (isPreview) return () => {}
+    const isHidden = () =>
+      typeof document !== 'undefined' && (document.hidden === true || document.visibilityState === 'hidden')
     void loadQuotas(true)
     const pollTimer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (isHidden()) return
       void loadQuotas(true)
     }, quotasIntervalMs)
-    const tickTimer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      setNowTick(Date.now())
-    }, 30_000)
     const onVisibility = () => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') {
-        setNowTick(Date.now())
-        void loadQuotas(true)
+      if (!isHidden()) {
+        if (Date.now() - lastQuotasRefreshAtRef.current >= HOME_QUOTAS_VISIBILITY_COOLDOWN_MS) {
+          void loadQuotas(true)
+        }
       }
     }
     if (typeof document !== 'undefined') {
@@ -313,7 +315,6 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
     }
     return () => {
       window.clearInterval(pollTimer)
-      window.clearInterval(tickTimer)
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility)
       }
@@ -522,7 +523,6 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
       effectiveQuotas,
       quotasLoading,
       refreshingProviders,
-      nowTick,
       quotaManageOpen,
       setQuotaManageOpen,
       quotaAddFormOpen,
@@ -749,7 +749,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
                         h('span', { className: 'dsh-home-item-sub' }, item.summary || item.project),
                     ),
                     item.updatedAt > 0 &&
-                      h('span', { className: 'dsh-home-item-time' }, formatRelative(item.updatedAt, t)),
+                      h(RelativeTime, { ts: item.updatedAt, t, isPreview }),
                     h(
                       'button',
                       {
@@ -847,7 +847,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
                             'div',
                             { className: 'dsh-home-task-meta' },
                             task.updatedAt > 0 &&
-                              h('span', { className: 'dsh-home-item-time' }, formatRelative(task.updatedAt, t)),
+                              h(RelativeTime, { ts: task.updatedAt, t, isPreview }),
                             h('span', { className: 'dsh-unified-ws-badge', 'data-source': task.source || 'persona', style: resolveEngineStyle(task.source || 'persona') }, formatSourceLabel(task.source || 'persona')),
                           ),
                         ),
@@ -927,7 +927,7 @@ export function HomeCommandCenter({ runtime, t, preview = null, standalone = tru
                               h('span', { className: 'dsh-home-item-sub' }, deliv.summary || deliv.project),
                           ),
                           deliv.doneAt > 0 &&
-                            h('span', { className: 'dsh-home-item-time' }, formatRelative(deliv.doneAt, t)),
+                            h(RelativeTime, { ts: deliv.doneAt, t, isPreview }),
                           h(
                             'button',
                             {

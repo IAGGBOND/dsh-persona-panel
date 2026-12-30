@@ -91,7 +91,7 @@ test('v0.20.0: 版本号 0.20.0 全链路一致性与服务端零 :id 动态路�
 })
 
 test('v0.20.0: 5 套毛玻璃预设（smoky/clear/solid/midnight/obsidian）配置校验、非法值向后兼容回退 smoky 与 boot-inject 实时联动', async () => {
-  assert.deepEqual(GLASS_PRESETS, ['smoky', 'clear', 'solid', 'midnight', 'obsidian'])
+  assert.deepEqual(GLASS_PRESETS, ['smoky', 'clear', 'solid', 'midnight', 'obsidian', 'flat'])
 
   // 1. Strict patch accepts all 5 presets (case-insensitive) and rejects unknown preset
   for (const preset of ['smoky', 'clear', 'solid', 'midnight', 'obsidian', 'Midnight', 'OBSIDIAN']) {
@@ -517,7 +517,7 @@ test('v0.20.0: 全插件视图（首页/顶栏/待办页/文档中心/统计页/
   const presetBtns = collect(modal, (n) => Boolean(n.props?.['data-glass-option']))
   assert.deepEqual(
     presetBtns.map((b) => b.props['data-glass-option']),
-    ['smoky', 'clear', 'solid', 'midnight', 'obsidian'],
+    ['smoky', 'clear', 'solid', 'midnight', 'obsidian', 'flat'],
   )
   for (const btn of presetBtns) {
     const id = btn.props['data-glass-option']

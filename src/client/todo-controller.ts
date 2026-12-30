@@ -373,6 +373,7 @@ export interface UseTodoProjectionControllerOptions {
   onMutationSynced?: () => void
   bannerInfoMs?: number
   bannerErrorMs?: number
+  lightweight?: boolean
 }
 
 export function useTodoProjectionController({
@@ -382,6 +383,7 @@ export function useTodoProjectionController({
   onMutationSynced,
   bannerInfoMs = 2500,
   bannerErrorMs = 4200,
+  lightweight = false,
 }: UseTodoProjectionControllerOptions) {
   const isolated = Boolean(isPreview || initialSnapshot)
   const [localSnapshot, setLocalSnapshot] = React.useState<TodoProjectionSnapshot | null>(
@@ -540,6 +542,7 @@ export function useTodoProjectionController({
       try {
         const qs = new URLSearchParams({ tz: clientTz })
         if (fresh) qs.set('fresh', '1')
+        if (lightweight) qs.set('lite', '1')
         const res = await fetch(`${TODOS_PATH}?${qs.toString()}`, {
           credentials: 'same-origin',
           cache: 'no-store',
@@ -579,7 +582,7 @@ export function useTodoProjectionController({
         }
       }
     },
-    [abortInFlightGet, clientTz, commitSnapshot, isPreview],
+    [abortInFlightGet, clientTz, commitSnapshot, isPreview, lightweight],
   )
 
   React.useEffect(() => {
@@ -625,7 +628,11 @@ export function useTodoProjectionController({
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ ...payload, timeZone: clientTz }),
+          body: JSON.stringify({
+            ...payload,
+            timeZone: clientTz,
+            ...(lightweight ? { lite: true } : {}),
+          }),
         })
         const data = await res.json().catch(() => null)
         if (!res.ok || !data?.ok) {
@@ -654,7 +661,7 @@ export function useTodoProjectionController({
         return { ok: false as const, error: t('todos.actionFailed') }
       }
     },
-    [abortInFlightGet, clientTz, commitSnapshot, loadSnapshot, onMutationSynced, t],
+    [abortInFlightGet, clientTz, commitSnapshot, lightweight, loadSnapshot, onMutationSynced, t],
   )
 
   const createTodo = React.useCallback(

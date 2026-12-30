@@ -85,14 +85,14 @@ export const GLASS_THEME_PRESETS: Readonly<Record<GlassPreset, Readonly<GlassPre
     lineStrong: 'rgba(255, 255, 255, 0.19)',
     sidebarGroupBg: 'rgba(16, 18, 24, 0.72)',
     stripeBg: 'rgba(18, 20, 26, 0.74)',
-    l1Blur: 'blur(24px) saturate(145%)',
+    l1Blur: 'blur(10px) saturate(110%)',
     l2Bg: 'rgba(15, 17, 23, 0.92)',
-    l2Blur: 'blur(26px) saturate(145%)',
+    l2Blur: 'blur(12px) saturate(112%)',
     dockBg: 'rgba(15, 17, 23, 0.94)',
     l3Surface: 'rgba(20, 22, 29, 0.96)',
     l3Inset: 'rgba(28, 31, 40, 0.94)',
     l3Field: 'rgba(28, 31, 40, 0.96)',
-    l3Blur: 'blur(28px) saturate(155%)',
+    l3Blur: 'blur(14px) saturate(115%)',
   }),
   midnight: Object.freeze({
     surface: 'rgba(12, 20, 34, 0.44)',
@@ -127,6 +127,23 @@ export const GLASS_THEME_PRESETS: Readonly<Record<GlassPreset, Readonly<GlassPre
     l3Inset: 'rgba(34, 29, 26, 0.90)',
     l3Field: 'rgba(34, 29, 26, 0.94)',
     l3Blur: 'blur(24px) saturate(138%)',
+  }),
+  flat: Object.freeze({
+    surface: 'rgba(20, 22, 28, 0.94)',
+    inset: 'rgba(15, 17, 23, 0.92)',
+    field: 'rgba(24, 27, 35, 0.96)',
+    line: 'rgba(255, 255, 255, 0.11)',
+    lineStrong: 'rgba(255, 255, 255, 0.18)',
+    sidebarGroupBg: 'rgba(17, 19, 25, 0.94)',
+    stripeBg: 'rgba(20, 22, 28, 0.94)',
+    l1Blur: 'none',
+    l2Bg: 'rgba(17, 19, 25, 0.97)',
+    l2Blur: 'none',
+    dockBg: 'rgba(17, 19, 25, 0.98)',
+    l3Surface: 'rgba(22, 24, 32, 0.99)',
+    l3Inset: 'rgba(30, 33, 43, 0.98)',
+    l3Field: 'rgba(30, 33, 43, 0.99)',
+    l3Blur: 'none',
   }),
 })
 
@@ -245,22 +262,22 @@ nav,
   -webkit-backdrop-filter: none !important;
   background-color: rgba(255, 255, 255, 0.045) !important;
 }
-/* L2: sticky headers, sticky status/progress bars & code blocks — higher opacity so scrolling text/wallpaper never bleeds through */
+/* L2: sticky headers & sticky status/progress bars — frosted higher opacity so scrolling text/wallpaper never bleeds through */
 header,
-.prose-j pre,
-.code-block,
-[data-code-block],
 .sticky:is(.bg-page, .bg-canvas, .bg-page\\/50, .bg-page\\/80, .bg-page\\/85, .bg-page\\/95, .bg-canvas\\/90, [class*="bg-page/"], [class*="bg-canvas/"]) {
   background-color: var(--dsh-l2-bg, ${p.l2Bg}) !important;
   backdrop-filter: var(--dsh-l2-blur, ${p.l2Blur}) !important;
   -webkit-backdrop-filter: var(--dsh-l2-blur, ${p.l2Blur}) !important;
 }
-/* Live thinking/turn progress capsule (Persona v0.22 TurnStatusCapsule): use L2 opacity so underlying scrolling "Thinking..." lines never ghost through */
+/* Code blocks & turn capsules in long threads: keep opaque L2 backdrop for legibility without per-item GPU backdrop-filter layers */
+.prose-j pre,
+.code-block,
+[data-code-block],
 .turn-capsule:not([data-surface="plain"]),
 .turn-capsule.sticky {
   background-color: var(--dsh-l2-bg, ${p.l2Bg}) !important;
-  backdrop-filter: var(--dsh-l2-blur, ${p.l2Blur}) !important;
-  -webkit-backdrop-filter: var(--dsh-l2-blur, ${p.l2Blur}) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 .turn-capsule[data-surface="glow"][data-tone="warm"] {
   background-color: color-mix(in srgb, var(--status-working) 10%, var(--dsh-l2-bg, ${p.l2Bg})) !important;
@@ -401,6 +418,12 @@ html[data-dsh-hide-sidebar="1"] header button[aria-label*="侧边栏"],
 html[data-dsh-hide-sidebar="1"] header button[aria-label*="sidebar" i],
 html[data-dsh-hide-sidebar="1"] header button[aria-label*="サイドバー"] {
   display: none !important;
+}
+/* Pause infinite CSS animations when window is hidden or unfocused */
+html[data-dsh-anim-paused="1"] *,
+html[data-dsh-anim-paused="1"] *::before,
+html[data-dsh-anim-paused="1"] *::after {
+  animation-play-state: paused !important;
 }
 /* Optional user toggle: hide bottom-right persona-pixel floating character/widget when enabled */
 html[data-dsh-hide-pixel="1"] #persona-pixel,
@@ -625,8 +648,146 @@ delete d.dataset.surfaceStyle;
 delete d.dataset.desktopGlass;
 d.dataset.dshHideSidebar="1";
 d.dataset.dshGlassPreset=GLASS_PRESET;
-function applyHidePixel(hide){if(hide){d.dataset.dshHidePixel="1";}else{delete d.dataset.dshHidePixel;}}
+var PIXEL_SEL="#persona-pixel,.persona-pixel,[data-persona-pixel],[data-pixel-pet],[data-pixel-mascot],[data-widget='persona-pixel'],[data-extension='persona-pixel'],[class*='persona-pixel'],iframe[src*='persona-pixel']";
+var PIXEL_OBSERVER=null;
+var PIXEL_PATCHED=false;
+function isPixelNode(node){
+  if(!node||node.nodeType!==1)return false;
+  try{if(typeof node.matches==="function"&&node.matches(PIXEL_SEL))return true;}catch{}
+  var nid=String(node.id||"").toLowerCase();
+  if(nid==="persona-pixel"||nid.indexOf("persona-pixel")>=0)return true;
+  var ncls=typeof node.className==="string"?node.className.toLowerCase():"";
+  if(ncls.indexOf("persona-pixel")>=0)return true;
+  var ntag=String(node.tagName||"").toUpperCase();
+  if(ntag==="IFRAME"){
+    var nsrc=String((typeof node.getAttribute==="function"?node.getAttribute("src"):"")||node.src||"").toLowerCase();
+    if(nsrc.indexOf("persona-pixel")>=0)return true;
+  }
+  if(ntag==="CANVAS"){
+    var ctxt=nid+" "+ncls;
+    if(ctxt.indexOf("pixel")>=0&&(ctxt.indexOf("persona")>=0||ctxt.indexOf("pet")>=0||ctxt.indexOf("mascot")>=0))return true;
+    if(typeof node.getAttribute==="function"&&(node.getAttribute("data-persona-pixel")!==null||node.getAttribute("data-pixel-pet")!==null||node.getAttribute("data-pixel-mascot")!==null))return true;
+  }
+  return false;
+}
+function neuterPixelNode(node){
+  if(!node||node.nodeType!==1)return;
+  try{
+    var ntag=String(node.tagName||"").toUpperCase();
+    if(ntag==="IFRAME"){try{node.src="about:blank";}catch{}}
+    if(ntag==="CANVAS"){try{node.width=0;node.height=0;}catch{}}
+    if(typeof node.querySelectorAll==="function"){
+      var frames=node.querySelectorAll("iframe");
+      for(var i=0;i<frames.length;i++){try{frames[i].src="about:blank";}catch{}}
+      var canvases=node.querySelectorAll("canvas");
+      for(var j=0;j<canvases.length;j++){try{canvases[j].width=0;canvases[j].height=0;}catch{}}
+    }
+    if(typeof node.remove==="function"){node.remove();}
+    else if(node.parentNode&&typeof node.parentNode.removeChild==="function"){node.parentNode.removeChild(node);}
+  }catch{}
+}
+function purgePixelNodes(root){
+  var scope=root||document;
+  if(!scope||typeof scope.querySelectorAll!=="function")return;
+  try{
+    var found=scope.querySelectorAll(PIXEL_SEL);
+    for(var i=0;i<found.length;i++)neuterPixelNode(found[i]);
+    var canvases=scope.querySelectorAll("canvas");
+    for(var j=0;j<canvases.length;j++){if(isPixelNode(canvases[j]))neuterPixelNode(canvases[j]);}
+  }catch{}
+}
+function ensurePixelDomBlockPatched(){
+  if(PIXEL_PATCHED)return;
+  PIXEL_PATCHED=true;
+  try{
+    var proto=typeof Node!=="undefined"&&Node.prototype?Node.prototype:(typeof Element!=="undefined"&&Element.prototype?Element.prototype:null);
+    if(!proto)return;
+    var origAppend=proto.appendChild;
+    if(typeof origAppend==="function"){
+      proto.appendChild=function(child){
+        if(HIDE_PIXEL&&isPixelNode(child)){neuterPixelNode(child);return child;}
+        return origAppend.call(this,child);
+      };
+    }
+    var origInsert=proto.insertBefore;
+    if(typeof origInsert==="function"){
+      proto.insertBefore=function(child,ref){
+        if(HIDE_PIXEL&&isPixelNode(child)){neuterPixelNode(child);return child;}
+        return origInsert.call(this,child,ref);
+      };
+    }
+  }catch{}
+}
+function disconnectPixelObserver(){
+  if(PIXEL_OBSERVER){try{PIXEL_OBSERVER.disconnect();}catch{}PIXEL_OBSERVER=null;}
+}
+function applyHidePixel(hide){
+  if(hide){
+    d.dataset.dshHidePixel="1";
+    ensurePixelDomBlockPatched();
+    purgePixelNodes(document);
+    if(!PIXEL_OBSERVER&&typeof MutationObserver==="function"){
+      try{
+        PIXEL_OBSERVER=new MutationObserver(function(records){
+          if(!HIDE_PIXEL)return;
+          for(var i=0;i<records.length;i++){
+            var added=records[i]&&records[i].addedNodes;
+            if(!added)continue;
+            for(var j=0;j<added.length;j++){
+              var n=added[j];
+              if(isPixelNode(n)){neuterPixelNode(n);}
+              else if(n&&n.nodeType===1){purgePixelNodes(n);}
+            }
+          }
+        });
+        PIXEL_OBSERVER.observe(d,{childList:true,subtree:true});
+      }catch{PIXEL_OBSERVER=null;}
+    }
+  }else{
+    delete d.dataset.dshHidePixel;
+    disconnectPixelObserver();
+  }
+}
 applyHidePixel(HIDE_PIXEL);
+function syncIframeAnimPause(paused){if(paused){d.dataset.dshAnimPaused="1";}else{delete d.dataset.dshAnimPaused;}}
+var LAST_DRAFT_STATE=false;
+var DRAFT_CHECK_TIMER=null;
+function checkHasDraft(){
+  try{
+    if(typeof document.querySelectorAll!=="function")return false;
+    var inputs=document.querySelectorAll("textarea,[contenteditable='true']");
+    for(var i=0;i<inputs.length;i++){
+      var el=inputs[i];
+      if(!el||el.disabled||el.readOnly)continue;
+      var val=typeof el.value==="string"?el.value:(el.textContent||"");
+      if(val&&val.trim().length>0)return true;
+    }
+  }catch{}
+  return false;
+}
+function scheduleDraftReport(){
+  if(DRAFT_CHECK_TIMER!==null)return;
+  var run=function(){
+    DRAFT_CHECK_TIMER=null;
+    var next=checkHasDraft();
+    if(next!==LAST_DRAFT_STATE){
+      LAST_DRAFT_STATE=next;
+      postToParent({type:"dsh-persona-draft-state",hasDraft:next});
+    }
+  };
+  if(typeof setTimeout==="function"){DRAFT_CHECK_TIMER=setTimeout(run,350);}else{run();}
+}
+try{
+  if(typeof document.addEventListener==="function"){
+    document.addEventListener("visibilitychange",function(){syncIframeAnimPause(Boolean(document.hidden||document.visibilityState==="hidden"));});
+    document.addEventListener("input",scheduleDraftReport,true);
+    document.addEventListener("change",scheduleDraftReport,true);
+  }
+  if(typeof origAddEv==="function"){
+    origAddEv("blur",function(){syncIframeAnimPause(true);});
+    origAddEv("focus",function(){syncIframeAnimPause(Boolean(document.hidden||document.visibilityState==="hidden"));});
+  }
+}catch{}
 function applyGlassVars(){
   var s=d.style;
   for(var i=0;i<BOOT_VARS.length;i++)s.setProperty(BOOT_VARS[i][0],BOOT_VARS[i][1],"important");
@@ -682,10 +843,10 @@ notifyReady();
 ["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(){var r=orig.apply(this,arguments);APP_HISTORY_TOUCHED=true;if(PENDING_NAV_CONFIRM){confirmPendingNav("history");}else{syncSidebar({navConfirmed:true});}applyGlassVars();return r;};}});
 if(typeof origAddEv==="function"){
   origAddEv("popstate",function(){if(!PENDING_NAV_CONFIRM){syncSidebar();}applyGlassVars();});
-  origAddEv("DOMContentLoaded",function(){applyGlassVars();syncSidebar();notifyReady();});
+  origAddEv("DOMContentLoaded",function(){applyGlassVars();if(HIDE_PIXEL){purgePixelNodes(document);}syncSidebar();notifyReady();});
 }else{
   addEventListener("popstate",function(){if(!PENDING_NAV_CONFIRM){syncSidebar();}applyGlassVars();});
-  addEventListener("DOMContentLoaded",function(){applyGlassVars();syncSidebar();notifyReady();});
+  addEventListener("DOMContentLoaded",function(){applyGlassVars();if(HIDE_PIXEL){purgePixelNodes(document);}syncSidebar();notifyReady();});
 }
 function applyPrefsPayload(msg){
   if(typeof msg.hidePersonaPixel==="boolean"){HIDE_PIXEL=msg.hidePersonaPixel;applyHidePixel(HIDE_PIXEL);}

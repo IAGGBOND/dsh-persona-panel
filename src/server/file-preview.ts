@@ -4,10 +4,12 @@ import { realpathSync, type Stats } from 'node:fs'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import type { PluginSettings } from '../shared/types'
 import {
+  DEFAULT_PARSE_CACHE_IDLE_TTL_MS,
   DSH_LEDGER_FILE,
   FILE_PATH,
   IMAGE_MIME,
   MAX_IMAGE_BYTES,
+  MAX_PARSE_CACHE_ENTRIES,
   MAX_TEXT_BYTES,
 } from './constants'
 import { getEffectiveSettingsSync } from './settings'
@@ -243,28 +245,87 @@ export async function resolveEffectiveAllowedRoots(options: ServeLocalFileOption
   return resolveAllowedRoots(rawRoots, checkOpts)
 }
 
+interface LedgerCwdsCacheEntry {
+  mtimeMs: number
+  size: number
+  lastAccessedAt: number
+  cwds: string[]
+}
+
+const ledgerCwdsCache = new Map<string, LedgerCwdsCacheEntry>()
+
+export function clearFilePreviewCache(): void {
+  ledgerCwdsCache.clear()
+}
+
+export interface ReadDshLedgerCwdsOptions extends LogOptions {
+  statImpl?: (p: string) => Promise<{ mtimeMs: number; size: number }>
+  readFileImpl?: (p: string, enc: BufferEncoding) => Promise<string>
+  now?: number
+  cacheTtlMs?: number
+}
+
 export async function readDshLedgerCwds(
   ledgerFile = DSH_LEDGER_FILE,
-  options: LogOptions = {},
+  options: ReadDshLedgerCwdsOptions = {},
 ): Promise<string[]> {
-  const cwds: string[] = []
+  const statImpl = options.statImpl || stat
+  const readFileImpl = options.readFileImpl || readFile
+  const now = typeof options.now === 'number' ? options.now : Date.now()
+  const cacheTtlMs = typeof options.cacheTtlMs === 'number' && options.cacheTtlMs >= 0
+    ? options.cacheTtlMs
+    : DEFAULT_PARSE_CACHE_IDLE_TTL_MS
+
+  for (const [k, entry] of ledgerCwdsCache.entries()) {
+    if (cacheTtlMs <= 0 || now - entry.lastAccessedAt > cacheTtlMs) {
+      ledgerCwdsCache.delete(k)
+    }
+  }
+
   try {
-    const raw = await readFile(ledgerFile, 'utf8')
+    const info = await statImpl(ledgerFile)
+    const cached = ledgerCwdsCache.get(ledgerFile)
+    if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+      cached.lastAccessedAt = now
+      return [...cached.cwds]
+    }
+    const raw = await readFileImpl(ledgerFile, 'utf8')
     const ledger = JSON.parse(raw) as { sessions?: Record<string, { cwd?: unknown; workspaceCwd?: unknown }> }
     const sessionsObj = ledger?.sessions && typeof ledger.sessions === 'object' ? ledger.sessions : {}
+    const seen = new Set<string>()
+    const cwds: string[] = []
     for (const sess of Object.values(sessionsObj)) {
       const cwd = typeof sess?.cwd === 'string'
         ? sess.cwd.trim()
         : (typeof sess?.workspaceCwd === 'string' ? sess.workspaceCwd.trim() : '')
-      if (cwd && path.isAbsolute(cwd)) cwds.push(cwd)
+      if (cwd && path.isAbsolute(cwd) && !seen.has(cwd)) {
+        seen.add(cwd)
+        cwds.push(cwd)
+      }
     }
+    if (cacheTtlMs > 0) {
+      if (ledgerCwdsCache.has(ledgerFile)) {
+        ledgerCwdsCache.delete(ledgerFile)
+      } else if (ledgerCwdsCache.size >= MAX_PARSE_CACHE_ENTRIES) {
+        const oldest = ledgerCwdsCache.keys().next().value
+        if (oldest !== undefined) ledgerCwdsCache.delete(oldest)
+      }
+      ledgerCwdsCache.set(ledgerFile, {
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        lastAccessedAt: now,
+        cwds,
+      })
+    }
+    return [...cwds]
   } catch (err) {
+    ledgerCwdsCache.delete(ledgerFile)
     const code = extractErrorCode(err)
     if (code !== 'ENOENT') {
       logWarn('file.ledger_cwds', 'Failed to read DSH ledger cwds', { code }, options)
     }
+    return []
   }
-  return cwds
 }
 
 async function findRelativeMatches(

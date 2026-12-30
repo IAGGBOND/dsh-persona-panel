@@ -2143,15 +2143,38 @@ test('R2-Hardening P0-2/P0-3/P0-4: /launch 缺来源头拒绝、反斜杠路径�
     const launchRoute = routes.get(LAUNCH_PATH)
     assert.ok(launchRoute.methods.includes('GET') && launchRoute.methods.includes('POST'))
 
-    // Missing Origin and Referer -> 403 (cannot bypass launch ticket issuance!)
-    const noSourceRes = await launchRoute.fetch(
-      new Request(`http://127.0.0.1:51363${LAUNCH_PATH}`, {
+    // DSH Desktop Electron forwardWebRequest strips origin/referer/sec-fetch-site while keeping http://dsh.internal + loopback host + application/json -> 200
+    const desktopForwardedRes = await launchRoute.fetch(
+      new Request(`http://dsh.internal${LAUNCH_PATH}`, {
         method: 'POST',
         headers: { host: '127.0.0.1:51363', 'content-type': 'application/json' },
         body: JSON.stringify({ path: '/a' }),
       }),
     )
-    assert.equal(noSourceRes.status, 403, '来源头缺失时 POST /launch 必须返回 403')
+    assert.equal(desktopForwardedRes.status, 200, 'DSH Desktop 剥离来源头后的合法本地转发 POST /launch 必须放行 200')
+
+    // Explicit cross-site Origin -> 403; non-JSON content-type -> 415
+    const crossSiteOriginRes = await launchRoute.fetch(
+      new Request(`http://127.0.0.1:51363${LAUNCH_PATH}`, {
+        method: 'POST',
+        headers: {
+          host: '127.0.0.1:51363',
+          origin: 'https://evil.example',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ path: '/a' }),
+      }),
+    )
+    assert.equal(crossSiteOriginRes.status, 403, '携带跨站 Origin 的 POST /launch 必须返回 403')
+
+    const nonJsonRes = await launchRoute.fetch(
+      new Request(`http://dsh.internal${LAUNCH_PATH}`, {
+        method: 'POST',
+        headers: { host: '127.0.0.1:51363', 'content-type': 'text/plain' },
+        body: '{"path":"/a"}',
+      }),
+    )
+    assert.equal(nonJsonRes.status, 415, '非 JSON 的 POST /launch 必须返回 415')
 
     // Cross-port loopback via dsh.internal with host port -> 403
     const crossPortInternal = await launchRoute.fetch(

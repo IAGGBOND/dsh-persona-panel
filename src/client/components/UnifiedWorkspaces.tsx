@@ -223,10 +223,12 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
   React.useEffect(() => {
     const intervalMs = hasWorkingExternal ? 5_000 : 20_000
     let timer: number | null = null
+    const isHidden = () =>
+      typeof document !== 'undefined' && (document.hidden === true || document.visibilityState === 'hidden')
     const startPolling = () => {
       if (timer !== null) return
       timer = window.setInterval(() => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+        if (isHidden()) return
         void loadExternal({ includeArchived: showArchived })
       }, intervalMs)
     }
@@ -237,7 +239,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       }
     }
     const onVisibility = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      if (isHidden()) {
         stopPolling()
       } else {
         void loadExternal({ includeArchived: showArchived })
@@ -248,7 +250,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       void loadExternal({ includeArchived: showArchived })
       startPolling()
     }
-    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+    if (!isHidden()) {
       void loadExternal({ includeArchived: showArchived })
       startPolling()
     }

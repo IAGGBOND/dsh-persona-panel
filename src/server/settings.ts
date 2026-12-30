@@ -39,8 +39,11 @@ export const DEFAULT_QUOTAS_REFRESH_MS = 120_000
 export const MIN_STALE_SESSION_ARCHIVE_DAYS = 1
 export const MAX_STALE_SESSION_ARCHIVE_DAYS = 90
 export const DEFAULT_STALE_SESSION_ARCHIVE_DAYS = 3
+export const MIN_IFRAME_IDLE_HIBERNATE_MINUTES = 0
+export const MAX_IFRAME_IDLE_HIBERNATE_MINUTES = 240
+export const DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES = 10
 
-export const GLASS_PRESETS = Object.freeze(['smoky', 'clear', 'solid', 'midnight', 'obsidian'] as const)
+export const GLASS_PRESETS = Object.freeze(['smoky', 'clear', 'solid', 'midnight', 'obsidian', 'flat'] as const)
 export const HOME_SECTION_IDS = Object.freeze([
   'needsYou',
   'quotas',
@@ -87,6 +90,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoLanding: true,
   autoHidePersonaSectionsWhenOffline: true,
   hidePersonaPixel: false,
+  iframeIdleHibernateMinutes: DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES,
   quotasRefreshIntervalMs: DEFAULT_QUOTAS_REFRESH_MS,
   staleSessionArchiveDays: DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   homeSections: DEFAULT_HOME_SECTIONS,
@@ -223,6 +227,7 @@ function cloneDefaultSettings(): PluginSettings {
     autoLanding: DEFAULT_SETTINGS.autoLanding,
     autoHidePersonaSectionsWhenOffline: DEFAULT_SETTINGS.autoHidePersonaSectionsWhenOffline,
     hidePersonaPixel: DEFAULT_SETTINGS.hidePersonaPixel,
+    iframeIdleHibernateMinutes: DEFAULT_SETTINGS.iframeIdleHibernateMinutes,
     quotasRefreshIntervalMs: DEFAULT_SETTINGS.quotasRefreshIntervalMs,
     staleSessionArchiveDays: DEFAULT_SETTINGS.staleSessionArchiveDays,
     homeSections: DEFAULT_HOME_SECTIONS.map((s) => ({ ...s })),
@@ -610,6 +615,13 @@ function validateField(
       return parseIntRange(value, MIN_TEXT_BYTES, MAX_TEXT_BYTES_LIMIT, 'maxTextBytes')
     case 'maxImageBytes':
       return parseIntRange(value, MIN_IMAGE_BYTES, MAX_IMAGE_BYTES_LIMIT, 'maxImageBytes')
+    case 'iframeIdleHibernateMinutes':
+      return parseIntRange(
+        value,
+        MIN_IFRAME_IDLE_HIBERNATE_MINUTES,
+        MAX_IFRAME_IDLE_HIBERNATE_MINUTES,
+        'iframeIdleHibernateMinutes',
+      )
     case 'quotasRefreshIntervalMs':
       return parseIntRange(value, MIN_QUOTAS_REFRESH_MS, MAX_QUOTAS_REFRESH_MS, 'quotasRefreshIntervalMs')
     case 'staleSessionArchiveDays':
@@ -742,6 +754,16 @@ function readEnvLayer(env: NodeJS.ProcessEnv = process.env, homeDir = homedir())
   if (typeof env?.DSH_PERSONA_HIDE_PIXEL === 'string' && env.DSH_PERSONA_HIDE_PIXEL.trim() !== '') {
     const b = parseBoolEnv(env.DSH_PERSONA_HIDE_PIXEL)
     if (b.ok) layer.hidePersonaPixel = b.value
+  }
+
+  if (typeof env?.DSH_PERSONA_IFRAME_IDLE_HIBERNATE_MINUTES === 'string' && env.DSH_PERSONA_IFRAME_IDLE_HIBERNATE_MINUTES.trim() !== '') {
+    const r = parseIntRange(
+      env.DSH_PERSONA_IFRAME_IDLE_HIBERNATE_MINUTES,
+      MIN_IFRAME_IDLE_HIBERNATE_MINUTES,
+      MAX_IFRAME_IDLE_HIBERNATE_MINUTES,
+      'iframeIdleHibernateMinutes',
+    )
+    if (r.ok) layer.iframeIdleHibernateMinutes = r.value
   }
 
   if (typeof env?.DSH_PERSONA_QUOTAS_REFRESH_MS === 'string' && env.DSH_PERSONA_QUOTAS_REFRESH_MS.trim() !== '') {

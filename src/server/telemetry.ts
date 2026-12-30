@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { appendFile, mkdir, readFile, rename, stat } from 'node:fs/promises'
+import { appendFile, mkdir, open, rename, stat } from 'node:fs/promises'
 import type { RouteTelemetryResponse, TelemetryContextBreakdown, TelemetryTurnInfo } from '../shared/types'
 import {
   DEFAULT_GHOST_GRACE_MS,
@@ -8,6 +8,8 @@ import {
   DEFAULT_MAX_SNAPSHOTS,
   DEFAULT_MAX_TELEMETRY_BYTES,
   DEFAULT_SNAPSHOT_TTL_MS,
+  DEFAULT_STARTUP_TAIL_BYTES,
+  MAX_TELEMETRY_TEXT_CHARS,
   TELEMETRY_FILE,
   classifySource,
   toPositiveInt,
@@ -104,6 +106,8 @@ export interface TelemetryTrackerOptions extends LogOptions {
   maxLastTurns?: number
   snapshotTtlMs?: number
   maxTelemetryBytes?: number
+  startupTailBytes?: number
+  maxTextChars?: number
 }
 
 export interface TelemetryTracker {
@@ -245,10 +249,43 @@ function pruneMapByTtlAndCap<K, V>(
   }
 }
 
+export function truncateTelemetryText(raw: unknown, maxChars = MAX_TELEMETRY_TEXT_CHARS): string {
+  const str = typeof raw === 'string' ? raw : ''
+  if (str.length <= maxChars) return str
+  const prefix = `[len=${str.length}]`
+  const keep = Math.max(0, maxChars - prefix.length)
+  return keep > 0 ? `${prefix}${str.slice(-keep)}` : prefix.slice(0, maxChars)
+}
+
+async function readTailText(filePath: string, maxBytes: number): Promise<string> {
+  const fh = await open(filePath, 'r')
+  try {
+    const info = await fh.stat()
+    if (info.size <= 0) return ''
+    const readSize = Math.min(info.size, Math.max(1, maxBytes))
+    const startOffset = Math.max(0, info.size - readSize)
+    const buf = Buffer.allocUnsafe(readSize)
+    let totalRead = 0
+    while (totalRead < readSize) {
+      const { bytesRead } = await fh.read(buf, totalRead, readSize - totalRead, startOffset + totalRead)
+      if (bytesRead <= 0) break
+      totalRead += bytesRead
+    }
+    const text = buf.subarray(0, totalRead).toString('utf8')
+    if (startOffset > 0) {
+      const firstNl = text.indexOf('\n')
+      return firstNl >= 0 ? text.slice(firstNl + 1) : ''
+    }
+    return text
+  } finally {
+    await fh.close()
+  }
+}
+
 export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): TelemetryTracker {
   const telemetryFile = options.telemetryFile || TELEMETRY_FILE
   const telemetryDir = path.dirname(telemetryFile)
-  const fetchRaw = options.fetchRaw || fetchRawPersonaSessions
+  const customFetchRaw = options.fetchRaw || null
   const ghostGraceMs = typeof options.ghostGraceMs === 'number' && options.ghostGraceMs >= 0
     ? options.ghostGraceMs
     : DEFAULT_GHOST_GRACE_MS
@@ -264,6 +301,12 @@ export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): T
   const maxTelemetryBytes = typeof options.maxTelemetryBytes === 'number' && options.maxTelemetryBytes > 0
     ? options.maxTelemetryBytes
     : DEFAULT_MAX_TELEMETRY_BYTES
+  const startupTailBytes = typeof options.startupTailBytes === 'number' && options.startupTailBytes > 0
+    ? Math.floor(options.startupTailBytes)
+    : DEFAULT_STARTUP_TAIL_BYTES
+  const maxTextChars = typeof options.maxTextChars === 'number' && options.maxTextChars > 0
+    ? Math.floor(options.maxTextChars)
+    : MAX_TELEMETRY_TEXT_CHARS
 
   const snapshots = new Map<string, SessionSnapshot>()
   const activeTurns = new Map<string, ActiveTurnState>()
@@ -279,7 +322,7 @@ export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): T
 
   async function loadPersistedHistory(): Promise<void> {
     try {
-      const content = await readFile(telemetryFile, 'utf8')
+      const content = await readTailText(telemetryFile, startupTailBytes)
       const lines = content.trim().split('\n').slice(-Math.min(maxLastTurns, 200))
       let badLines = 0
       for (const line of lines) {
@@ -376,7 +419,7 @@ export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): T
     pendingSends.set(target.sessionId, {
       t0: now,
       startTokens: snap ? snap.outputTokens : null,
-      baselineText: snap ? snap.lastText : null,
+      baselineText: snap ? truncateTelemetryText(snap.lastText, maxTextChars) : null,
     })
     schedulePoll(500)
   }
@@ -477,7 +520,7 @@ export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): T
       const cwd = typeof item?.workspace_cwd === 'string' && item.workspace_cwd.trim()
         ? item.workspace_cwd.trim()
         : (typeof item?.cwd === 'string' ? item.cwd.trim() : '')
-      const lastText = typeof item?.last_text === 'string' ? item.last_text : ''
+      const lastText = truncateTelemetryText(item?.last_text, maxTextChars)
       const stateSinceMs = Date.parse(item?.state_since ?? '') || 0
 
       const snap: SessionSnapshot = {
@@ -517,7 +560,7 @@ export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): T
             t0 = stateSinceMs
           }
           const startTokens = pending?.startTokens ?? prev?.outputTokens ?? outputTokens
-          const baselineText = pending?.baselineText ?? prev?.lastText ?? lastText
+          const baselineText = truncateTelemetryText(pending?.baselineText ?? prev?.lastText ?? lastText, maxTextChars)
           turn = {
             t0,
             t1: null,
@@ -599,7 +642,12 @@ export function createTelemetryTracker(options: TelemetryTrackerOptions = {}): T
     if (closed || polling) return
     polling = true
     try {
-      const result = await fetchRaw()
+      const result = customFetchRaw
+        ? await customFetchRaw()
+        : await fetchRawPersonaSessions({
+            cacheTtlMs: activeTurns.size > 0 || pendingSends.size > 0 ? 500 : undefined,
+            logger: options.logger,
+          })
       lastFetchAt = Date.now()
       if (Array.isArray(result?.rawList)) {
         ingestRawSessions(result.rawList, lastFetchAt)

@@ -8,6 +8,7 @@ import type {
 import {
   DEFAULT_ATTENTION_CACHE_TTL_MS,
   DEFAULT_MACHINE_ID,
+  MAX_PARSE_CACHE_ENTRIES,
   classifySource,
   folderName,
 } from './constants'
@@ -15,6 +16,8 @@ import { readLocalPersonaConfig, type PersonaConfig } from './config'
 import { sanitizeHttpUrl } from './security'
 import { extractErrorCode, logWarn, type LogOptions } from './logger'
 import {
+  clearRawSessionsCache,
+  fetchRawPersonaSessions,
   isNoiseExternalSession,
   type RawPersonaSession,
   type SessionTrackerLike,
@@ -93,8 +96,26 @@ export interface PromoteOptions extends LogOptions {
 
 const attentionCache = new Map<string, { fetchedAt: number; snapshot: AttentionSnapshot }>()
 
+function setBoundedAttentionCache(
+  key: string,
+  entry: { fetchedAt: number; snapshot: AttentionSnapshot },
+): void {
+  if (attentionCache.has(key)) {
+    attentionCache.delete(key)
+  } else if (attentionCache.size >= MAX_PARSE_CACHE_ENTRIES) {
+    const oldestKey = attentionCache.keys().next().value
+    if (oldestKey !== undefined) attentionCache.delete(oldestKey)
+  }
+  attentionCache.set(key, entry)
+}
+
 export function clearAttentionCache(): void {
   attentionCache.clear()
+  clearRawSessionsCache()
+}
+
+export function getAttentionCacheSize(): number {
+  return attentionCache.size
 }
 
 export function parseTimestamp(value: unknown): number {
@@ -769,14 +790,36 @@ export async function getAttentionSnapshot(
   const authHeaders = { ...personaHeaders, authorization: `Bearer ${cfg.token}`, accept: 'application/json' }
   const plainHeaders = { ...personaHeaders, accept: 'application/json' }
 
-  const [healthRes, machinesRes, interactionsRes, todosRes, inboxRes, sessionsRes] = await Promise.all([
+  const [healthRes, machinesRes, interactionsRes, todosRes, inboxRes, rawSessionsRes] = await Promise.all([
     fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/health`, plainHeaders, Math.min(timeoutMs, 2_000), 'attention.health', '/api/v1/health', options),
     fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/machines`, authHeaders, timeoutMs, 'attention.machines', '/api/v1/machines', options),
     fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/interactions`, authHeaders, timeoutMs, 'attention.interactions', '/api/v1/interactions', options),
     fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/todos?closed_limit=50&fields=list`, authHeaders, timeoutMs, 'attention.todos', '/api/v1/todos', options),
     fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/inbox?sources=all&folded=omit`, authHeaders, timeoutMs, 'attention.inbox', '/api/v1/inbox', options),
-    fetchJsonSafe(fetchImpl, `${cfg.baseUrl}/api/v1/sessions`, authHeaders, timeoutMs, 'attention.sessions', '/api/v1/sessions', options),
+    fetchRawPersonaSessions({
+      config: cfg,
+      fetchImpl,
+      timeoutMs,
+      bypassCache,
+      now,
+      logger: options.logger,
+    }),
   ])
+
+  const sessionsRes: FetchJsonResult = rawSessionsRes.error
+    ? {
+        ok: false,
+        status: rawSessionsRes.error.startsWith('http-') ? Number(rawSessionsRes.error.slice(5)) || 0 : 0,
+        latencyMs: rawSessionsRes.latencyMs ?? 0,
+        data: null,
+        error: rawSessionsRes.error,
+      }
+    : {
+        ok: true,
+        status: 200,
+        latencyMs: rawSessionsRes.latencyMs ?? 0,
+        data: { sessions: rawSessionsRes.rawList },
+      }
 
   const anyOnline = Boolean(healthRes.ok || sessionsRes.ok || todosRes.ok || machinesRes.ok)
 
@@ -841,7 +884,7 @@ export async function getAttentionSnapshot(
     tracker: options.tracker || null,
   })
 
-  attentionCache.set(cacheKey, { fetchedAt: now, snapshot })
+  setBoundedAttentionCache(cacheKey, { fetchedAt: now, snapshot })
   return snapshot
 }
 

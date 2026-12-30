@@ -48,11 +48,14 @@ import {
 } from './server/engines'
 import {
   DEFAULT_HOME_SECTIONS,
+  DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES,
   DEFAULT_ROUTES,
   DEFAULT_SETTINGS,
   DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   GLASS_PRESETS,
+  MAX_IFRAME_IDLE_HIBERNATE_MINUTES,
   MAX_STALE_SESSION_ARCHIVE_DAYS,
+  MIN_IFRAME_IDLE_HIBERNATE_MINUTES,
   MIN_STALE_SESSION_ARCHIVE_DAYS,
   clearSettingsCache,
   getEffectiveSettings,
@@ -108,9 +111,12 @@ import {
   computeEffectiveTurnMetrics,
   createTelemetryTracker,
   extractSendTarget,
+  truncateTelemetryText,
 } from './server/telemetry'
 import {
   archiveStalePersonaSessions,
+  clearRawSessionsCache,
+  fetchRawPersonaSessions,
   filterStaleSessions,
   isInternalAssistantSession,
   isNoiseExternalSession,
@@ -123,10 +129,12 @@ import {
 import {
   buildCrossEngineAnalytics,
   clearAnalyticsCache,
+  getAnalyticsCacheStats,
 } from './server/analytics'
 import {
   buildPromoteDraft,
   clearAttentionCache,
+  getAttentionCacheSize,
   getAttentionSnapshot,
   promoteDshSession,
 } from './server/attention'
@@ -160,8 +168,9 @@ import {
   validateCustomHttpProvider,
   type QuotaHostContextLike,
 } from './server/quotas'
-import { rewriteUpstreamPathWithToken, startGlassProxy } from './server/proxy'
+import { rewriteUpstreamPathWithToken, startGlassProxy, type GlassProxyHandle } from './server/proxy'
 import {
+  clearFilePreviewCache,
   isSensitivePath,
   readDshLedgerCwds,
   resolveAllowedRoots,
@@ -266,8 +275,11 @@ export {
   validateCustomEngine,
   DEFAULT_SETTINGS,
   DEFAULT_HOME_SECTIONS,
+  DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES,
   DEFAULT_ROUTES,
   DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
+  MIN_IFRAME_IDLE_HIBERNATE_MINUTES,
+  MAX_IFRAME_IDLE_HIBERNATE_MINUTES,
   MIN_STALE_SESSION_ARCHIVE_DAYS,
   MAX_STALE_SESSION_ARCHIVE_DAYS,
   GLASS_PRESETS,
@@ -310,9 +322,12 @@ export {
   buildDarkBootScript,
   injectGlassThemeHtml,
   extractSendTarget,
+  truncateTelemetryText,
   MAX_PLAUSIBLE_TPS,
   computeEffectiveTurnMetrics,
   createTelemetryTracker,
+  clearRawSessionsCache,
+  fetchRawPersonaSessions,
   isSubagentSession,
   isInternalAssistantSession,
   isNoiseExternalSession,
@@ -322,8 +337,10 @@ export {
   archiveStalePersonaSessions,
   togglePersonaArchive,
   clearAnalyticsCache,
+  getAnalyticsCacheStats,
   buildCrossEngineAnalytics,
   clearAttentionCache,
+  getAttentionCacheSize,
   getAttentionSnapshot,
   buildPromoteDraft,
   promoteDshSession,
@@ -356,6 +373,8 @@ export {
   validateCustomHttpProvider,
   rewriteUpstreamPathWithToken,
   startGlassProxy,
+  clearFilePreviewCache,
+  readDshLedgerCwds,
   isSensitivePath,
   resolveAllowedRoots,
   serveLocalFile,
@@ -392,10 +411,21 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
   setPluginConfig(pluginConfig)
   syncEngineRegistryFromSettings(getEffectiveSettingsSync())
   const tracker = createTelemetryTracker()
-  const proxy = startGlassProxy(tracker)
+  let proxy: GlassProxyHandle | null = null
+  let disposed = false
+  const ensureProxy = (): GlassProxyHandle => {
+    if (!proxy) {
+      proxy = startGlassProxy(tracker)
+    }
+    return proxy
+  }
   ctx.effect(() => () => {
+    disposed = true
     tracker.close()
-    proxy.close()
+    if (proxy) {
+      proxy.close()
+      proxy = null
+    }
   }, 'dsh-persona-panel: glass proxy and telemetry')
 
   const getAllowedRoots = async (): Promise<string[]> => {
@@ -432,7 +462,7 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
               }
               const cfg = await readLocalPersonaConfig()
               const online = await probePersonaHealth(cfg)
-              const listenPort = await proxy.getPort()
+              const listenPort = proxy ? await proxy.getPort() : null
               const proxyOrigin = listenPort !== null ? `http://127.0.0.1:${listenPort}` : ''
               return Response.json(
                 {
@@ -449,7 +479,7 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
               )
             }
 
-            const writeCheck = validateWriteRequest(request, { requireSourceHeader: true })
+            const writeCheck = validateWriteRequest(request, { strictLoopbackPort: true })
             if (!writeCheck.ok) {
               return Response.json(
                 { ok: false, error: writeCheck.error },
@@ -497,7 +527,7 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
             const token = cfg.token
             const online = await probePersonaHealth(cfg)
             if (probeOnly) {
-              const listenPort = await proxy.getPort()
+              const listenPort = proxy ? await proxy.getPort() : null
               const proxyOrigin = listenPort !== null ? `http://127.0.0.1:${listenPort}` : ''
               return Response.json(
                 {
@@ -514,14 +544,21 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
               )
             }
 
+            if (disposed) {
+              return Response.json(
+                { ok: false, error: '插件已卸载' },
+                { status: 503, headers: { 'cache-control': 'no-store' } },
+              )
+            }
+            const activeProxy = ensureProxy()
             for (const trustedOrigin of resolveTrustedParentOriginsFromRequest(request)) {
-              proxy.registerParentOrigin(trustedOrigin)
+              activeProxy.registerParentOrigin(trustedOrigin)
             }
 
             const suffix = targetPath === '/' ? '' : targetPath
-            const listenPort = await proxy.getPort()
+            const listenPort = await activeProxy.getPort()
             const expectedProxyOrigin = listenPort !== null ? `http://127.0.0.1:${listenPort}` : ''
-            const launchSession = await proxy.issueLaunchSession(targetPath)
+            const launchSession = await activeProxy.issueLaunchSession(targetPath)
             let verifiedProxyUrl = ''
             if (launchSession?.url && expectedProxyOrigin) {
               try {
@@ -671,10 +708,10 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
             }
             const url = new URL(request.url)
             const bypassCache = url.searchParams.get('fresh') === '1'
-            const proxyPort = await proxy.getPort()
+            const proxyOnline = proxy ? (await proxy.getPort()) !== null : true
             const data = await getAttentionSnapshot({
               bypassCache,
-              proxyOnline: proxyPort !== null,
+              proxyOnline,
               tracker,
             })
             return Response.json(data, { headers: { 'cache-control': 'no-store' } })
@@ -878,6 +915,7 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
             try {
               await writePersonaToken(body.token, boundOrigin !== undefined ? { boundOrigin } : {})
               clearPersonaConfigCache()
+              clearRawSessionsCache()
               clearAttentionCache()
               clearTodosCache()
               clearQuotasCache()
@@ -942,9 +980,11 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
             const result = await handleSettingsMutation(body || {}, {
               onChange: () => {
                 clearPersonaConfigCache()
+                clearRawSessionsCache()
                 clearAttentionCache()
                 clearTodosCache()
                 clearAnalyticsCache()
+                clearFilePreviewCache()
                 clearQuotasCache()
               },
             })
@@ -1050,9 +1090,14 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
               const url = new URL(request.url)
               const bypassCache = url.searchParams.get('fresh') === '1'
               const tzParam = url.searchParams.get('tz') || undefined
+              const lightweight =
+                url.searchParams.get('lite') === '1' ||
+                url.searchParams.get('lightweight') === '1' ||
+                url.searchParams.get('markdown') === '0'
               const data = await getTodoProjectionSnapshot({
                 bypassCache,
                 timeZone: tzParam,
+                includeMarkdown: !lightweight,
                 tracker,
               })
               return Response.json(data, { headers: { 'cache-control': 'no-store' } })

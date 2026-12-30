@@ -230,6 +230,7 @@ export function HomeTodosCard({
     onMutationSynced,
     bannerInfoMs: 2400,
     bannerErrorMs: 4000,
+    lightweight: true,
   })
   const [newTitle, setNewTitle] = React.useState('')
   const [dueToday, setDueToday] = React.useState(false)

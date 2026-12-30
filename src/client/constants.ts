@@ -41,7 +41,10 @@ export const HOME_TODOS_DUE_DEFAULT_LIMIT = 6
 export const HOME_TODOS_PROJECT_DEFAULT_LIMIT = 5
 export const HOME_DOCS_DEFAULT_LIMIT = 5
 export const QUOTAS_REFRESH_INTERVAL_MS = 120_000
+export const HOME_QUOTAS_VISIBILITY_COOLDOWN_MS = 5 * 60 * 1000
 export const DEFAULT_STALE_SESSION_ARCHIVE_DAYS = 3
+export const DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES = 10
+export const MAX_PREVIEW_TABS = 8
 export const STYLE_ID = 'dsh-persona-panel-styles'
 
 export const GLASS_PRESET_IDS: readonly GlassPreset[] = [
@@ -50,6 +53,7 @@ export const GLASS_PRESET_IDS: readonly GlassPreset[] = [
   'solid',
   'midnight',
   'obsidian',
+  'flat',
 ] as const
 
 export interface GlassPresetOptionDef {
@@ -65,6 +69,7 @@ export const GLASS_PRESET_OPTIONS: readonly GlassPresetOptionDef[] = [
   { id: 'solid', enTag: 'Solid', labelKey: 'settings.glassSolid', descKey: 'settings.glassSolidDesc' },
   { id: 'midnight', enTag: 'Midnight', labelKey: 'settings.glassMidnight', descKey: 'settings.glassMidnightDesc' },
   { id: 'obsidian', enTag: 'Obsidian', labelKey: 'settings.glassObsidian', descKey: 'settings.glassObsidianDesc' },
+  { id: 'flat', enTag: 'Flat', labelKey: 'settings.glassFlat', descKey: 'settings.glassFlatDesc' },
 ] as const
 
 export interface BuiltinRouteDef extends RouteTabConfig {
@@ -108,6 +113,7 @@ export const DEFAULT_CLIENT_SETTINGS: ClientPluginSettings = {
   autoLanding: true,
   autoHidePersonaSectionsWhenOffline: true,
   hidePersonaPixel: false,
+  iframeIdleHibernateMinutes: DEFAULT_IFRAME_IDLE_HIBERNATE_MINUTES,
   quotasRefreshIntervalMs: QUOTAS_REFRESH_INTERVAL_MS,
   staleSessionArchiveDays: DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
   homeSections: DEFAULT_HOME_SECTIONS,

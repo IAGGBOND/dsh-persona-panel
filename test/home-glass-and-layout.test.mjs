@@ -64,7 +64,7 @@ test('unified plugin-wide glass preset CSS variables: 五套和谐磨砂预设�
   assert.match(clearVars, /--dsh-glass-bg:\s*rgba\(14,\s*17,\s*24,\s*0\.54\)/)
   assert.match(clearVars, /--dsh-glass-blur:\s*14px/)
   assert.match(solidVars, /--dsh-glass-bg:\s*rgba\(14,\s*17,\s*24,\s*0\.80?\)/)
-  assert.match(solidVars, /--dsh-glass-blur:\s*24px/)
+  assert.match(solidVars, /--dsh-glass-blur:\s*12px/)
   assert.match(midnightVars, /--dsh-glass-bg:\s*rgba\(12,\s*20,\s*34,\s*0\.60?\)/, 'midnight 应为深海冷蓝灰磨砂')
   assert.match(midnightVars, /--dsh-glass-border:\s*rgba\(148,\s*197,\s*255,\s*0\.16\)/, 'midnight 应带冰蓝微光边')
   assert.match(obsidianVars, /--dsh-glass-bg:\s*rgba\(22,\s*19,\s*17,\s*0\.62\)/, 'obsidian 应为偏暖炭黑低蓝光磨砂')

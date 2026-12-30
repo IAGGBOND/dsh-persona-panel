@@ -2,12 +2,13 @@ import type * as ReactNS from 'react'
 import type { GlassPreset } from '../../shared/types'
 import type { TranslateFn } from '../globals'
 import type { ClientRuntime } from '../runtime'
-import { isNativeTabRoute } from '../frame-host'
+import { isNativeTabRoute, trimPreviewTabsLru } from '../frame-host'
 import {
   ANALYTICS_ROUTE,
   DEFAULT_CLIENT_SETTINGS,
   DOCS_ROUTE,
   FILE_PATH,
+  MAX_PREVIEW_TABS,
   NS,
   PREVIEW_CHUNK_LINES,
   ROUTES,
@@ -351,7 +352,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
   tabsRef.current = tabs
   activeTabIdRef.current = activeTabId
 
-  const { route, iframeRoute, observedRoute, nonce, target } = hostSnap
+  const { route, iframeRoute, observedRoute, nonce, target, hibernated, hibernatedReason } = hostSnap
 
   React.useEffect(() => {
     setHostSnap(frameHost.getSnapshot())
@@ -372,7 +373,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
     return () => {
       mountedRef.current = false
       if (!isPreview && token > 0) {
-        frameHost.savePreviewTabsSnapshot(tabsRef.current, activeTabIdRef.current)
+        frameHost.savePreviewTabsSnapshot(tabsRef.current, activeTabIdRef.current, { unloadAll: true })
         frameHost.detachMount(token)
       }
       if (dragCleanupRef.current) {
@@ -404,8 +405,12 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
     frameHost.syncPrefs({
       hidePersonaPixel,
       glassPreset: activeGlassPreset,
+      idleHibernateMinutes:
+        typeof effectiveSettings.iframeIdleHibernateMinutes === 'number'
+          ? effectiveSettings.iframeIdleHibernateMinutes
+          : DEFAULT_CLIENT_SETTINGS.iframeIdleHibernateMinutes,
     })
-  }, [frameHost, isPreview, hidePersonaPixel, activeGlassPreset])
+  }, [frameHost, isPreview, hidePersonaPixel, activeGlassPreset, effectiveSettings.iframeIdleHibernateMinutes])
 
   const openPreviewFile = React.useCallback(async (rawPath: string, line: number | null = null, endLine: number | null = null, baseCwd = '') => {
     const seq = ++previewReqSeqRef.current
@@ -424,16 +429,24 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
     previewTabReqsRef.current.set(reqKey, { seq, controller, rawPath, reqKey })
 
     const existingNow = tabsRef.current.find(x => x.id === reqKey || x.id === rawPath || (x.path === rawPath && (x.baseCwd || '') === cwd))
+    const accessNow = Date.now()
+    const targetTabId = existingNow ? existingNow.id : reqKey
     setTabs((prev) => {
       const exists = prev.find(x => x.id === reqKey || x.id === rawPath || (x.path === rawPath && (x.baseCwd || '') === cwd))
+      let nextList: any[]
       if (exists) {
         closedPreviewGenRef.current.delete(exists.id)
         previewTabReqsRef.current.set(exists.id, { seq, controller, rawPath, reqKey })
-        return prev.map(x => (x.id === exists.id ? { ...x, loading: true, error: null, line, endLine } : x))
+        nextList = prev.map(x => (x.id === exists.id ? { ...x, loading: true, error: null, line, endLine, contentUnloaded: false, lastAccessedAt: accessNow } : x))
+      } else {
+        nextList = [...prev, { id: reqKey, path: rawPath, baseCwd: cwd, name: rawPath.split(/[\\/]/).pop() || rawPath, loading: true, error: null, line, endLine, contentUnloaded: false, lastAccessedAt: accessNow }]
       }
-      return [...prev, { id: reqKey, path: rawPath, baseCwd: cwd, name: rawPath.split(/[\\/]/).pop() || rawPath, loading: true, error: null, line, endLine }]
+      return trimPreviewTabsLru(nextList, exists ? exists.id : reqKey, {
+        maxTabs: MAX_PREVIEW_TABS,
+        unloadInactive: true,
+      }).tabs
     })
-    setActiveTabId(existingNow ? existingNow.id : reqKey)
+    setActiveTabId(targetTabId)
     try {
       const qs = new URLSearchParams({ path: rawPath })
       if (cwd) qs.set('cwd', cwd)
@@ -474,7 +487,26 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
           ? (line ? 'source' : (existing?.mdMode || 'rendered'))
           : undefined
         const deduped = prev.filter(x => x.id !== realId && x.id !== reqKey && !(x.path === rawPath && (x.baseCwd || '') === cwd))
-        return [...deduped, { id: realId, ...data, baseCwd: cwd, loading: false, error: null, line, endLine, ...(nextMdMode ? { mdMode: nextMdMode } : {}) }]
+        const updated = [
+          ...deduped,
+          {
+            id: realId,
+            ...data,
+            baseCwd: cwd,
+            loading: false,
+            error: null,
+            contentUnloaded: false,
+            lastAccessedAt: Date.now(),
+            line,
+            endLine,
+            ...(nextMdMode ? { mdMode: nextMdMode } : {}),
+          },
+        ]
+        const preferredActive = activeTabIdRef.current === reqKey || activeTabIdRef.current === null ? realId : activeTabIdRef.current
+        return trimPreviewTabsLru(updated, preferredActive, {
+          maxTabs: MAX_PREVIEW_TABS,
+          unloadInactive: true,
+        }).tabs
       })
       setActiveTabId((cur) => (cur === reqKey || cur === null ? realId : cur))
     } catch (err: any) {
@@ -507,6 +539,25 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
   const panelTitle = t('panel.title')
   const hasSessionTelemetry = Boolean(telemetry?.hasSession)
 
+  const selectPreviewTab = React.useCallback((tabId: string) => {
+    const accessNow = Date.now()
+    setActiveTabId(tabId)
+    setTabs((prev) => {
+      const touched = prev.map((tab) => (tab.id === tabId ? { ...tab, lastAccessedAt: accessNow } : tab))
+      return trimPreviewTabsLru(touched, tabId, {
+        maxTabs: MAX_PREVIEW_TABS,
+        unloadInactive: true,
+      }).tabs
+    })
+  }, [])
+
+  React.useEffect(() => {
+    if (isPreview || !activeTab) return
+    if (activeTab.contentUnloaded === true && !activeTab.loading && !activeTab.error && activeTab.path) {
+      void openPreviewFile(activeTab.path, activeTab.line ?? null, activeTab.endLine ?? null, activeTab.baseCwd || '')
+    }
+  }, [isPreview, activeTab?.id, activeTab?.contentUnloaded, activeTab?.loading, activeTab?.error, activeTab?.path, activeTab?.line, activeTab?.endLine, activeTab?.baseCwd, openPreviewFile])
+
   React.useEffect(() => {
     if (isPreview) return
     frameHost.updateStage({
@@ -537,7 +588,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
   ])
 
   React.useEffect(() => {
-    if (isPreview || isNativeRoute) return
+    if (isPreview || isNativeRoute || hibernated) return
     let cancelled = false
     let reqSeq = 0
     let controller: AbortController | null = null
@@ -608,7 +659,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
         } catch {}
       }
     }
-  }, [frameHost, isPreview, observedRoute, isTelemetryLive, isNativeRoute])
+  }, [frameHost, isPreview, observedRoute, isTelemetryLive, isNativeRoute, hibernated])
 
   const closeTab = React.useCallback((id: string) => {
     const closeGen = ++previewReqSeqRef.current
@@ -741,6 +792,10 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
       setNativeReloadNonce((n) => n + 1)
       return
     }
+    if (hibernated) {
+      frameHost.wake()
+      return
+    }
     frameHost.handleReload()
   }
 
@@ -850,6 +905,20 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
       h(
         'div',
         { className: 'dsh-persona-panel-actions' },
+        !isNativeRoute &&
+          !hibernated &&
+          target?.online !== false &&
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-persona-panel-btn',
+              'data-action': 'hibernate-persona',
+              title: t('action.hibernateTitle'),
+              onClick: () => frameHost.hibernate('manual'),
+            },
+            t('action.hibernate'),
+          ),
         h(
           'button',
           {
@@ -927,6 +996,47 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
             },
           }),
         !isNativeRoute &&
+          hibernated &&
+          h(
+            'div',
+            {
+              className: 'dsh-persona-offline dsh-persona-hibernated',
+              'data-state': 'hibernated',
+              'data-reason': hibernatedReason || 'manual',
+            },
+            h(
+              'div',
+              { className: 'dsh-persona-offline-card' },
+              h('div', { className: 'dsh-persona-offline-title' }, t('hibernate.title')),
+              h(
+                'div',
+                { className: 'dsh-persona-offline-desc' },
+                t(hibernatedReason === 'idle' ? 'hibernate.descIdle' : 'hibernate.descManual'),
+              ),
+              h(
+                'div',
+                { className: 'dsh-persona-offline-meta' },
+                `${t('hibernate.savedRoute')}: ${observedRoute || iframeRoute || '/'}`,
+              ),
+              h(
+                'div',
+                { className: 'dsh-persona-offline-actions' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-persona-offline-btn',
+                    'data-primary': 'true',
+                    'data-action': 'wake-persona',
+                    onClick: () => frameHost.wake(),
+                  },
+                  t('hibernate.wake'),
+                ),
+              ),
+            ),
+          ),
+        !isNativeRoute &&
+          !hibernated &&
           target &&
           target.online === false &&
           h(
@@ -935,8 +1045,20 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
             h(
               'div',
               { className: 'dsh-persona-offline-card' },
-              h('div', { className: 'dsh-persona-offline-title' }, t('offline.title')),
+              h(
+                'div',
+                { className: 'dsh-persona-offline-title' },
+                target.errorStatus === 401 || target.errorStatus === 403
+                  ? t('offline.launchErrorTitle')
+                  : t('offline.title'),
+              ),
               h('div', { className: 'dsh-persona-offline-desc' }, t('offline.desc')),
+              target.error &&
+                h(
+                  'div',
+                  { className: 'dsh-persona-offline-meta', 'data-role': 'launch-error' },
+                  `${t('offline.errorLabel')}: ${target.error}`,
+                ),
               target.upstreamBase &&
                 h('div', { className: 'dsh-persona-offline-meta' }, `${t('offline.endpoint')}: ${target.upstreamBase}`),
               h(
@@ -966,6 +1088,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
           ),
         !usePersistentDom &&
           !isPreview &&
+          !hibernated &&
           target &&
           target.online !== false &&
           target.url &&
@@ -984,6 +1107,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
             allow: 'clipboard-read; clipboard-write; fullscreen',
           }),
         !isNativeRoute &&
+          !hibernated &&
           (!target || ((!target.url || target.launchNonce !== nonce) && target.online !== false)) &&
           h('div', { className: 'dsh-persona-panel-loading', role: 'status' }, t('status.loading')),
       ),
@@ -1013,7 +1137,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
                     className: 'dsh-persona-preview-tab',
                     'data-active': tab.id === activeTab.id ? 'true' : 'false',
                     title: tab.path,
-                    onClick: () => setActiveTabId(tab.id),
+                    onClick: () => selectPreviewTab(tab.id),
                   },
                   h('span', { className: 'dsh-persona-preview-tab-name' }, tab.name),
                   h(

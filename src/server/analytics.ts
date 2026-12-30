@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises'
+import { open, readFile, stat } from 'node:fs/promises'
 import type {
   AnalyticsDailyRow,
   AnalyticsModelRow,
@@ -8,6 +8,7 @@ import type {
   EngineMeta,
 } from '../shared/types'
 import {
+  DEFAULT_PARSE_CACHE_IDLE_TTL_MS,
   DSH_LEDGER_FILE,
   MAX_PARSE_CACHE_ENTRIES,
   TELEMETRY_FILE,
@@ -23,14 +24,18 @@ import {
   type EngineRegistry,
 } from './engines'
 
-type StatFn = (p: string) => Promise<{ mtimeMs: number; size: number }>
+type StatLike = { mtimeMs: number; size: number; ino?: number }
+type StatFn = (p: string) => Promise<StatLike>
 type ReadFileFn = (p: string, enc: BufferEncoding) => Promise<string>
+type ReadRangeFn = (p: string, start: number, length: number) => Promise<Buffer>
 
 export interface BuildCrossEngineAnalyticsOptions extends LogOptions {
   telemetryFile?: string
   ledgerFile?: string
   statImpl?: StatFn
   readFileImpl?: ReadFileFn
+  readRangeImpl?: ReadRangeFn
+  cacheTtlMs?: number
   now?: number
   registry?: EngineRegistry | null
 }
@@ -38,12 +43,17 @@ export interface BuildCrossEngineAnalyticsOptions extends LogOptions {
 interface TelemetryParseCacheEntry {
   mtimeMs: number
   size: number
-  records: Record<string, unknown>[]
+  ino?: number
+  byteOffset: number
+  committedRecords: Record<string, unknown>[]
+  tailRecord: Record<string, unknown> | null
+  lastAccessedAt: number
 }
 
 interface LedgerParseCacheEntry {
   mtimeMs: number
   size: number
+  lastAccessedAt: number
   ledger: Record<string, unknown>
 }
 
@@ -80,48 +90,228 @@ function percentile(sortedNums: number[], p: number): number | null {
 
 const telemetryParseCache = new Map<string, TelemetryParseCacheEntry>()
 const ledgerParseCache = new Map<string, LedgerParseCacheEntry>()
+let parseCacheEvictTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearEvictTimer(): void {
+  if (parseCacheEvictTimer !== null) {
+    clearTimeout(parseCacheEvictTimer)
+    parseCacheEvictTimer = null
+  }
+}
 
 export function clearAnalyticsCache(): void {
+  clearEvictTimer()
   telemetryParseCache.clear()
   ledgerParseCache.clear()
 }
 
+export function getAnalyticsCacheStats(): { telemetryEntries: number; ledgerEntries: number } {
+  return {
+    telemetryEntries: telemetryParseCache.size,
+    ledgerEntries: ledgerParseCache.size,
+  }
+}
+
+function pruneExpiredMap<V extends { lastAccessedAt: number }>(
+  cache: Map<string, V>,
+  now: number,
+  ttlMs: number,
+): void {
+  if (ttlMs <= 0) {
+    cache.clear()
+    return
+  }
+  for (const [key, entry] of cache.entries()) {
+    if (now - entry.lastAccessedAt > ttlMs) {
+      cache.delete(key)
+    }
+  }
+}
+
+function scheduleIdleCacheEviction(ttlMs: number): void {
+  if (ttlMs <= 0 || (telemetryParseCache.size === 0 && ledgerParseCache.size === 0)) {
+    clearEvictTimer()
+    return
+  }
+  if (parseCacheEvictTimer !== null) return
+  const timer = setTimeout(() => {
+    parseCacheEvictTimer = null
+    const now = Date.now()
+    pruneExpiredMap(telemetryParseCache, now, ttlMs)
+    pruneExpiredMap(ledgerParseCache, now, ttlMs)
+    if (telemetryParseCache.size > 0 || ledgerParseCache.size > 0) {
+      scheduleIdleCacheEviction(ttlMs)
+    }
+  }, ttlMs)
+  if (typeof (timer as { unref?: () => void }).unref === 'function') {
+    ;(timer as { unref: () => void }).unref()
+  }
+  parseCacheEvictTimer = timer
+}
+
 function setBoundedCache<V>(cache: Map<string, V>, key: string, value: V): void {
-  if (cache.size >= MAX_PARSE_CACHE_ENTRIES && !cache.has(key)) {
+  if (cache.has(key)) {
+    cache.delete(key)
+  } else if (cache.size >= MAX_PARSE_CACHE_ENTRIES) {
     const firstKey = cache.keys().next().value
     if (firstKey !== undefined) cache.delete(firstKey)
   }
   cache.set(key, value)
 }
 
+async function readFileRangeDefault(filePath: string, start: number, length: number): Promise<Buffer> {
+  if (length <= 0) return Buffer.alloc(0)
+  const fh = await open(filePath, 'r')
+  try {
+    const buf = Buffer.allocUnsafe(length)
+    let totalRead = 0
+    while (totalRead < length) {
+      const { bytesRead } = await fh.read(buf, totalRead, length - totalRead, start + totalRead)
+      if (bytesRead <= 0) break
+      totalRead += bytesRead
+    }
+    return totalRead === length ? buf : buf.subarray(0, totalRead)
+  } finally {
+    await fh.close()
+  }
+}
+
+function parseJsonlChunkBuffer(buf: Buffer): {
+  completeRecords: Record<string, unknown>[]
+  consumedBytes: number
+  tailRecord: Record<string, unknown> | null
+} {
+  if (buf.length === 0) {
+    return { completeRecords: [], consumedBytes: 0, tailRecord: null }
+  }
+  const lastNl = buf.lastIndexOf(0x0a)
+  const completeRecords: Record<string, unknown>[] = []
+  let consumedBytes = 0
+  if (lastNl >= 0) {
+    consumedBytes = lastNl + 1
+    const completeText = buf.subarray(0, lastNl).toString('utf8')
+    for (const line of completeText.split('\n')) {
+      if (!line.trim()) continue
+      try {
+        const rec = JSON.parse(line)
+        if (rec && typeof rec === 'object') completeRecords.push(rec as Record<string, unknown>)
+      } catch {}
+    }
+  }
+  let tailRecord: Record<string, unknown> | null = null
+  if (consumedBytes < buf.length) {
+    const trailingText = buf.subarray(consumedBytes).toString('utf8').trim()
+    if (trailingText) {
+      try {
+        const rec = JSON.parse(trailingText)
+        if (rec && typeof rec === 'object') tailRecord = rec as Record<string, unknown>
+      } catch {}
+    }
+  }
+  return { completeRecords, consumedBytes, tailRecord }
+}
+
+function isSameInode(prevIno: number | undefined, nextIno: number | undefined): boolean {
+  if (prevIno === undefined || nextIno === undefined) return true
+  return prevIno === nextIno
+}
+
+function assembleTelemetryRecords(entry: TelemetryParseCacheEntry): Record<string, unknown>[] {
+  return entry.tailRecord ? [...entry.committedRecords, entry.tailRecord] : entry.committedRecords
+}
+
 async function readCachedTelemetryRecords(
   telemetryFile: string,
   statImpl: StatFn,
   readFileImpl: ReadFileFn,
-  options: LogOptions = {},
+  now: number,
+  cacheTtlMs: number,
+  options: BuildCrossEngineAnalyticsOptions = {},
 ): Promise<Record<string, unknown>[]> {
+  pruneExpiredMap(telemetryParseCache, now, cacheTtlMs)
   try {
     const info = await statImpl(telemetryFile)
     const cached = telemetryParseCache.get(telemetryFile)
-    if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
-      return cached.records
+    if (
+      cached &&
+      cached.mtimeMs === info.mtimeMs &&
+      cached.size === info.size &&
+      isSameInode(cached.ino, info.ino)
+    ) {
+      cached.lastAccessedAt = now
+      setBoundedCache(telemetryParseCache, telemetryFile, cached)
+      scheduleIdleCacheEviction(cacheTtlMs)
+      return assembleTelemetryRecords(cached)
     }
-    const raw = await readFileImpl(telemetryFile, 'utf8')
-    const lines = raw.trim().split('\n')
-    const records: Record<string, unknown>[] = []
-    for (const line of lines) {
-      if (!line.trim()) continue
-      try {
-        const rec = JSON.parse(line)
-        if (rec && typeof rec === 'object') records.push(rec as Record<string, unknown>)
-      } catch {}
+
+    const canIncrementalRead = Boolean(
+      cached &&
+        isSameInode(cached.ino, info.ino) &&
+        info.size >= cached.byteOffset &&
+        (!options.readFileImpl || Boolean(options.readRangeImpl)),
+    )
+
+    if (canIncrementalRead && cached) {
+      const readRange = options.readRangeImpl || readFileRangeDefault
+      const deltaLen = info.size - cached.byteOffset
+      const chunk = await readRange(telemetryFile, cached.byteOffset, deltaLen)
+      const parsed = parseJsonlChunkBuffer(chunk)
+      if (parsed.completeRecords.length > 0) {
+        cached.committedRecords.push(...parsed.completeRecords)
+      }
+      cached.byteOffset += parsed.consumedBytes
+      cached.tailRecord = parsed.tailRecord
+      cached.mtimeMs = info.mtimeMs
+      cached.size = info.size
+      if (info.ino !== undefined) cached.ino = info.ino
+      cached.lastAccessedAt = now
+      setBoundedCache(telemetryParseCache, telemetryFile, cached)
+      scheduleIdleCacheEviction(cacheTtlMs)
+      return assembleTelemetryRecords(cached)
     }
-    setBoundedCache(telemetryParseCache, telemetryFile, {
-      mtimeMs: info.mtimeMs,
-      size: info.size,
-      records,
-    })
-    return records
+
+    let entry: TelemetryParseCacheEntry
+    if (!options.readFileImpl && !options.readRangeImpl) {
+      const fullBuf = await readFileRangeDefault(telemetryFile, 0, info.size)
+      const parsed = parseJsonlChunkBuffer(fullBuf)
+      entry = {
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        ...(info.ino !== undefined ? { ino: info.ino } : {}),
+        byteOffset: parsed.consumedBytes,
+        committedRecords: parsed.completeRecords,
+        tailRecord: parsed.tailRecord,
+        lastAccessedAt: now,
+      }
+    } else if (options.readRangeImpl) {
+      const fullBuf = await options.readRangeImpl(telemetryFile, 0, info.size)
+      const parsed = parseJsonlChunkBuffer(fullBuf)
+      entry = {
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        ...(info.ino !== undefined ? { ino: info.ino } : {}),
+        byteOffset: parsed.consumedBytes,
+        committedRecords: parsed.completeRecords,
+        tailRecord: parsed.tailRecord,
+        lastAccessedAt: now,
+      }
+    } else {
+      const raw = await readFileImpl(telemetryFile, 'utf8')
+      const buf = Buffer.from(raw, 'utf8')
+      const parsed = parseJsonlChunkBuffer(buf)
+      entry = {
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        ...(info.ino !== undefined ? { ino: info.ino } : {}),
+        byteOffset: parsed.consumedBytes,
+        committedRecords: parsed.completeRecords,
+        tailRecord: parsed.tailRecord,
+        lastAccessedAt: now,
+      }
+    }
+    setBoundedCache(telemetryParseCache, telemetryFile, entry)
+    scheduleIdleCacheEviction(cacheTtlMs)
+    return assembleTelemetryRecords(entry)
   } catch (err) {
     telemetryParseCache.delete(telemetryFile)
     const code = extractErrorCode(err)
@@ -136,12 +326,18 @@ async function readCachedLedger(
   ledgerFile: string,
   statImpl: StatFn,
   readFileImpl: ReadFileFn,
+  now: number,
+  cacheTtlMs: number,
   options: LogOptions = {},
 ): Promise<Record<string, unknown> | null> {
+  pruneExpiredMap(ledgerParseCache, now, cacheTtlMs)
   try {
     const info = await statImpl(ledgerFile)
     const cached = ledgerParseCache.get(ledgerFile)
     if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+      cached.lastAccessedAt = now
+      setBoundedCache(ledgerParseCache, ledgerFile, cached)
+      scheduleIdleCacheEviction(cacheTtlMs)
       return cached.ledger
     }
     const rawLedger = await readFileImpl(ledgerFile, 'utf8')
@@ -149,8 +345,10 @@ async function readCachedLedger(
     setBoundedCache(ledgerParseCache, ledgerFile, {
       mtimeMs: info.mtimeMs,
       size: info.size,
+      lastAccessedAt: now,
       ledger,
     })
+    scheduleIdleCacheEviction(cacheTtlMs)
     return ledger
   } catch (err) {
     ledgerParseCache.delete(ledgerFile)
@@ -171,6 +369,9 @@ export async function buildCrossEngineAnalytics(
   const statImpl = options.statImpl || stat
   const readFileImpl = options.readFileImpl || readFile
   const now = typeof options.now === 'number' ? options.now : Date.now()
+  const cacheTtlMs = typeof options.cacheTtlMs === 'number' && options.cacheTtlMs >= 0
+    ? options.cacheTtlMs
+    : DEFAULT_PARSE_CACHE_IDLE_TTL_MS
   const normalizedRange: 'today' | '7d' | '30d' | 'all' =
     range === 'today' || range === '7d' || range === '30d' || range === 'all' ? range : '7d'
 
@@ -244,7 +445,7 @@ export async function buildCrossEngineAnalytics(
   const allTokPerSecs: number[] = []
   const recentTurns: AnalyticsRecentTurn[] = []
 
-  const telemetryRecords = await readCachedTelemetryRecords(telemetryFile, statImpl, readFileImpl, options)
+  const telemetryRecords = await readCachedTelemetryRecords(telemetryFile, statImpl, readFileImpl, now, cacheTtlMs, options)
   for (const rec of telemetryRecords) {
     const ts = Number(rec?.ts) || 0
     if (cutoffMs > 0 && ts < cutoffMs) continue
@@ -317,7 +518,7 @@ export async function buildCrossEngineAnalytics(
     })
   }
 
-  const ledger = await readCachedLedger(ledgerFile, statImpl, readFileImpl, options)
+  const ledger = await readCachedLedger(ledgerFile, statImpl, readFileImpl, now, cacheTtlMs, options)
   if (ledger && typeof ledger === 'object') {
     const sessionsObj = ledger?.sessions && typeof ledger.sessions === 'object'
       ? (ledger.sessions as Record<string, Record<string, unknown>>)
