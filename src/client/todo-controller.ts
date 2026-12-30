@@ -315,10 +315,23 @@ const sharedStore: SharedTodoLiveStore = {
 }
 
 function broadcastSharedSnapshot(next: TodoProjectionSnapshot | null): void {
-  sharedStore.snapshot = next
+  let effective = next
+  const prev = sharedStore.snapshot
+  if (
+    effective &&
+    effective.markdownSnapshot === '' &&
+    prev &&
+    prev.markdownSnapshot &&
+    prev.updatedAt === effective.updatedAt &&
+    prev.counts?.totalOpen === effective.counts?.totalOpen &&
+    prev.counts?.completedTotal === effective.counts?.completedTotal
+  ) {
+    effective = { ...effective, markdownSnapshot: prev.markdownSnapshot }
+  }
+  sharedStore.snapshot = effective
   for (const fn of sharedStore.snapshotListeners) {
     try {
-      fn(next)
+      fn(effective)
     } catch {}
   }
 }

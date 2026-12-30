@@ -2099,7 +2099,7 @@ test('Hotfix-2: macOS Electron file:/null origin + dsh.internal 下 MessageChann
   }
 })
 
-test('R2-Hardening P0-2/P0-3/P0-4: /launch 缺来源头拒绝、反斜杠路径与客户端出站端点锁定、原子令牌写入与环境变量显式绑定', async () => {
+test('R2-Hardening P0-2/P0-3/P0-4: /launch DSH Desktop 回环放行与跨站来源拒绝、反斜杠路径与客户端出站端点锁定、原子令牌写入与环境变量显式绑定', async () => {
   // 1. Unified strict relative path validator rejects protocol-relative, backslash, control chars & external URLs
   for (const bad of ['//evil.com', '/\\evil.com', '/\\evil.com/a', 'https://evil.com', '/a\nb', '/a\0b', '']) {
     assert.equal(normalizeSafeRelativePath(bad), null, `应拒绝非法启动路径: ${JSON.stringify(bad)}`)

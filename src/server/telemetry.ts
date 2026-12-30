@@ -264,19 +264,32 @@ async function readTailText(filePath: string, maxBytes: number): Promise<string>
     if (info.size <= 0) return ''
     const readSize = Math.min(info.size, Math.max(1, maxBytes))
     const startOffset = Math.max(0, info.size - readSize)
-    const buf = Buffer.allocUnsafe(readSize)
+    const prefixByte = startOffset > 0 ? 1 : 0
+    const totalToRead = readSize + prefixByte
+    const buf = Buffer.allocUnsafe(totalToRead)
     let totalRead = 0
-    while (totalRead < readSize) {
-      const { bytesRead } = await fh.read(buf, totalRead, readSize - totalRead, startOffset + totalRead)
+    while (totalRead < totalToRead) {
+      const { bytesRead } = await fh.read(
+        buf,
+        totalRead,
+        totalToRead - totalRead,
+        startOffset - prefixByte + totalRead,
+      )
       if (bytesRead <= 0) break
       totalRead += bytesRead
     }
-    const text = buf.subarray(0, totalRead).toString('utf8')
+    const filled = buf.subarray(0, totalRead)
     if (startOffset > 0) {
-      const firstNl = text.indexOf('\n')
-      return firstNl >= 0 ? text.slice(firstNl + 1) : ''
+      if (filled.length <= 1) return ''
+      // If the byte immediately preceding startOffset is LF, startOffset is already a clean line boundary
+      if (filled[0] === 0x0a) {
+        return filled.subarray(1).toString('utf8')
+      }
+      // Otherwise skip the partial first line in raw bytes before UTF-8 decoding to avoid split multibyte chars
+      const firstNl = filled.indexOf(0x0a, 1)
+      return firstNl >= 0 ? filled.subarray(firstNl + 1).toString('utf8') : ''
     }
-    return text
+    return filled.toString('utf8')
   } finally {
     await fh.close()
   }

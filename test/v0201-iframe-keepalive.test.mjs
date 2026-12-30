@@ -97,7 +97,15 @@ function createDomKeepaliveHarness(
 
   const notifyMutationObservers = (target, type) => {
     for (const mo of mutationObservers) {
-      if (!mo.disconnected && mo.target && mo.target.contains(target)) {
+      if (mo.disconnected) continue
+      const matched = mo.observations.some((obs) => {
+        if (!obs.target) return false
+        if (obs.options?.subtree === true) {
+          return obs.target.contains(target)
+        }
+        return obs.target === target
+      })
+      if (matched) {
         mo.cb([{ target, type }])
       }
     }
@@ -285,15 +293,18 @@ function createDomKeepaliveHarness(
     constructor(cb) {
       this.cb = cb
       this.target = null
+      this.observations = []
       this.disconnected = false
       mutationObservers.add(this)
     }
-    observe(target) {
+    observe(target, options = {}) {
       this.target = target
+      this.observations.push({ target, options })
       this.disconnected = false
     }
     disconnect() {
       this.target = null
+      this.observations = []
       this.disconnected = true
     }
   }

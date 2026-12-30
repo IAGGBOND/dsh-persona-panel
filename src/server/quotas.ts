@@ -27,7 +27,25 @@ const CLI_TIMEOUT_MS = 8_000
 export const AGY_HUB_TIMEOUT_MS = 4_000
 export const AGY_CLI_TIMEOUT_MS = 15_000
 export const AGY_TOTAL_BUDGET_MS = 18_000
+export const DEFAULT_QUOTA_REFRESH_BUDGET_MS = 8_500
 const BALANCE_FETCH_TIMEOUT_MS = 8_000
+
+function composeQuotaSignal(timeoutMs: number, externalSignal?: AbortSignal): AbortSignal {
+  const safeMs = Math.max(1, Math.floor(timeoutMs))
+  const timeoutSignal = AbortSignal.timeout(safeMs)
+  if (!externalSignal) return timeoutSignal
+  if (externalSignal.aborted) return externalSignal
+  if (typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([externalSignal, timeoutSignal])
+  }
+  const controller = new AbortController()
+  const abortWith = (reason: unknown) => {
+    if (!controller.signal.aborted) controller.abort(reason)
+  }
+  externalSignal.addEventListener('abort', () => abortWith(externalSignal.reason), { once: true })
+  timeoutSignal.addEventListener('abort', () => abortWith(timeoutSignal.reason), { once: true })
+  return controller.signal
+}
 
 const BUILTIN_PROVIDER_IDS = new Set(['antigravity', 'codex', 'dsh'])
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/u
@@ -50,6 +68,8 @@ export interface QuotaReadHelpers {
   readCodex?: (() => Promise<ProviderQuotaResult>) | null
   readAntigravity?: (() => Promise<ProviderQuotaResult>) | null
   readPersonaConfig?: (() => Promise<PersonaConfig>) | null
+  signal?: AbortSignal
+  budgetMs?: number
 }
 
 export interface InternalQuotaProviderEntry {
@@ -104,7 +124,12 @@ export interface CommandRunResult {
   stderr: string
 }
 
-export type RunCommandFn = (command: string, args: string[], timeoutMs?: number) => Promise<CommandRunResult>
+export type RunCommandFn = (
+  command: string,
+  args: string[],
+  timeoutMs?: number,
+  signal?: AbortSignal,
+) => Promise<CommandRunResult>
 
 export interface ReadAntigravityQuotaOptions {
   config?: PersonaConfig
@@ -117,6 +142,7 @@ export interface ReadAntigravityQuotaOptions {
   totalBudgetMs?: number
   nowFn?: () => number
   skipHub?: boolean
+  signal?: AbortSignal
 }
 
 export interface GetQuotasSnapshotOptions {
@@ -132,6 +158,8 @@ export interface GetQuotasSnapshotOptions {
   registry?: QuotaRegistry
   configPath?: string | null
   cachePath?: string | null
+  signal?: AbortSignal
+  budgetMs?: number
 }
 
 export type RefreshProviderQuotaOptions = Omit<GetQuotasSnapshotOptions, 'bypassCache'>
@@ -904,7 +932,15 @@ function resolveLocalCommand(command: string): string | null {
   return null
 }
 
-function runLocalCommand(command: string, args: string[], timeoutMs = CLI_TIMEOUT_MS): Promise<CommandRunResult> {
+function runLocalCommand(
+  command: string,
+  args: string[],
+  timeoutMs = CLI_TIMEOUT_MS,
+  signal?: AbortSignal,
+): Promise<CommandRunResult> {
+  if (signal?.aborted) {
+    return Promise.resolve({ ok: false, reason: 'aborted', stdout: '', stderr: '' })
+  }
   const executable = resolveLocalCommand(command)
   if (executable === null) {
     return Promise.resolve({ ok: false, reason: 'not-installed', stdout: '', stderr: '' })
@@ -920,16 +956,26 @@ function runLocalCommand(command: string, args: string[], timeoutMs = CLI_TIMEOU
     let stdout = ''
     let stderr = ''
     let settled = false
+    const onAbort = (): void => {
+      try { child.kill('SIGTERM') } catch {}
+      finish({ ok: false, reason: 'aborted', stdout, stderr })
+    }
     const finish = (value: CommandRunResult): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      if (signal) {
+        try { signal.removeEventListener('abort', onAbort) } catch {}
+      }
       resolve(value)
+    }
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true })
     }
     const timer = setTimeout(() => {
       try { child.kill('SIGTERM') } catch {}
       finish({ ok: false, reason: 'timeout', stdout, stderr })
-    }, timeoutMs)
+    }, Math.max(1, Math.floor(timeoutMs)))
     child.stdout.setEncoding('utf8')
     child.stderr.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => { stdout += chunk })
@@ -1020,44 +1066,104 @@ export async function resolveDeepSeekKeys(ctx: QuotaHostContextLike | null | und
 async function readDshBalance(
   ctx: QuotaHostContextLike | null,
   fetchImpl: typeof fetch = fetch,
+  timeoutMs = BALANCE_FETCH_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<ProviderQuotaResult> {
+  if (signal?.aborted) return unavailable('dsh', 'aborted')
+  const deadline = Date.now() + Math.max(1, Math.floor(timeoutMs))
   try {
     const account = ctx?.get?.('deepseekAccount') as { getBalance?(opts: Record<string, unknown>): Promise<unknown> } | undefined
     if (typeof account?.getBalance === 'function') {
-      const parsed = parseAccountBalance(
-        await account.getBalance({
-          version: '1.1.2',
-          locale: 'zh-CN',
-          timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
-        }),
-      )
+      const remForAccount = Math.max(1, deadline - Date.now())
+      const balancePromise = account.getBalance({
+        version: '1.1.2',
+        locale: 'zh-CN',
+        timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
+      })
+      const rawBalance = await new Promise<unknown>((resolve, reject) => {
+        let done = false
+        const onAbort = () => {
+          if (done) return
+          done = true
+          clearTimeout(t)
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+        }
+        const t = setTimeout(() => {
+          if (done) return
+          done = true
+          if (signal) {
+            try { signal.removeEventListener('abort', onAbort) } catch {}
+          }
+          reject(Object.assign(new Error('timeout'), { name: 'TimeoutError' }))
+        }, remForAccount)
+        if (signal) {
+          if (signal.aborted) {
+            onAbort()
+            return
+          }
+          signal.addEventListener('abort', onAbort, { once: true })
+        }
+        balancePromise.then(
+          (val) => {
+            if (done) return
+            done = true
+            clearTimeout(t)
+            if (signal) {
+              try { signal.removeEventListener('abort', onAbort) } catch {}
+            }
+            resolve(val)
+          },
+          (err) => {
+            if (done) return
+            done = true
+            clearTimeout(t)
+            if (signal) {
+              try { signal.removeEventListener('abort', onAbort) } catch {}
+            }
+            reject(err)
+          },
+        )
+      })
+      const parsed = parseAccountBalance(rawBalance)
       if (parsed !== null) return parsed
     }
-  } catch {}
+  } catch (err) {
+    if (signal?.aborted) return unavailable('dsh', 'aborted')
+    const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
+    if (errName === 'TimeoutError' && Date.now() >= deadline) {
+      return unavailable('dsh', 'timeout')
+    }
+  }
 
   try {
+    if (signal?.aborted) return unavailable('dsh', 'aborted')
     const keys = await resolveDeepSeekKeys(ctx)
     if (keys.length === 0) return unavailable('dsh', 'not-configured')
     let lastReason = 'unavailable'
     for (const key of keys) {
+      if (signal?.aborted) return unavailable('dsh', 'aborted')
+      const rem = deadline - Date.now()
+      if (rem <= 0) return unavailable('dsh', 'timeout')
       const res = await fetchImpl('https://api.deepseek.com/user/balance', {
         headers: {
           authorization: `Bearer ${key}`,
           accept: 'application/json',
         },
-        signal: AbortSignal.timeout(BALANCE_FETCH_TIMEOUT_MS),
+        signal: composeQuotaSignal(Math.min(timeoutMs, rem), signal),
       })
       if (res.ok) return parsePlatformBalance(await res.json())
       lastReason = `http-${res.status}`
     }
     return unavailable('dsh', lastReason)
   } catch (err) {
+    if (signal?.aborted) return unavailable('dsh', 'aborted')
     const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
     return unavailable('dsh', errName === 'TimeoutError' ? 'timeout' : 'unreachable')
   }
 }
 
-function readCodexQuota(): Promise<ProviderQuotaResult> {
+function readCodexQuota(timeoutMs = CLI_TIMEOUT_MS, signal?: AbortSignal): Promise<ProviderQuotaResult> {
+  if (signal?.aborted) return Promise.resolve(unavailable('codex', 'aborted'))
   const executable = resolveLocalCommand('codex')
   if (executable === null) return Promise.resolve(unavailable('codex', 'not-installed'))
   return new Promise((resolve) => {
@@ -1070,14 +1176,21 @@ function readCodexQuota(): Promise<ProviderQuotaResult> {
     }
     let buffer = ''
     let settled = false
+    const onAbort = (): void => finish(unavailable('codex', 'aborted'))
     const finish = (value: ProviderQuotaResult): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      if (signal) {
+        try { signal.removeEventListener('abort', onAbort) } catch {}
+      }
       try { child.kill('SIGTERM') } catch {}
       resolve(value)
     }
-    const timer = setTimeout(() => finish(unavailable('codex', 'timeout')), CLI_TIMEOUT_MS)
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    const timer = setTimeout(() => finish(unavailable('codex', 'timeout')), Math.max(1, Math.floor(timeoutMs)))
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
       buffer += chunk
@@ -1127,13 +1240,14 @@ async function readAntigravityQuotaFromHub(
   options: ReadAntigravityQuotaOptions = {},
   hubDeadline?: number,
 ): Promise<ProviderQuotaResult | null> {
+  if (options.signal?.aborted) return null
   const nowFn = options.nowFn ?? Date.now
   const remainingHubMs = (): number => (hubDeadline === undefined ? AGY_HUB_TIMEOUT_MS : hubDeadline - nowFn())
   if (remainingHubMs() <= 0) return null
 
   const cfg = options.config || await (options.readConfig || readLocalPersonaConfig)()
   if (!cfg || cfg.remoteBlocked || !cfg.token) return null
-  if (remainingHubMs() <= 0) return null
+  if (options.signal?.aborted || remainingHubMs() <= 0) return null
 
   const fetchImpl = options.fetchImpl ?? fetch
   const perReqTimeoutMs = typeof options.hubTimeoutMs === 'number' && options.hubTimeoutMs > 0
@@ -1146,6 +1260,7 @@ async function readAntigravityQuotaFromHub(
   }
 
   async function getHubJson(apiPath: string): Promise<Record<string, unknown> | null> {
+    if (options.signal?.aborted) return null
     const rem = remainingHubMs()
     if (rem <= 0) return null
     const effTimeout = Math.max(1, Math.min(perReqTimeoutMs, Math.floor(rem)))
@@ -1153,7 +1268,7 @@ async function readAntigravityQuotaFromHub(
       const res = await fetchImpl(`${cfg.baseUrl}/api/v1${apiPath}`, {
         headers,
         redirect: 'error',
-        signal: AbortSignal.timeout(effTimeout),
+        signal: composeQuotaSignal(effTimeout, options.signal),
       })
       if (!res.ok) return null
       return asRecord(await res.json())
@@ -1264,6 +1379,10 @@ export async function readAntigravityQuota(
     : defaultHubPhaseBudget
   const hubDeadline = Math.min(deadline, startedAt + hubBudgetMs)
 
+  if (opts.signal?.aborted) {
+    return unavailable('antigravity', 'aborted')
+  }
+
   // 1. Prefer fast local Persona Hub query bounded by hubDeadline before falling back to local agy CLI
   if (!opts.skipHub) {
     try {
@@ -1274,6 +1393,10 @@ export async function readAntigravityQuota(
     }
   }
 
+  if (opts.signal?.aborted) {
+    return unavailable('antigravity', 'aborted')
+  }
+
   // 2. Fallback: local `agy usage --json` capped by remaining overall deadline
   const runCommandImpl = opts.runCommandImpl ?? runLocalCommand
   const remForJson = Math.floor(deadline - nowFn())
@@ -1281,8 +1404,8 @@ export async function readAntigravityQuota(
     return unavailable('antigravity', 'timeout')
   }
 
-  const jsonResult = await runCommandImpl('agy', ['usage', '--json'], Math.min(cliTimeoutMs, remForJson))
-  if (jsonResult.reason === 'not-installed' || jsonResult.reason === 'timeout') {
+  const jsonResult = await runCommandImpl('agy', ['usage', '--json'], Math.min(cliTimeoutMs, remForJson), opts.signal)
+  if (jsonResult.reason === 'not-installed' || jsonResult.reason === 'timeout' || jsonResult.reason === 'aborted') {
     return unavailable('antigravity', jsonResult.reason)
   }
   if (jsonResult.stdout && jsonResult.stdout.trim() !== '') {
@@ -1290,12 +1413,16 @@ export async function readAntigravityQuota(
     if (parsedJson.available) return parsedJson
   }
 
+  if (opts.signal?.aborted) {
+    return unavailable('antigravity', 'aborted')
+  }
+
   const remForTsv = Math.floor(deadline - nowFn())
   if (remForTsv <= 0) {
     return unavailable('antigravity', 'timeout')
   }
 
-  const tsvResult = await runCommandImpl('agy', ['usage'], Math.min(cliTimeoutMs, remForTsv))
+  const tsvResult = await runCommandImpl('agy', ['usage'], Math.min(cliTimeoutMs, remForTsv), opts.signal)
   if (!tsvResult.ok && tsvResult.stdout.trim() === '') {
     return unavailable('antigravity', tsvResult.reason || jsonResult.reason || 'unavailable')
   }
@@ -1310,7 +1437,11 @@ async function readCustomHttpProvider(
   ctx: QuotaHostContextLike | null,
   helpers: QuotaReadHelpers = {},
 ): Promise<ProviderQuotaResult> {
+  if (helpers.signal?.aborted) return unavailable(def.id, 'aborted')
   const fetchImpl = helpers.fetchImpl ?? fetch
+  const timeoutMs = typeof helpers.budgetMs === 'number' && helpers.budgetMs > 0
+    ? Math.min(BALANCE_FETCH_TIMEOUT_MS, Math.floor(helpers.budgetMs))
+    : BALANCE_FETCH_TIMEOUT_MS
   const headers: Record<string, string> = { accept: 'application/json' }
   if (def.apiKeyEnv) {
     const secret = await resolveSecretFromEnvRef(ctx, def.apiKeyEnv)
@@ -1325,7 +1456,7 @@ async function readCustomHttpProvider(
     const res = await fetchImpl(def.url, {
       method: def.method || 'GET',
       headers,
-      signal: AbortSignal.timeout(BALANCE_FETCH_TIMEOUT_MS),
+      signal: composeQuotaSignal(timeoutMs, helpers.signal),
     })
     if (!res.ok) {
       return unavailable(def.id, `http-${res.status}`)
@@ -1381,6 +1512,7 @@ async function readCustomHttpProvider(
       ...(def.unit ? { unit: def.unit } : {}),
     }
   } catch (err) {
+    if (helpers.signal?.aborted) return unavailable(def.id, 'aborted')
     const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
     return unavailable(def.id, errName === 'TimeoutError' ? 'timeout' : 'unreachable')
   }
@@ -1401,6 +1533,14 @@ function createBuiltinDefinitions(): InternalQuotaProviderEntry[] {
           : readAntigravityQuota({
               fetchImpl: helpers.fetchImpl ?? fetch,
               readConfig: helpers.readPersonaConfig ?? undefined,
+              signal: helpers.signal,
+              ...(typeof helpers.budgetMs === 'number' && helpers.budgetMs > 0
+                ? {
+                    totalBudgetMs: helpers.budgetMs,
+                    cliTimeoutMs: Math.min(AGY_CLI_TIMEOUT_MS, helpers.budgetMs),
+                    hubBudgetMs: Math.min(AGY_HUB_TIMEOUT_MS, Math.max(1, Math.floor(helpers.budgetMs * 0.4))),
+                  }
+                : {}),
             }),
     },
     {
@@ -1411,7 +1551,14 @@ function createBuiltinDefinitions(): InternalQuotaProviderEntry[] {
       order: 20,
       builtin: true,
       read: (_ctx, helpers = {}) =>
-        typeof helpers.readCodex === 'function' ? helpers.readCodex() : readCodexQuota(),
+        typeof helpers.readCodex === 'function'
+          ? helpers.readCodex()
+          : readCodexQuota(
+              typeof helpers.budgetMs === 'number' && helpers.budgetMs > 0
+                ? Math.min(CLI_TIMEOUT_MS, helpers.budgetMs)
+                : CLI_TIMEOUT_MS,
+              helpers.signal,
+            ),
     },
     {
       id: 'dsh',
@@ -1421,7 +1568,16 @@ function createBuiltinDefinitions(): InternalQuotaProviderEntry[] {
       order: 30,
       builtin: true,
       read: (ctx, helpers = {}) =>
-        typeof helpers.readDsh === 'function' ? helpers.readDsh() : readDshBalance(ctx, helpers.fetchImpl ?? fetch),
+        typeof helpers.readDsh === 'function'
+          ? helpers.readDsh()
+          : readDshBalance(
+              ctx,
+              helpers.fetchImpl ?? fetch,
+              typeof helpers.budgetMs === 'number' && helpers.budgetMs > 0
+                ? Math.min(BALANCE_FETCH_TIMEOUT_MS, helpers.budgetMs)
+                : BALANCE_FETCH_TIMEOUT_MS,
+              helpers.signal,
+            ),
     },
   ]
 }
@@ -1930,6 +2086,54 @@ export async function handleQuotaProvidersMutation(
   return { ok: false, status: 400, error: `不支持的 action: ${action || '(empty)'}` }
 }
 
+function racePromiseWithBudget<T>(
+  promise: Promise<T>,
+  budgetMs: number,
+  signal: AbortSignal | undefined,
+  onTimeout: () => T,
+  onAbort: () => T,
+): Promise<T> {
+  if (signal?.aborted) return Promise.resolve(onAbort())
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const cleanup = () => {
+      clearTimeout(timer)
+      if (signal) {
+        try { signal.removeEventListener('abort', handleAbort) } catch {}
+      }
+    }
+    const handleAbort = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve(onAbort())
+    }
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve(onTimeout())
+    }, Math.max(1, Math.floor(budgetMs)))
+    if (signal) {
+      signal.addEventListener('abort', handleAbort, { once: true })
+    }
+    promise.then(
+      (val) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(val)
+      },
+      (err) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(err)
+      },
+    )
+  })
+}
+
 async function executeProviderRefresh(
   def: InternalQuotaProviderEntry,
   bucket: QuotaCacheBucket,
@@ -1939,23 +2143,78 @@ async function executeProviderRefresh(
   now: number,
   logger: typeof logWarn,
 ): Promise<ProviderQuotaResult> {
+  const effectiveBudgetMs = typeof helpers.budgetMs === 'number' && helpers.budgetMs > 0
+    ? Math.floor(helpers.budgetMs)
+    : DEFAULT_QUOTA_REFRESH_BUDGET_MS
+  const callerSignal = helpers.signal
+  if (callerSignal?.aborted) {
+    return decorateProviderQuota(def, unavailable(def.id, 'aborted'), {
+      updatedAt: now,
+      cached: false,
+      refreshing: false,
+    })
+  }
+
   const existingTask = bucket.inFlight.get(def.id)
   if (existingTask) {
-    return existingTask
+    return racePromiseWithBudget(
+      existingTask,
+      effectiveBudgetMs,
+      callerSignal,
+      () => {
+        const prev = bucket.providers.get(def.id)
+        if (prev && prev.available) {
+          return decorateProviderQuota(def, prev, { cached: true, refreshing: false, stale: true, lastError: 'timeout' })
+        }
+        return decorateProviderQuota(def, unavailable(def.id, 'timeout'), { updatedAt: now, cached: false, refreshing: false })
+      },
+      () => decorateProviderQuota(def, unavailable(def.id, 'aborted'), { updatedAt: now, cached: false, refreshing: false }),
+    )
+  }
+
+  const taskController = new AbortController()
+  const onCallerAbort = () => {
+    if (!taskController.signal.aborted) taskController.abort(callerSignal?.reason)
+  }
+  if (callerSignal) {
+    callerSignal.addEventListener('abort', onCallerAbort, { once: true })
+  }
+  const budgetTimer = setTimeout(() => {
+    if (!taskController.signal.aborted) taskController.abort(new Error('budget-timeout'))
+  }, effectiveBudgetMs)
+  const taskHelpers: QuotaReadHelpers = {
+    ...helpers,
+    budgetMs: effectiveBudgetMs,
+    signal: taskController.signal,
   }
 
   const task = (async (): Promise<ProviderQuotaResult> => {
     let fresh: ProviderQuotaResult
     try {
-      const raw = await def.read(ctx, helpers)
+      const raw = await racePromiseWithBudget(
+        def.read(ctx, taskHelpers),
+        effectiveBudgetMs,
+        callerSignal,
+        () => unavailable(def.id, 'timeout'),
+        () => unavailable(def.id, 'aborted'),
+      )
       const base = raw && typeof raw === 'object' ? raw : unavailable(def.id, 'bad-response')
       fresh = decorateProviderQuota(def, base)
     } catch (err) {
-      logger('quotas.read', `Quota reader failed for ${def.id}`, {
-        provider: def.id,
-        code: extractErrorCode(err),
-      })
-      fresh = decorateProviderQuota(def, unavailable(def.id, 'unreachable'))
+      if (callerSignal?.aborted) {
+        fresh = decorateProviderQuota(def, unavailable(def.id, 'aborted'))
+      } else {
+        logger('quotas.read', `Quota reader failed for ${def.id}`, {
+          provider: def.id,
+          code: extractErrorCode(err),
+        })
+        fresh = decorateProviderQuota(def, unavailable(def.id, 'unreachable'))
+      }
+    } finally {
+      clearTimeout(budgetTimer)
+      if (callerSignal) {
+        try { callerSignal.removeEventListener('abort', onCallerAbort) } catch {}
+      }
     }
 
     const refreshedAt = typeof fresh.updatedAt === 'number' && Number.isFinite(fresh.updatedAt) && fresh.updatedAt > 0
@@ -1975,6 +2234,14 @@ async function executeProviderRefresh(
       bucket.providers.set(def.id, stored)
       await persistCacheBucket(filePath, bucket, refreshedAt, logger)
       return stored
+    }
+
+    if (fresh.reason === 'aborted' || callerSignal?.aborted) {
+      return decorateProviderQuota(def, unavailable(def.id, 'aborted'), {
+        updatedAt: refreshedAt,
+        cached: false,
+        refreshing: false,
+      })
     }
 
     const failureReason = fresh.reason || 'unavailable'
@@ -2113,7 +2380,13 @@ export async function refreshProviderQuota(
     registry = defaultRegistry,
     configPath = undefined,
     cachePath = undefined,
+    signal = undefined,
+    budgetMs = DEFAULT_QUOTA_REFRESH_BUDGET_MS,
   } = options
+
+  if (signal?.aborted) {
+    return { ok: false, status: 499, providerId: normalizedId, error: 'request-aborted', reason: 'aborted' }
+  }
 
   const persisted = configPath === null ? null : await loadQuotaProvidersConfig({ configPath })
   const state = registry.buildActiveEntries(persisted)
@@ -2124,9 +2397,30 @@ export async function refreshProviderQuota(
 
   const filePath = resolveQuotasCachePath(cachePath)
   const bucket = await ensureCacheBucketLoaded(filePath, logger)
-  const helpers: QuotaReadHelpers = { fetchImpl, readDsh, readCodex, readAntigravity, readPersonaConfig }
+  const helpers: QuotaReadHelpers = {
+    fetchImpl,
+    readDsh,
+    readCodex,
+    readAntigravity,
+    readPersonaConfig,
+    signal,
+    budgetMs,
+  }
 
   const quota = await executeProviderRefresh(def, bucket, filePath, ctx, helpers, now, logger)
+  if (signal?.aborted || (!quota.available && quota.reason === 'aborted')) {
+    return {
+      ok: false,
+      status: 499,
+      providerId: def.id,
+      quota,
+      updatedAt: quota.updatedAt ?? now,
+      cached: false,
+      refreshFailed: true,
+      reason: 'aborted',
+      error: 'request-aborted',
+    }
+  }
   const refreshFailed = Boolean(quota.stale || !quota.available)
   return {
     ok: true,
@@ -2156,6 +2450,8 @@ export async function getQuotasSnapshot(options: GetQuotasSnapshotOptions = {}):
     registry = defaultRegistry,
     configPath = undefined,
     cachePath = undefined,
+    signal = undefined,
+    budgetMs = DEFAULT_QUOTA_REFRESH_BUDGET_MS,
   } = options
 
   const persisted = configPath === null
@@ -2164,7 +2460,15 @@ export async function getQuotasSnapshot(options: GetQuotasSnapshotOptions = {}):
   const state = registry.buildActiveEntries(persisted)
   const filePath = resolveQuotasCachePath(cachePath)
   const bucket = await ensureCacheBucketLoaded(filePath, logger)
-  const helpers: QuotaReadHelpers = { fetchImpl, readDsh, readCodex, readAntigravity, readPersonaConfig }
+  const helpers: QuotaReadHelpers = {
+    fetchImpl,
+    readDsh,
+    readCodex,
+    readAntigravity,
+    readPersonaConfig,
+    signal,
+    budgetMs,
+  }
 
   let providers: ProviderQuotaResult[]
 

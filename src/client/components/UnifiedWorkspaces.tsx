@@ -68,6 +68,13 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
   }
 
   React.useEffect(() => {
+    runtime.frameHost.setModalOverlayOpen('archive-stale-confirm', Boolean(archivePreview))
+    return () => {
+      runtime.frameHost.setModalOverlayOpen('archive-stale-confirm', false)
+    }
+  }, [runtime.frameHost, Boolean(archivePreview)])
+
+  React.useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
@@ -754,6 +761,7 @@ export function UnifiedWorkspaces({ runtime }: UnifiedWorkspacesProps) {
       open: Boolean(archivePreview),
       days: Number(archivePreview?.days) || staleArchiveDays,
       preview: archivePreview,
+      glassPreset: activeGlassPreset,
       t,
       onCancel: () => setArchivePreview(null),
       onConfirm: () => void executeArchiveStale(),

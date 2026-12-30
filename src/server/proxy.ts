@@ -775,7 +775,30 @@ export function startGlassProxy(
     socket.on('close', destroyBoth)
   })
 
+  let closed = false
+  let readySettled = false
+  let settleReady: (value: number | null) => void = () => {}
+  let activeOnError: ((err: NodeJS.ErrnoException) => void) | null = null
+  let activeOnListening: (() => void) | null = null
+
+  const clearListenHandlers = (): void => {
+    if (activeOnError) {
+      server.removeListener('error', activeOnError)
+      activeOnError = null
+    }
+    if (activeOnListening) {
+      server.removeListener('listening', activeOnListening)
+      activeOnListening = null
+    }
+  }
+
   const ready = new Promise<number | null>((resolve) => {
+    settleReady = (value: number | null) => {
+      if (readySettled) return
+      readySettled = true
+      resolve(value)
+    }
+
     const candidates: number[] = []
     if (preferredPort > 0) {
       for (let p = preferredPort; p <= maxPort; p++) {
@@ -786,14 +809,23 @@ export function startGlassProxy(
 
     let idx = 0
     const tryListen = (): void => {
+      if (closed) {
+        clearListenHandlers()
+        settleReady(null)
+        return
+      }
       if (idx >= candidates.length) {
         logWarn('proxy.listen', 'Exhausted proxy port candidates without binding', {}, options)
-        resolve(null)
+        settleReady(null)
         return
       }
       const candidate = candidates[idx++]
       const onError = (err: NodeJS.ErrnoException): void => {
-        server.removeListener('listening', onListening)
+        clearListenHandlers()
+        if (closed) {
+          settleReady(null)
+          return
+        }
         if ((err?.code === 'EADDRINUSE' || err?.code === 'EACCES') && idx < candidates.length) {
           tryListen()
           return
@@ -802,28 +834,54 @@ export function startGlassProxy(
           port: candidate,
           code: extractErrorCode(err),
         }, options)
-        resolve(null)
+        settleReady(null)
       }
       const onListening = (): void => {
-        server.removeListener('error', onError)
+        clearListenHandlers()
+        if (closed) {
+          try {
+            server.closeAllConnections?.()
+            server.close()
+          } catch {}
+          settleReady(null)
+          return
+        }
         const addr = server.address()
         port = typeof addr === 'object' && addr !== null ? addr.port : null
-        resolve(port)
+        settleReady(port)
       }
+      activeOnError = onError
+      activeOnListening = onListening
       server.once('error', onError)
       server.once('listening', onListening)
-      server.listen(candidate, '127.0.0.1')
+      try {
+        server.listen(candidate, '127.0.0.1')
+      } catch (err) {
+        clearListenHandlers()
+        if (!closed) {
+          logWarn('proxy.listen', 'Failed to invoke server.listen for glass proxy', {
+            port: candidate,
+            code: extractErrorCode(err),
+          }, options)
+        }
+        settleReady(null)
+      }
     }
     tryListen()
   })
 
   return {
-    getPort: async () => (port !== null ? port : ready),
+    getPort: async () => (closed ? null : (port !== null ? port : ready)),
     registerParentOrigin,
     issueEmbedSession,
     issueLaunchSession,
     issueLaunchUrl,
     close: () => {
+      if (closed) return
+      closed = true
+      port = null
+      clearListenHandlers()
+      settleReady(null)
       embedSessions.clear()
       launchTickets.clear()
       for (const s of activeUpgradeSockets) {

@@ -4185,6 +4185,27 @@ rgba(239, 68, 68, 0.18) 12px
     padding-left: 24px;
   }
 }
+.dsh-persona-draft-warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid rgba(251, 191, 36, 0.28);
+  background: rgba(120, 53, 15, 0.28);
+  color: rgba(254, 243, 199, 0.96);
+  font-size: 12px;
+}
+.dsh-persona-draft-warn-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dsh-persona-draft-warn-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
 [data-glass-preset="flat"] .dsh-home-glass,
 [data-glass-preset="flat"] .dsh-persona-panel-bar,
 [data-glass-preset="flat"] .dsh-persona-telemetry,
@@ -4196,11 +4217,13 @@ rgba(239, 68, 68, 0.18) 12px
 [data-glass-preset="flat"] .dsh-settings-drawer,
 [data-glass-preset="flat"] .dsh-settings-backdrop,
 [data-glass-preset="flat"] .dsh-confirm-backdrop,
-[data-glass-preset="flat"] .dsh-confirm-card,
+[data-glass-preset="flat"] .dsh-confirm-dialog,
 .dsh-persona-preview[data-glass-preset="flat"],
 .dsh-an-root[data-glass-preset="flat"],
 .dsh-settings-backdrop[data-glass-preset="flat"],
 .dsh-settings-drawer[data-glass-preset="flat"],
+.dsh-confirm-backdrop[data-glass-preset="flat"],
+.dsh-confirm-backdrop[data-glass-preset="flat"] .dsh-confirm-dialog,
 .dsh-todos-root[data-glass-preset="flat"] .dsh-todos-glass,
 .dsh-docs-center[data-glass-preset="flat"] .dsh-docs-sidebar,
 .dsh-docs-center[data-glass-preset="flat"] .dsh-docs-reader {

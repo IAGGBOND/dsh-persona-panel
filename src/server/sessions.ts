@@ -23,7 +23,26 @@ import {
 } from './settings'
 
 const DAY_MS = 86_400_000
+const DEFAULT_ARCHIVE_STALE_BUDGET_MS = 8_500
+const DEFAULT_ARCHIVE_ITEM_TIMEOUT_MS = 4_000
 const INTERNAL_ASSISTANT_TITLE_RE = /^(?:后台督办|督办|background\s*supervisor|supervisor)(?:[\s·:：\-–—(（].*)?$/i
+
+function composeAbortSignal(timeoutMs: number, externalSignal?: AbortSignal): AbortSignal {
+  const safeMs = Math.max(1, Math.floor(timeoutMs))
+  const timeoutSignal = AbortSignal.timeout(safeMs)
+  if (!externalSignal) return timeoutSignal
+  if (externalSignal.aborted) return externalSignal
+  if (typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([externalSignal, timeoutSignal])
+  }
+  const controller = new AbortController()
+  const abortWith = (reason: unknown) => {
+    if (!controller.signal.aborted) controller.abort(reason)
+  }
+  externalSignal.addEventListener('abort', () => abortWith(externalSignal.reason), { once: true })
+  timeoutSignal.addEventListener('abort', () => abortWith(timeoutSignal.reason), { once: true })
+  return controller.signal
+}
 
 export interface RawPersonaSession {
   session_id?: string
@@ -124,6 +143,7 @@ export interface FetchRawSessionsOptions extends LogOptions {
   cacheTtlMs?: number
   bypassCache?: boolean
   now?: number
+  signal?: AbortSignal
 }
 
 export interface FetchRawSessionsResult {
@@ -135,12 +155,14 @@ export interface FetchRawSessionsResult {
 
 interface RawSessionsCacheEntry {
   fetchedAt: number
+  seq: number
   result: FetchRawSessionsResult
 }
 
 interface RawSessionsCacheBucket {
   entries: Map<string, RawSessionsCacheEntry>
   inFlight: Map<string, Promise<FetchRawSessionsResult>>
+  seqByKey: Map<string, number>
 }
 
 let rawSessionsBuckets = new WeakMap<Function, RawSessionsCacheBucket>()
@@ -151,10 +173,27 @@ function getRawSessionsBucket(fetchImpl: typeof fetch): RawSessionsCacheBucket {
     bucket = {
       entries: new Map(),
       inFlight: new Map(),
+      seqByKey: new Map(),
     }
     rawSessionsBuckets.set(fetchImpl, bucket)
   }
   return bucket
+}
+
+function pruneExpiredRawSessionsEntries(
+  entries: Map<string, RawSessionsCacheEntry>,
+  now: number,
+  ttlMs: number,
+): void {
+  if (ttlMs <= 0) {
+    entries.clear()
+    return
+  }
+  for (const [k, entry] of entries.entries()) {
+    if (now - entry.fetchedAt >= ttlMs) {
+      entries.delete(k)
+    }
+  }
 }
 
 function setBoundedRawSessionsEntry(
@@ -162,6 +201,10 @@ function setBoundedRawSessionsEntry(
   key: string,
   value: RawSessionsCacheEntry,
 ): void {
+  const existing = entries.get(key)
+  if (existing && existing.seq > value.seq) {
+    return
+  }
   if (entries.has(key)) {
     entries.delete(key)
   } else if (entries.size >= MAX_PARSE_CACHE_ENTRIES) {
@@ -186,17 +229,24 @@ export interface ToggleArchiveOptions extends LogOptions {
   fetchActive?: () => Promise<FetchRawSessionsResult>
   fetchArchived?: (cfg: PersonaConfig) => Promise<RawPersonaSession[]>
   fetchImpl?: typeof fetch
+  signal?: AbortSignal
+  timeoutMs?: number
 }
 
 export interface ToggleArchiveResult {
   ok: boolean
   status: number
   error?: string
+  aborted?: boolean
+  timedOut?: boolean
 }
 
 export async function fetchRawPersonaSessions(
   options: FetchRawSessionsOptions = {},
 ): Promise<FetchRawSessionsResult> {
+  if (options.signal?.aborted) {
+    return { rawList: [], authenticated: true, error: 'aborted' }
+  }
   const cfg = options.config || await readLocalPersonaConfig()
   if (cfg.remoteBlocked) return { rawList: [], authenticated: false, error: 'remote-upstream-blocked' }
   if (cfg.token === null) return { rawList: [], authenticated: false }
@@ -210,16 +260,23 @@ export async function fetchRawPersonaSessions(
   const bucket = getRawSessionsBucket(fetchImpl)
   const cacheKey = `${cfg.baseUrl}\0${cfg.token}`
 
+  if (cacheTtlMs > 0) {
+    pruneExpiredRawSessionsEntries(bucket.entries, now, cacheTtlMs)
+  }
+
   if (!bypassCache && cacheTtlMs > 0) {
     const cached = bucket.entries.get(cacheKey)
     if (cached && now - cached.fetchedAt < cacheTtlMs) {
       return cached.result
     }
     const existingInFlight = bucket.inFlight.get(cacheKey)
-    if (existingInFlight) {
+    if (existingInFlight && !options.signal) {
       return existingInFlight
     }
   }
+
+  const reqSeq = (bucket.seqByKey.get(cacheKey) || 0) + 1
+  bucket.seqByKey.set(cacheKey, reqSeq)
 
   const startedAt = Date.now()
   let run: Promise<FetchRawSessionsResult> | null = null
@@ -227,7 +284,7 @@ export async function fetchRawPersonaSessions(
     try {
       const response = await fetchImpl(`${cfg.baseUrl}/api/v1/sessions`, {
         headers: { ...personaHeaders, authorization: `Bearer ${cfg.token}`, accept: 'application/json' },
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: composeAbortSignal(timeoutMs, options.signal),
       })
       const latencyMs = Math.max(0, Date.now() - startedAt)
       if (!response.ok) {
@@ -242,11 +299,14 @@ export async function fetchRawPersonaSessions(
       const result: FetchRawSessionsResult = { rawList, authenticated: true, latencyMs }
       if (cacheTtlMs > 0) {
         const storedAt = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now()
-        setBoundedRawSessionsEntry(bucket.entries, cacheKey, { fetchedAt: storedAt, result })
+        setBoundedRawSessionsEntry(bucket.entries, cacheKey, { fetchedAt: storedAt, seq: reqSeq, result })
       }
       return result
     } catch (err) {
       const latencyMs = Math.max(0, Date.now() - startedAt)
+      if (options.signal?.aborted) {
+        return { rawList: [], authenticated: true, latencyMs, error: 'aborted' }
+      }
       const code = extractErrorCode(err)
       logWarn('sessions.fetch', 'Failed to fetch Persona sessions', {
         route: '/api/v1/sessions',
@@ -261,7 +321,7 @@ export async function fetchRawPersonaSessions(
     }
   })()
 
-  if (!bypassCache && cacheTtlMs > 0) {
+  if (!bypassCache && cacheTtlMs > 0 && !options.signal) {
     bucket.inFlight.set(cacheKey, run)
   }
   return run
@@ -524,11 +584,17 @@ export async function togglePersonaArchive(
     return { ok: false, status: 404, error: '目标会话不存在或不在当前可见会话列表中' }
   }
 
+  if (options.signal?.aborted) {
+    return { ok: false, status: 499, error: '请求已取消', aborted: true }
+  }
   const action = archived ? 'archive' : 'unarchive'
   const url = isAssistant
     ? `${cfg.baseUrl}/api/v1/assistant/conversations/${encodeURIComponent(sessionId)}/${action}`
     : `${cfg.baseUrl}/api/v1/sessions/${encodeURIComponent(effectiveMachineId)}/${encodeURIComponent(sessionId)}/${action}`
   const fetchImpl = options.fetchImpl || fetch
+  const itemTimeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+    ? options.timeoutMs
+    : 5_000
   try {
     const res = await fetchImpl(url, {
       method: 'POST',
@@ -539,7 +605,7 @@ export async function togglePersonaArchive(
         accept: 'application/json',
       },
       body: '{}',
-      signal: AbortSignal.timeout(5_000),
+      signal: composeAbortSignal(itemTimeoutMs, options.signal),
     })
     if (res.status === 409) {
       return { ok: false, status: 409, error: '会话正在运行，暂无法归档' }
@@ -554,12 +620,21 @@ export async function togglePersonaArchive(
     clearRawSessionsCache()
     return { ok: true, status: 200 }
   } catch (err) {
+    if (options.signal?.aborted) {
+      return { ok: false, status: 499, error: '请求已取消', aborted: true }
+    }
     logWarn('sessions.archive', 'Archive toggle request failed', {
       route: '/api/dsh-persona-panel/archive',
       code: extractErrorCode(err),
     }, options)
     const errName = err && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined
-    return { ok: false, status: 502, error: errName === 'TimeoutError' ? 'Persona 响应超时' : '无法连接 Persona' }
+    const timedOut = errName === 'TimeoutError'
+    return {
+      ok: false,
+      status: 502,
+      error: timedOut ? 'Persona 响应超时' : '无法连接 Persona',
+      ...(timedOut ? { timedOut: true } : {}),
+    }
   }
 }
 
@@ -567,6 +642,10 @@ export interface ArchiveStaleSessionsOptions extends LogOptions {
   days?: number
   dryRun?: boolean
   now?: number
+  nowFn?: () => number
+  totalBudgetMs?: number
+  perItemTimeoutMs?: number
+  signal?: AbortSignal
   config?: PersonaConfig
   tracker?: SessionTrackerLike | null
   fetchActive?: () => Promise<FetchRawSessionsResult>
@@ -578,6 +657,30 @@ export interface ArchiveStaleSessionsOptions extends LogOptions {
 export async function archiveStalePersonaSessions(
   options: ArchiveStaleSessionsOptions = {},
 ): Promise<ArchiveStaleSessionsResult> {
+  const nowFn = options.nowFn ?? Date.now
+  const budgetMs = typeof options.totalBudgetMs === 'number' && options.totalBudgetMs > 0
+    ? Math.floor(options.totalBudgetMs)
+    : DEFAULT_ARCHIVE_STALE_BUDGET_MS
+  const perItemTimeoutMs = typeof options.perItemTimeoutMs === 'number' && options.perItemTimeoutMs > 0
+    ? Math.floor(options.perItemTimeoutMs)
+    : DEFAULT_ARCHIVE_ITEM_TIMEOUT_MS
+  const deadline = nowFn() + budgetMs
+  const remainingBudgetMs = (): number => Math.floor(deadline - nowFn())
+
+  if (options.signal?.aborted) {
+    return {
+      ok: false,
+      status: 499,
+      days: DEFAULT_STALE_SESSION_ARCHIVE_DAYS,
+      matchedCount: 0,
+      archivedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      aborted: true,
+      error: '批量归档请求已取消',
+    }
+  }
+
   const cfg = options.config || await readLocalPersonaConfig({
     settingsFile: options.settingsFile,
     env: options.env,
@@ -635,22 +738,41 @@ export async function archiveStalePersonaSessions(
     effectiveDays = settings.staleSessionArchiveDays ?? DEFAULT_STALE_SESSION_ARCHIVE_DAYS
   }
 
-  const fetchActive = options.fetchActive || (() => fetchRawPersonaSessions({
-    config: cfg,
-    fetchImpl: options.fetchImpl,
-    logger: options.logger,
-  }))
-  const activeRes = await fetchActive()
-  if (activeRes.error) {
+  const remBeforeFetch = remainingBudgetMs()
+  if (options.signal?.aborted || remBeforeFetch <= 0) {
+    const isAborted = Boolean(options.signal?.aborted)
     return {
       ok: false,
-      status: 502,
+      status: isAborted ? 499 : 200,
       days: effectiveDays,
       matchedCount: 0,
       archivedCount: 0,
       skippedCount: 0,
       failedCount: 0,
-      error: `无法读取会话列表 (${activeRes.error})`,
+      ...(isAborted ? { aborted: true, error: '批量归档请求已取消' } : { timedOut: true, error: '批量归档超时预算耗尽' }),
+    }
+  }
+
+  const fetchActive = options.fetchActive || (() => fetchRawPersonaSessions({
+    config: cfg,
+    fetchImpl: options.fetchImpl,
+    logger: options.logger,
+    signal: options.signal,
+    timeoutMs: Math.min(4_000, remBeforeFetch),
+  }))
+  const activeRes = await fetchActive()
+  if (activeRes.error) {
+    const isAborted = activeRes.error === 'aborted' || Boolean(options.signal?.aborted)
+    return {
+      ok: false,
+      status: isAborted ? 499 : 502,
+      days: effectiveDays,
+      matchedCount: 0,
+      archivedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      ...(isAborted ? { aborted: true } : {}),
+      error: isAborted ? '批量归档请求已取消' : `无法读取会话列表 (${activeRes.error})`,
     }
   }
 
@@ -659,7 +781,7 @@ export async function archiveStalePersonaSessions(
     options.tracker.ingestRawSessions(rawList)
   }
 
-  const now = typeof options.now === 'number' ? options.now : Date.now()
+  const now = typeof options.now === 'number' ? options.now : nowFn()
   const staleRaw = filterStaleSessions(rawList, effectiveDays, now)
   const candidates = staleRaw
     .map((item) => {
@@ -697,24 +819,54 @@ export async function archiveStalePersonaSessions(
   let archivedCount = 0
   let skippedCount = 0
   let failedCount = 0
+  let timedOut = false
+  let aborted = false
+  let remainingCandidates: typeof candidates = []
   const errors: string[] = []
   const cachedActiveFetch = async (): Promise<FetchRawSessionsResult> => ({
     rawList,
     authenticated: true,
   })
 
-  for (const item of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    const item = candidates[i]
+    if (options.signal?.aborted) {
+      aborted = true
+      remainingCandidates = candidates.slice(i)
+      break
+    }
+    const remMs = remainingBudgetMs()
+    if (remMs <= 0) {
+      timedOut = true
+      remainingCandidates = candidates.slice(i)
+      break
+    }
     const res = await togglePersonaArchive(item.machineId, item.id, true, item.assistant, {
       config: cfg,
       tracker: options.tracker,
       fetchActive: cachedActiveFetch,
       fetchImpl: options.fetchImpl,
       logger: options.logger,
+      signal: options.signal,
+      timeoutMs: Math.min(perItemTimeoutMs, remMs),
     })
     if (res.ok) {
       archivedCount += 1
+      if (options.signal?.aborted) {
+        aborted = true
+        remainingCandidates = candidates.slice(i + 1)
+        break
+      }
+    } else if (res.aborted || options.signal?.aborted) {
+      aborted = true
+      remainingCandidates = candidates.slice(i)
+      break
     } else if (res.status === 409) {
       skippedCount += 1
+    } else if (res.timedOut && remainingBudgetMs() <= 0) {
+      timedOut = true
+      remainingCandidates = candidates.slice(i)
+      break
     } else {
       failedCount += 1
       if (res.error && errors.length < 10) errors.push(`${item.id}: ${res.error}`)
@@ -722,13 +874,18 @@ export async function archiveStalePersonaSessions(
   }
 
   return {
-    ok: failedCount === 0 || archivedCount > 0,
-    status: 200,
+    ok: !aborted && (failedCount === 0 || archivedCount > 0 || timedOut),
+    status: aborted ? 499 : 200,
     days: effectiveDays,
     matchedCount: candidates.length,
     archivedCount,
     skippedCount,
     failedCount,
+    ...(remainingCandidates.length > 0
+      ? { remainingCount: remainingCandidates.length, remainingCandidates }
+      : {}),
+    ...(timedOut ? { timedOut: true } : {}),
+    ...(aborted ? { aborted: true } : {}),
     candidates,
     ...(errors.length > 0 ? { errors } : {}),
   }

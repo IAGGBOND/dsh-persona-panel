@@ -325,6 +325,7 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
   const [hostSnap, setHostSnap] = React.useState(() => frameHost.getSnapshot())
   const [nativeReloadNonce, setNativeReloadNonce] = React.useState(0)
   const [settingsOpen, setSettingsOpen] = React.useState(Boolean(preview?.settingsOpen))
+  const [confirmHibernateDraft, setConfirmHibernateDraft] = React.useState(false)
   const [telemetry, setTelemetry] = React.useState<any>(() => frameHost.getSnapshot().telemetry)
   const [tabs, setTabs] = React.useState<any[]>(() => (isPreview ? [] : frameHost.getSnapshot().savedTabs))
   const [activeTabId, setActiveTabId] = React.useState<string | null>(() =>
@@ -352,7 +353,13 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
   tabsRef.current = tabs
   activeTabIdRef.current = activeTabId
 
-  const { route, iframeRoute, observedRoute, nonce, target, hibernated, hibernatedReason } = hostSnap
+  const { route, iframeRoute, observedRoute, nonce, target, hibernated, hibernatedReason, hasUnsentDraft } = hostSnap
+
+  React.useEffect(() => {
+    if (hibernated || !hasUnsentDraft) {
+      setConfirmHibernateDraft(false)
+    }
+  }, [hibernated, hasUnsentDraft])
 
   React.useEffect(() => {
     setHostSnap(frameHost.getSnapshot())
@@ -557,6 +564,14 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
       void openPreviewFile(activeTab.path, activeTab.line ?? null, activeTab.endLine ?? null, activeTab.baseCwd || '')
     }
   }, [isPreview, activeTab?.id, activeTab?.contentUnloaded, activeTab?.loading, activeTab?.error, activeTab?.path, activeTab?.line, activeTab?.endLine, activeTab?.baseCwd, openPreviewFile])
+
+  React.useEffect(() => {
+    if (isPreview) return
+    frameHost.setModalOverlayOpen('plugin-settings', settingsOpen)
+    return () => {
+      frameHost.setModalOverlayOpen('plugin-settings', false)
+    }
+  }, [frameHost, isPreview, settingsOpen])
 
   React.useEffect(() => {
     if (isPreview) return
@@ -915,7 +930,13 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
               className: 'dsh-persona-panel-btn',
               'data-action': 'hibernate-persona',
               title: t('action.hibernateTitle'),
-              onClick: () => frameHost.hibernate('manual'),
+              onClick: () => {
+                if (hasUnsentDraft) {
+                  setConfirmHibernateDraft(true)
+                } else {
+                  frameHost.hibernate('manual')
+                }
+              },
             },
             t('action.hibernate'),
           ),
@@ -955,6 +976,45 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
       ),
     ),
     !isNativeRoute && h(TelemetryBar, { telemetry, t }),
+    !isNativeRoute &&
+      !hibernated &&
+      confirmHibernateDraft &&
+      h(
+        'div',
+        {
+          className: 'dsh-persona-draft-warn',
+          'data-panel': 'hibernate-draft-confirm',
+          role: 'alert',
+        },
+        h('span', { className: 'dsh-persona-draft-warn-text' }, t('hibernate.draftConfirm')),
+        h(
+          'div',
+          { className: 'dsh-persona-draft-warn-actions' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-persona-panel-btn',
+              'data-action': 'confirm-hibernate-persona',
+              onClick: () => {
+                setConfirmHibernateDraft(false)
+                frameHost.hibernate('manual')
+              },
+            },
+            t('hibernate.draftConfirmProceed'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-persona-panel-btn',
+              'data-action': 'cancel-hibernate-persona',
+              onClick: () => setConfirmHibernateDraft(false),
+            },
+            t('hibernate.draftConfirmCancel'),
+          ),
+        ),
+      ),
     h(
       'div',
       { className: 'dsh-persona-panel-split', ref: splitRef },
@@ -1039,53 +1099,63 @@ export function PersonaPage({ runtime, t: tProp, preview = null }: PersonaPagePr
           !hibernated &&
           target &&
           target.online === false &&
-          h(
-            'div',
-            { className: 'dsh-persona-offline' },
-            h(
+          (() => {
+            const isAuthError = target.errorKind === 'auth' || target.errorStatus === 401 || target.errorStatus === 403
+            const isHttpError =
+              !isAuthError &&
+              (target.errorKind === 'http' || (typeof target.errorStatus === 'number' && target.errorStatus >= 400))
+            const cardTitle = isAuthError
+              ? t('offline.launchErrorTitle')
+              : isHttpError
+                ? t('offline.httpErrorTitle')
+                : t('offline.title')
+            const cardDesc = isAuthError
+              ? t('offline.launchErrorDesc')
+              : isHttpError
+                ? t('offline.httpErrorDesc')
+                : t('offline.desc')
+            return h(
               'div',
-              { className: 'dsh-persona-offline-card' },
+              { className: 'dsh-persona-offline' },
               h(
                 'div',
-                { className: 'dsh-persona-offline-title' },
-                target.errorStatus === 401 || target.errorStatus === 403
-                  ? t('offline.launchErrorTitle')
-                  : t('offline.title'),
-              ),
-              h('div', { className: 'dsh-persona-offline-desc' }, t('offline.desc')),
-              target.error &&
+                { className: 'dsh-persona-offline-card' },
+                h('div', { className: 'dsh-persona-offline-title' }, cardTitle),
+                h('div', { className: 'dsh-persona-offline-desc' }, cardDesc),
+                target.error &&
+                  h(
+                    'div',
+                    { className: 'dsh-persona-offline-meta', 'data-role': 'launch-error' },
+                    `${t('offline.errorLabel')}: ${target.error}`,
+                  ),
+                target.upstreamBase &&
+                  h('div', { className: 'dsh-persona-offline-meta' }, `${t('offline.endpoint')}: ${target.upstreamBase}`),
                 h(
                   'div',
-                  { className: 'dsh-persona-offline-meta', 'data-role': 'launch-error' },
-                  `${t('offline.errorLabel')}: ${target.error}`,
-                ),
-              target.upstreamBase &&
-                h('div', { className: 'dsh-persona-offline-meta' }, `${t('offline.endpoint')}: ${target.upstreamBase}`),
-              h(
-                'div',
-                { className: 'dsh-persona-offline-actions' },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dsh-persona-offline-btn',
-                    'data-primary': 'true',
-                    onClick: () => frameHost.triggerFrameRebuild(),
-                  },
-                  t('offline.retry'),
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'dsh-persona-offline-btn',
-                    onClick: () => setSharedRoute(ANALYTICS_ROUTE, 'persona:analytics'),
-                  },
-                  t('offline.openStats'),
+                  { className: 'dsh-persona-offline-actions' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-persona-offline-btn',
+                      'data-primary': 'true',
+                      onClick: () => frameHost.triggerFrameRebuild(),
+                    },
+                    t('offline.retry'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-persona-offline-btn',
+                      onClick: () => setSharedRoute(ANALYTICS_ROUTE, 'persona:analytics'),
+                    },
+                    t('offline.openStats'),
+                  ),
                 ),
               ),
-            ),
-          ),
+            )
+          })(),
         !usePersistentDom &&
           !isPreview &&
           !hibernated &&

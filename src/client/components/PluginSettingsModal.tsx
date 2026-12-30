@@ -935,6 +935,7 @@ export function PluginSettingsModal({ open, onClose, settingsState, onRefresh, o
       open: Boolean(archivePreview),
       days: Number(archivePreview?.days) || Number(draft.staleSessionArchiveDays),
       preview: archivePreview,
+      glassPreset: activeDraftPreset,
       t,
       onCancel: () => setArchivePreview(null),
       onConfirm: () => void executeArchiveStale(),

@@ -11,6 +11,7 @@ import {
   PROMOTE_PATH,
   ROUTES,
   SETTINGS_PATH,
+  TELEMETRY_PATH,
   type ClientPluginSettings,
 } from './constants'
 import {
@@ -762,6 +763,22 @@ export function createClientRuntime(ctx: DshPluginContext): ClientRuntime {
     },
     notifyObservedRoute,
     isPersonaGenerating: () => Boolean(attentionSnapshot?.mainWorking),
+    checkRouteGenerating: async (routePath: string) => {
+      try {
+        const qs = new URLSearchParams({ route: routePath || '/' })
+        const res = await fetch(`${TELEMETRY_PATH}?${qs.toString()}`, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        })
+        if (!res.ok) return null
+        const data = await res.json().catch(() => null)
+        if (!data || typeof data !== 'object') return null
+        if (!data.hasSession) return false
+        return Boolean(data.status === 'working' || data.turn?.live)
+      } catch {
+        return null
+      }
+    },
     getInitialPrefs: () => ({
       hidePersonaPixel: Boolean(latestSettingsState.settings?.hidePersonaPixel),
       glassPreset: normalizeClientGlassPreset(previewGlassPreset || latestSettingsState.settings?.glassPreset),

@@ -63,9 +63,11 @@ test('glass presets preserve obsidian frost, trim per-block/capsule backdrop-fil
   )
   assert.ok(obsidianCss.includes('html[data-dsh-anim-paused="1"]'))
 
-  // Client stylesheet defines zero-blur flat preset and animation-pause rules
+  // Client stylesheet defines zero-blur flat preset (including confirm dialog) and animation-pause rules
   const clientSrc = await readFile(path.join(ROOT_DIR, 'client.js'), 'utf8')
   assert.ok(clientSrc.includes('[data-glass-preset="flat"]'))
+  assert.ok(clientSrc.includes('.dsh-confirm-backdrop[data-glass-preset="flat"]'))
+  assert.ok(clientSrc.includes('.dsh-confirm-dialog'))
   assert.ok(clientSrc.includes('--dsh-glass-blur: 0px;'))
   assert.ok(clientSrc.includes('html[data-dsh-anim-paused="1"]'))
   assert.ok(clientSrc.includes('animation-play-state: paused !important;'))
@@ -254,4 +256,45 @@ test('boot script pauses animations on blur/hidden, reports draft state, and blo
   const normalDiv = new onEnv.FakeNode('div', { id: 'chat-message' })
   onEnv.body.appendChild(normalDiv)
   assert.equal(onEnv.body.children.includes(normalDiv), true)
+
+  // Toggling hidePersonaPixel from true -> false via dsh-persona-prefs disconnects observer and allows pixel nodes again
+  assert.ok(onEnv.observers.length >= 1)
+  assert.equal(onEnv.observers[0].disconnected, false)
+  for (const fn of onEnv.winListeners.get('message') || []) {
+    fn({
+      source: onEnv.parentWin,
+      origin: 'http://127.0.0.1:3000',
+      data: { type: 'dsh-persona-prefs', hidePersonaPixel: false },
+    })
+  }
+  assert.equal(onEnv.docEl.dataset.dshHidePixel, undefined)
+  assert.equal(onEnv.observers[0].disconnected, true, 'disabling hidePersonaPixel must disconnect the pixel MutationObserver')
+  const resumedPixel = new onEnv.FakeNode('iframe', { id: 'persona-pixel', src: '/extensions/persona-pixel/index.html' })
+  onEnv.body.appendChild(resumedPixel)
+  assert.equal(onEnv.body.children.includes(resumedPixel), true, 'after disabling hidePersonaPixel, new pixel iframe mounts normally')
+  assert.equal(resumedPixel.src, '/extensions/persona-pixel/index.html')
+
+  // Image/attachment-only draft detection and hibernate-probe reply
+  const dock = new onEnv.FakeNode('div', { attrs: { 'data-chat-dock': '1' } })
+  const blobPreview = new onEnv.FakeNode('img', { src: 'blob:http://127.0.0.1:18661/img-1' })
+  dock.appendChild(blobPreview)
+  onEnv.body.appendChild(dock)
+  // Extend FakeNode.querySelectorAll in-place for data-chat-dock blob image matching
+  const origQsa = onEnv.doc.querySelectorAll
+  onEnv.doc.querySelectorAll = (sel) => {
+    if (sel.includes('blob:')) return [blobPreview]
+    return origQsa(sel)
+  }
+  for (const fn of onEnv.winListeners.get('message') || []) {
+    fn({
+      source: onEnv.parentWin,
+      origin: 'http://127.0.0.1:3000',
+      data: { type: 'dsh-persona-hibernate-probe', probeId: 7 },
+    })
+  }
+  const probeReply = onEnv.posted.find((m) => m.type === 'dsh-persona-hibernate-probe-reply' && m.probeId === 7)
+  assert.ok(probeReply, 'boot script must reply to dsh-persona-hibernate-probe')
+  assert.equal(probeReply.hasDraft, true, 'blob image preview without text must count as unsent draft')
+  assert.equal(probeReply.hasAttachments, true)
+  assert.equal(probeReply.isGenerating, false)
 })

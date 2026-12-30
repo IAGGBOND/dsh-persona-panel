@@ -25,7 +25,34 @@ const HUB_ONLINE_RECOVER_COOLDOWN_MS = 5_000
 const DEFAULT_HOST_WIDTH = 960
 const DEFAULT_HOST_HEIGHT = 640
 const IDLE_DEFER_RECHECK_MS = 60_000
+const HIBERNATE_PROBE_TIMEOUT_MS = 800
 const MODAL_OVERLAY_SELECTOR = '.dsh-settings-backdrop, .dsh-confirm-backdrop, [aria-modal="true"], [role="alertdialog"], [role="dialog"]'
+
+const SAFE_LAUNCH_ERROR_CODES = new Set([
+  'invalid-origin',
+  'invalid-host',
+  'origin-rejected',
+  'unsupported-content-type',
+  'invalid-launch-target',
+  'invalid-path',
+  'plugin-disposed',
+  'unauthenticated',
+  'remote-upstream-blocked',
+  'upstream-unavailable',
+  'network-error',
+  'timeout',
+])
+
+export function sanitizeLaunchError(status: number | null, rawError?: unknown): string {
+  const candidate = typeof rawError === 'string' ? rawError.trim().toLowerCase() : ''
+  const safeCode = SAFE_LAUNCH_ERROR_CODES.has(candidate) ? candidate : ''
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) {
+    if (safeCode) return `HTTP ${status} (${safeCode})`
+    if (status === 415) return 'HTTP 415 (unsupported-content-type)'
+    return `HTTP ${status}`
+  }
+  return safeCode || 'network-error'
+}
 
 function isDocumentHidden(): boolean {
   return typeof document !== 'undefined' && (document.hidden === true || document.visibilityState === 'hidden')
@@ -255,6 +282,7 @@ export interface PersonaLaunchTarget {
   launchNonce: number
   error?: string
   errorStatus?: number | null
+  errorKind?: 'offline' | 'auth' | 'http' | 'network'
 }
 
 export interface PersonaFrameSnapshot {
@@ -269,6 +297,7 @@ export interface PersonaFrameSnapshot {
   hibernated: boolean
   hibernatedReason: 'idle' | 'manual' | null
   hibernatedAt: number | null
+  hasUnsentDraft: boolean
 }
 
 export interface AttachedStageState {
@@ -288,6 +317,7 @@ export interface CreatePersonaFrameHostDeps {
   subscribeRoute: (fn: (nextPath: string, nextKey: string) => void) => () => void
   notifyObservedRoute: (nextPath: string) => void
   isPersonaGenerating?: () => boolean
+  checkRouteGenerating?: (routePath: string) => Promise<boolean | null>
   getInitialPrefs: () => {
     hidePersonaPixel: boolean
     glassPreset: GlassPreset
@@ -305,6 +335,7 @@ export interface PersonaFrameHost {
   triggerFrameRebuild: (nextPath?: string) => void
   hibernate: (reason?: 'idle' | 'manual') => void
   wake: (nextPath?: string) => void
+  setModalOverlayOpen: (ownerId: string, open: boolean) => void
   notifyHubOnline: () => void
   notifyUpstreamConfigChanged: () => void
   handleReload: () => void
@@ -373,6 +404,16 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
   }
   const hasUnsentDraftRef = { current: false }
   const idleHibernateTimerRef: { current: number | null } = { current: null }
+  const hibernateProbeSeqRef = { current: 0 }
+  const hibernateEvalInFlightRef = { current: false }
+  const pendingHibernateProbes = new Map<
+    number,
+    {
+      timer: number | null
+      resolve: (res: { hasDraft: boolean; hasAttachments: boolean; isGenerating: boolean } | 'timeout') => void
+    }
+  >()
+  const externalModalsOpen = new Set<string>()
 
   let hostEl: HTMLDivElement | null = null
   let persistentIframeEl: HTMLIFrameElement | null = null
@@ -400,6 +441,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     hibernated,
     hibernatedReason,
     hibernatedAt,
+    hasUnsentDraft: hasUnsentDraftRef.current,
   })
 
   const notifyState = () => {
@@ -444,6 +486,18 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     if (idleHibernateTimerRef.current !== null) {
       window.clearTimeout(idleHibernateTimerRef.current)
       idleHibernateTimerRef.current = null
+    }
+  }
+
+  const clearPendingHibernateProbes = () => {
+    for (const [id, entry] of pendingHibernateProbes.entries()) {
+      if (entry.timer !== null) {
+        window.clearTimeout(entry.timer)
+      }
+      pendingHibernateProbes.delete(id)
+      try {
+        entry.resolve('timeout')
+      } catch {}
     }
   }
 
@@ -577,6 +631,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
         target.online !== false &&
         target.url &&
         target.launchNonce === nonce &&
+        externalModalsOpen.size === 0 &&
         !isBlockedByModalOverlay(stageEl, hostEl),
     )
     if (!canDisplay || !stageEl || !st) {
@@ -705,6 +760,15 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
           childList: true,
           subtree: false,
         })
+        const rootEl = typeof document.getElementById === 'function' ? document.getElementById('root') : null
+        if (rootEl && rootEl !== document.body) {
+          try {
+            mo.observe(rootEl, {
+              childList: true,
+              subtree: false,
+            })
+          } catch {}
+        }
         bodyModalObserver = mo
       } catch {
         if (bodyModalObserver) {
@@ -786,6 +850,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     const load = async () => {
       let launchError = ''
       let launchStatus: number | null = null
+      let launchErrorKind: 'offline' | 'auth' | 'http' | 'network' = 'network'
       let shouldRetry = false
       try {
         const res = await fetch(LAUNCH_PATH, {
@@ -797,14 +862,17 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
         })
         if (!res.ok) {
           launchStatus = res.status
-          let errDetail = ''
+          let errCode = ''
           try {
             const errBody = await res.json()
-            if (typeof errBody?.error === 'string' && errBody.error.trim()) {
-              errDetail = errBody.error.trim()
+            if (typeof errBody?.code === 'string' && errBody.code.trim()) {
+              errCode = errBody.code.trim()
+            } else if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+              errCode = errBody.error.trim()
             }
           } catch {}
-          launchError = errDetail ? `HTTP ${res.status}: ${errDetail}` : `HTTP ${res.status}`
+          launchError = sanitizeLaunchError(res.status, errCode)
+          launchErrorKind = (res.status === 401 || res.status === 403) ? 'auth' : 'http'
           shouldRetry = !isNonRetryableLaunchStatus(res.status)
         } else {
           const data = await res.json()
@@ -812,25 +880,30 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
           if (!disposed && currentNonce === nonce && typeof data?.url === 'string' && trustedProxyOrigin) {
             launchInFlightRef.current = false
             const extBase = data.upstreamBase || data.baseUrl || ''
+            const isOnline = data.online !== false
             target = {
               url: data.url,
               bridgeToken: typeof data.bridgeToken === 'string' ? data.bridgeToken : '',
               externalUrl: data.externalUrl || data.url,
               externalBase: extBase,
-              online: data.online !== false,
+              online: isOnline,
               upstreamBase: extBase,
               launchNonce: currentNonce,
+              ...(!isOnline ? { errorKind: 'offline' as const } : {}),
             }
             syncPersistentIframeDom()
             notifyState()
             return
           }
-          launchError = 'invalid-launch-target'
+          launchStatus = res.status
+          launchError = sanitizeLaunchError(res.status, 'invalid-launch-target')
+          launchErrorKind = 'http'
           shouldRetry = true
         }
       } catch (err: any) {
         if (err?.name === 'AbortError') return
-        launchError = typeof err?.message === 'string' && err.message.trim() ? err.message.trim() : 'network-error'
+        launchError = sanitizeLaunchError(null, err?.name === 'TimeoutError' ? 'timeout' : 'network-error')
+        launchErrorKind = 'network'
         shouldRetry = true
       }
       if (!disposed && currentNonce === nonce) {
@@ -843,6 +916,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
           online: false,
           upstreamBase: '',
           launchNonce: -1,
+          errorKind: launchErrorKind,
           ...(launchError ? { error: launchError } : {}),
           ...(launchStatus !== null ? { errorStatus: launchStatus } : {}),
         }
@@ -874,11 +948,101 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     return activeStage === null || activeStage.isNativeRoute === true || isDocumentHidden()
   }
 
-  const shouldDeferAutoHibernate = (): boolean => {
-    if (hasUnsentDraftRef.current) return true
-    if (telemetry?.hasSession && (telemetry.status === 'working' || telemetry.turn?.live)) return true
-    if (typeof deps.isPersonaGenerating === 'function' && deps.isPersonaGenerating()) return true
-    return false
+  const probeIframeBeforeHibernate = (): Promise<
+    { hasDraft: boolean; hasAttachments: boolean; isGenerating: boolean } | 'timeout' | null
+  > => {
+    if (disposed || hibernated) return Promise.resolve(null)
+    if (!bridgePortRef.current && !frameReadyRef.current) {
+      return Promise.resolve(null)
+    }
+    const probeId = ++hibernateProbeSeqRef.current
+    return new Promise((resolve) => {
+      const timer = typeof window !== 'undefined' && typeof window.setTimeout === 'function'
+        ? window.setTimeout(() => {
+            if (pendingHibernateProbes.has(probeId)) {
+              pendingHibernateProbes.delete(probeId)
+              resolve('timeout')
+            }
+          }, HIBERNATE_PROBE_TIMEOUT_MS)
+        : null
+      pendingHibernateProbes.set(probeId, { timer, resolve })
+      if (!postMessageToIframe({ type: 'dsh-persona-hibernate-probe', probeId })) {
+        if (timer !== null) window.clearTimeout(timer)
+        pendingHibernateProbes.delete(probeId)
+        resolve('timeout')
+      }
+    })
+  }
+
+  const evaluateAndHibernateIfIdle = async (idleMs: number) => {
+    if (hibernateEvalInFlightRef.current) return
+    if (!shouldArmIdleHibernate()) return
+    hibernateEvalInFlightRef.current = true
+    const deferRecheck = () => {
+      if (shouldArmIdleHibernate()) {
+        scheduleIdleHibernateCheck(Math.min(idleMs, IDLE_DEFER_RECHECK_MS))
+      }
+    }
+    try {
+      const probeResult = await probeIframeBeforeHibernate()
+      if (!shouldArmIdleHibernate()) return
+      if (probeResult === 'timeout') {
+        deferRecheck()
+        return
+      }
+      if (probeResult !== null) {
+        const nextDraft = Boolean(probeResult.hasDraft || probeResult.hasAttachments)
+        if (hasUnsentDraftRef.current !== nextDraft) {
+          hasUnsentDraftRef.current = nextDraft
+          notifyState()
+        }
+        if (nextDraft || probeResult.isGenerating) {
+          deferRecheck()
+          return
+        }
+      }
+      if (hasUnsentDraftRef.current) {
+        deferRecheck()
+        return
+      }
+      const externalMainWorking = typeof deps.isPersonaGenerating === 'function' && deps.isPersonaGenerating()
+      if (externalMainWorking) {
+        deferRecheck()
+        return
+      }
+      const localTelemetryWorking = Boolean(
+        telemetry?.hasSession && (telemetry.status === 'working' || telemetry.turn?.live),
+      )
+      if (localTelemetryWorking) {
+        if (typeof deps.checkRouteGenerating !== 'function') {
+          deferRecheck()
+          return
+        }
+        const liveRoutePath =
+          (observedRoute && !isNativeTabRoute(observedRoute) ? observedRoute : '') ||
+          (iframeRoute && !isNativeTabRoute(iframeRoute) ? iframeRoute : '') ||
+          '/'
+        const stillWorking = await deps.checkRouteGenerating(liveRoutePath)
+        if (!shouldArmIdleHibernate()) return
+        if (stillWorking !== false) {
+          deferRecheck()
+          return
+        }
+        if (telemetry && typeof telemetry === 'object') {
+          telemetry = {
+            ...telemetry,
+            status: 'idle',
+            ...(telemetry.turn && typeof telemetry.turn === 'object'
+              ? { turn: { ...telemetry.turn, live: false } }
+              : {}),
+          }
+        }
+      }
+      if (!shouldArmIdleHibernate() || hasUnsentDraftRef.current) return
+      hibernate('idle')
+    } finally {
+      hibernateEvalInFlightRef.current = false
+    }
   }
 
   const hibernate = (reason: 'idle' | 'manual' = 'manual') => {
@@ -890,6 +1054,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
       (fallbackIframe && !isNativeTabRoute(fallbackIframe) ? fallbackIframe : null) ||
       '/'
     clearIdleHibernateTimer()
+    clearPendingHibernateProbes()
     clearLaunchRetryTimer()
     clearNavConfirmTimer()
     clearHandshakeRetryTimer()
@@ -946,12 +1111,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     const delayMs = delayOverrideMs !== undefined ? delayOverrideMs : idleMs
     idleHibernateTimerRef.current = window.setTimeout(() => {
       idleHibernateTimerRef.current = null
-      if (!shouldArmIdleHibernate()) return
-      if (shouldDeferAutoHibernate()) {
-        scheduleIdleHibernateCheck(Math.min(idleMs, IDLE_DEFER_RECHECK_MS))
-        return
-      }
-      hibernate('idle')
+      void evaluateAndHibernateIfIdle(idleMs)
     }, delayMs)
   }
 
@@ -998,6 +1158,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     frameGenRef.current += 1
     bridgeGenRef.current += 1
     clearIdleHibernateTimer()
+    clearPendingHibernateProbes()
     clearLaunchRetryTimer()
     clearNavConfirmTimer()
     clearHandshakeRetryTimer()
@@ -1169,7 +1330,25 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
       return
     }
     if (msg.type === 'dsh-persona-draft-state') {
-      hasUnsentDraftRef.current = Boolean(msg.hasDraft)
+      const nextDraft = Boolean(msg.hasDraft || msg.hasAttachments)
+      if (hasUnsentDraftRef.current !== nextDraft) {
+        hasUnsentDraftRef.current = nextDraft
+        notifyState()
+      }
+      return
+    }
+    if (msg.type === 'dsh-persona-hibernate-probe-reply') {
+      const pid = typeof msg.probeId === 'number' ? msg.probeId : -1
+      const pending = pendingHibernateProbes.get(pid)
+      if (pending) {
+        pendingHibernateProbes.delete(pid)
+        if (pending.timer !== null) window.clearTimeout(pending.timer)
+        pending.resolve({
+          hasDraft: Boolean(msg.hasDraft || msg.hasAttachments),
+          hasAttachments: Boolean(msg.hasAttachments),
+          isGenerating: Boolean(msg.isGenerating),
+        })
+      }
       return
     }
     if (msg.type === 'dsh-persona-pong') {
@@ -1331,7 +1510,37 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
         cache: 'no-store',
         signal: controller?.signal,
       })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      if (!res.ok) {
+        let errCode = ''
+        try {
+          const errBody = await res.json()
+          if (typeof errBody?.code === 'string' && errBody.code.trim()) {
+            errCode = errBody.code.trim()
+          } else if (typeof errBody?.error === 'string' && errBody.error.trim()) {
+            errCode = errBody.error.trim()
+          }
+        } catch {}
+        if (disposed || launchInFlightRef.current) return
+        // Never flash an already-online loaded target into offline state on a transient wake probe failure
+        if (target && target.online !== false && target.url) {
+          return
+        }
+        target = {
+          url: target?.url || '',
+          bridgeToken: target?.bridgeToken || '',
+          externalUrl: target?.externalUrl || '',
+          externalBase: target?.externalBase || '',
+          online: false,
+          upstreamBase: target?.upstreamBase || '',
+          launchNonce: target?.launchNonce ?? -1,
+          error: sanitizeLaunchError(res.status, errCode),
+          errorStatus: res.status,
+          errorKind: (res.status === 401 || res.status === 403) ? 'auth' : 'http',
+        }
+        syncHostLayout()
+        notifyState()
+        return
+      }
       const data = await res.json()
       if (disposed || launchInFlightRef.current) return
 
@@ -1354,6 +1563,7 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
           online: false,
           upstreamBase: data?.upstreamBase || data?.baseUrl || target?.upstreamBase || '',
           launchNonce: target?.launchNonce ?? -1,
+          errorKind: 'offline',
         }
         syncHostLayout()
         notifyState()
@@ -1420,6 +1630,9 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
           online: false,
           upstreamBase: '',
           launchNonce: -1,
+          error: sanitizeLaunchError(null, err?.name === 'TimeoutError' ? 'timeout' : 'network-error'),
+          errorStatus: null,
+          errorKind: 'network',
         }
         notifyState()
       }
@@ -1546,6 +1759,18 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
     triggerFrameRebuild,
     hibernate,
     wake,
+    setModalOverlayOpen(ownerId, open) {
+      if (!ownerId) return
+      const had = externalModalsOpen.has(ownerId)
+      if (open) {
+        externalModalsOpen.add(ownerId)
+      } else {
+        externalModalsOpen.delete(ownerId)
+      }
+      if (had !== open) {
+        syncHostLayout()
+      }
+    },
     notifyHubOnline() {
       if (disposed || hibernated || launchInFlightRef.current) return
       if (activeStage === null || activeStage.isNativeRoute) return
@@ -1663,7 +1888,9 @@ export function createPersonaFrameHost(deps: CreatePersonaFrameHostDeps): Person
       activeStage = null
       offRoute()
       clearIdleHibernateTimer()
+      clearPendingHibernateProbes()
       clearLaunchRetryTimer()
+      externalModalsOpen.clear()
       clearWakeProbeTimer()
       clearWakeOfflineConfirmTimer()
       clearNavConfirmTimer()

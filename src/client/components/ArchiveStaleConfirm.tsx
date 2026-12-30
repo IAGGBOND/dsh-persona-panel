@@ -1,3 +1,4 @@
+import type { GlassPreset } from '../../shared/types'
 import type { TranslateFn } from '../globals'
 
 export interface ArchiveStalePreview {
@@ -9,12 +10,13 @@ export interface ArchiveStaleConfirmProps {
   open: boolean
   days: number
   preview: ArchiveStalePreview | null
+  glassPreset?: GlassPreset
   t: TranslateFn
   onConfirm: () => void
   onCancel: () => void
 }
 
-export function ArchiveStaleConfirm({ open, days, preview, t, onConfirm, onCancel }: ArchiveStaleConfirmProps) {
+export function ArchiveStaleConfirm({ open, days, preview, glassPreset, t, onConfirm, onCancel }: ArchiveStaleConfirmProps) {
   React.useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
@@ -37,6 +39,7 @@ export function ArchiveStaleConfirm({ open, days, preview, t, onConfirm, onCance
     {
       className: 'dsh-confirm-backdrop',
       'data-modal': 'archive-stale-confirm',
+      ...(glassPreset ? { 'data-glass-preset': glassPreset } : {}),
       role: 'presentation',
       onClick: (event: any) => {
         event?.stopPropagation?.()

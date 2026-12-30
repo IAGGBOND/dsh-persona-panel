@@ -356,7 +356,18 @@ export interface ArchiveStaleSessionsResult {
   archivedCount: number
   skippedCount: number
   failedCount: number
+  remainingCount?: number
+  timedOut?: boolean
+  aborted?: boolean
   candidates?: Array<{
+    id: string
+    machineId: string
+    title: string
+    status: string
+    updatedAt: number
+    assistant: boolean
+  }>
+  remainingCandidates?: Array<{
     id: string
     machineId: string
     title: string

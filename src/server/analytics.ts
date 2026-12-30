@@ -1,4 +1,4 @@
-import { open, readFile, stat } from 'node:fs/promises'
+import { open, readFile, stat, type FileHandle } from 'node:fs/promises'
 import type {
   AnalyticsDailyRow,
   AnalyticsModelRow,
@@ -40,11 +40,15 @@ export interface BuildCrossEngineAnalyticsOptions extends LogOptions {
   registry?: EngineRegistry | null
 }
 
+const FINGERPRINT_BYTES = 64
+
 interface TelemetryParseCacheEntry {
   mtimeMs: number
   size: number
   ino?: number
   byteOffset: number
+  headFingerprint: Buffer
+  tailFingerprint: Buffer
   committedRecords: Record<string, unknown>[]
   tailRecord: Record<string, unknown> | null
   lastAccessedAt: number
@@ -90,7 +94,27 @@ function percentile(sortedNums: number[], p: number): number | null {
 
 const telemetryParseCache = new Map<string, TelemetryParseCacheEntry>()
 const ledgerParseCache = new Map<string, LedgerParseCacheEntry>()
+const telemetryReadLocks = new Map<string, Promise<unknown>>()
 let parseCacheEvictTimer: ReturnType<typeof setTimeout> | null = null
+
+async function withTelemetryFileLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = telemetryReadLocks.get(key) ?? Promise.resolve()
+  let releaseCurrent: () => void = () => {}
+  const current = new Promise<void>((resolve) => {
+    releaseCurrent = resolve
+  })
+  const tail = prev.catch(() => {}).then(() => current)
+  telemetryReadLocks.set(key, tail)
+  await prev.catch(() => {})
+  try {
+    return await fn()
+  } finally {
+    releaseCurrent()
+    if (telemetryReadLocks.get(key) === tail) {
+      telemetryReadLocks.delete(key)
+    }
+  }
+}
 
 function clearEvictTimer(): void {
   if (parseCacheEvictTimer !== null) {
@@ -159,21 +183,71 @@ function setBoundedCache<V>(cache: Map<string, V>, key: string, value: V): void 
   cache.set(key, value)
 }
 
-async function readFileRangeDefault(filePath: string, start: number, length: number): Promise<Buffer> {
+async function readHandleRange(fh: FileHandle, start: number, length: number): Promise<Buffer> {
   if (length <= 0) return Buffer.alloc(0)
-  const fh = await open(filePath, 'r')
-  try {
-    const buf = Buffer.allocUnsafe(length)
-    let totalRead = 0
-    while (totalRead < length) {
-      const { bytesRead } = await fh.read(buf, totalRead, length - totalRead, start + totalRead)
-      if (bytesRead <= 0) break
-      totalRead += bytesRead
-    }
-    return totalRead === length ? buf : buf.subarray(0, totalRead)
-  } finally {
-    await fh.close()
+  const buf = Buffer.allocUnsafe(length)
+  let totalRead = 0
+  while (totalRead < length) {
+    const { bytesRead } = await fh.read(buf, totalRead, length - totalRead, start + totalRead)
+    if (bytesRead <= 0) break
+    totalRead += bytesRead
   }
+  return totalRead === length ? buf : buf.subarray(0, totalRead)
+}
+
+function computeFingerprints(buf: Buffer, byteOffset: number): {
+  headFingerprint: Buffer
+  tailFingerprint: Buffer
+} {
+  const headLen = Math.min(FINGERPRINT_BYTES, buf.length)
+  const headFingerprint = headLen > 0 ? Buffer.from(buf.subarray(0, headLen)) : Buffer.alloc(0)
+  const tailLen = Math.min(FINGERPRINT_BYTES, Math.max(0, byteOffset))
+  const tailFingerprint = tailLen > 0
+    ? Buffer.from(buf.subarray(byteOffset - tailLen, byteOffset))
+    : Buffer.alloc(0)
+  return { headFingerprint, tailFingerprint }
+}
+
+function advanceTailFingerprint(prevTail: Buffer, chunk: Buffer, consumedBytes: number): Buffer {
+  if (consumedBytes <= 0) return prevTail
+  if (consumedBytes >= FINGERPRINT_BYTES) {
+    return Buffer.from(chunk.subarray(consumedBytes - FINGERPRINT_BYTES, consumedBytes))
+  }
+  const combined = Buffer.concat([prevTail, chunk.subarray(0, consumedBytes)])
+  return combined.length <= FINGERPRINT_BYTES
+    ? combined
+    : Buffer.from(combined.subarray(combined.length - FINGERPRINT_BYTES))
+}
+
+function updateHeadFingerprint(prevHead: Buffer, prevOffset: number, chunk: Buffer): Buffer {
+  if (prevHead.length >= FINGERPRINT_BYTES || prevOffset >= FINGERPRINT_BYTES || chunk.length === 0) {
+    return prevHead
+  }
+  const need = FINGERPRINT_BYTES - prevOffset
+  const slice = chunk.subarray(0, Math.min(need, chunk.length))
+  return Buffer.concat([prevHead.subarray(0, prevOffset), slice])
+}
+
+async function verifyHandleFingerprints(
+  fh: FileHandle,
+  entry: TelemetryParseCacheEntry,
+  fileSize: number,
+): Promise<boolean> {
+  if (entry.headFingerprint.length > 0) {
+    if (fileSize < entry.headFingerprint.length) return false
+    const actualHead = await readHandleRange(fh, 0, entry.headFingerprint.length)
+    if (!actualHead.equals(entry.headFingerprint)) return false
+  }
+  if (entry.tailFingerprint.length > 0) {
+    if (entry.byteOffset < entry.tailFingerprint.length || fileSize < entry.byteOffset) return false
+    const actualTail = await readHandleRange(
+      fh,
+      entry.byteOffset - entry.tailFingerprint.length,
+      entry.tailFingerprint.length,
+    )
+    if (!actualTail.equals(entry.tailFingerprint)) return false
+  }
+  return true
 }
 
 function parseJsonlChunkBuffer(buf: Buffer): {
@@ -217,7 +291,7 @@ function isSameInode(prevIno: number | undefined, nextIno: number | undefined): 
 }
 
 function assembleTelemetryRecords(entry: TelemetryParseCacheEntry): Record<string, unknown>[] {
-  return entry.tailRecord ? [...entry.committedRecords, entry.tailRecord] : entry.committedRecords
+  return entry.tailRecord ? [...entry.committedRecords, entry.tailRecord] : [...entry.committedRecords]
 }
 
 async function readCachedTelemetryRecords(
@@ -228,98 +302,158 @@ async function readCachedTelemetryRecords(
   cacheTtlMs: number,
   options: BuildCrossEngineAnalyticsOptions = {},
 ): Promise<Record<string, unknown>[]> {
-  pruneExpiredMap(telemetryParseCache, now, cacheTtlMs)
-  try {
-    const info = await statImpl(telemetryFile)
-    const cached = telemetryParseCache.get(telemetryFile)
-    if (
-      cached &&
-      cached.mtimeMs === info.mtimeMs &&
-      cached.size === info.size &&
-      isSameInode(cached.ino, info.ino)
-    ) {
-      cached.lastAccessedAt = now
-      setBoundedCache(telemetryParseCache, telemetryFile, cached)
-      scheduleIdleCacheEviction(cacheTtlMs)
-      return assembleTelemetryRecords(cached)
-    }
+  return withTelemetryFileLock(telemetryFile, async () => {
+    pruneExpiredMap(telemetryParseCache, now, cacheTtlMs)
+    try {
+      const useDirectHandle = !options.statImpl && !options.readFileImpl && !options.readRangeImpl
+      if (useDirectHandle) {
+        const fh = await open(telemetryFile, 'r')
+        try {
+          const info = await fh.stat()
+          const cached = telemetryParseCache.get(telemetryFile)
+          if (cached && isSameInode(cached.ino, info.ino)) {
+            if (info.size === cached.size && cached.mtimeMs === info.mtimeMs) {
+              if (await verifyHandleFingerprints(fh, cached, info.size)) {
+                cached.lastAccessedAt = now
+                setBoundedCache(telemetryParseCache, telemetryFile, cached)
+                scheduleIdleCacheEviction(cacheTtlMs)
+                return assembleTelemetryRecords(cached)
+              }
+            } else if (info.size > cached.size && info.size > cached.byteOffset) {
+              if (await verifyHandleFingerprints(fh, cached, info.size)) {
+                const deltaLen = info.size - cached.byteOffset
+                const chunk = await readHandleRange(fh, cached.byteOffset, deltaLen)
+                const parsed = parseJsonlChunkBuffer(chunk)
+                const prevOffset = cached.byteOffset
+                const nextCommitted = parsed.completeRecords.length > 0
+                  ? [...cached.committedRecords, ...parsed.completeRecords]
+                  : cached.committedRecords
+                const nextEntry: TelemetryParseCacheEntry = {
+                  mtimeMs: info.mtimeMs,
+                  size: info.size,
+                  ...(info.ino !== undefined ? { ino: info.ino } : {}),
+                  byteOffset: prevOffset + parsed.consumedBytes,
+                  headFingerprint: updateHeadFingerprint(cached.headFingerprint, prevOffset, chunk),
+                  tailFingerprint: advanceTailFingerprint(cached.tailFingerprint, chunk, parsed.consumedBytes),
+                  committedRecords: nextCommitted,
+                  tailRecord: parsed.tailRecord,
+                  lastAccessedAt: now,
+                }
+                setBoundedCache(telemetryParseCache, telemetryFile, nextEntry)
+                scheduleIdleCacheEviction(cacheTtlMs)
+                return assembleTelemetryRecords(nextEntry)
+              }
+            }
+          }
 
-    const canIncrementalRead = Boolean(
-      cached &&
-        isSameInode(cached.ino, info.ino) &&
-        info.size >= cached.byteOffset &&
-        (!options.readFileImpl || Boolean(options.readRangeImpl)),
-    )
-
-    if (canIncrementalRead && cached) {
-      const readRange = options.readRangeImpl || readFileRangeDefault
-      const deltaLen = info.size - cached.byteOffset
-      const chunk = await readRange(telemetryFile, cached.byteOffset, deltaLen)
-      const parsed = parseJsonlChunkBuffer(chunk)
-      if (parsed.completeRecords.length > 0) {
-        cached.committedRecords.push(...parsed.completeRecords)
+          const fullBuf = await readHandleRange(fh, 0, info.size)
+          const parsed = parseJsonlChunkBuffer(fullBuf)
+          const { headFingerprint, tailFingerprint } = computeFingerprints(fullBuf, parsed.consumedBytes)
+          const entry: TelemetryParseCacheEntry = {
+            mtimeMs: info.mtimeMs,
+            size: info.size,
+            ...(info.ino !== undefined ? { ino: info.ino } : {}),
+            byteOffset: parsed.consumedBytes,
+            headFingerprint,
+            tailFingerprint,
+            committedRecords: parsed.completeRecords,
+            tailRecord: parsed.tailRecord,
+            lastAccessedAt: now,
+          }
+          setBoundedCache(telemetryParseCache, telemetryFile, entry)
+          scheduleIdleCacheEviction(cacheTtlMs)
+          return assembleTelemetryRecords(entry)
+        } finally {
+          await fh.close()
+        }
       }
-      cached.byteOffset += parsed.consumedBytes
-      cached.tailRecord = parsed.tailRecord
-      cached.mtimeMs = info.mtimeMs
-      cached.size = info.size
-      if (info.ino !== undefined) cached.ino = info.ino
-      cached.lastAccessedAt = now
-      setBoundedCache(telemetryParseCache, telemetryFile, cached)
-      scheduleIdleCacheEviction(cacheTtlMs)
-      return assembleTelemetryRecords(cached)
-    }
 
-    let entry: TelemetryParseCacheEntry
-    if (!options.readFileImpl && !options.readRangeImpl) {
-      const fullBuf = await readFileRangeDefault(telemetryFile, 0, info.size)
+      const info = await statImpl(telemetryFile)
+      const cached = telemetryParseCache.get(telemetryFile)
+      if (
+        cached &&
+        cached.mtimeMs === info.mtimeMs &&
+        cached.size === info.size &&
+        isSameInode(cached.ino, info.ino)
+      ) {
+        cached.lastAccessedAt = now
+        setBoundedCache(telemetryParseCache, telemetryFile, cached)
+        scheduleIdleCacheEviction(cacheTtlMs)
+        return assembleTelemetryRecords(cached)
+      }
+
+      const canIncrementalRead = Boolean(
+        cached &&
+          isSameInode(cached.ino, info.ino) &&
+          info.size > cached.size &&
+          info.size > cached.byteOffset &&
+          (!options.readFileImpl || Boolean(options.readRangeImpl)),
+      )
+
+      if (canIncrementalRead && cached) {
+        const readRange = options.readRangeImpl || (async (filePath: string, start: number, length: number) => {
+          const fh = await open(filePath, 'r')
+          try {
+            return await readHandleRange(fh, start, length)
+          } finally {
+            await fh.close()
+          }
+        })
+        const deltaLen = info.size - cached.byteOffset
+        const chunk = await readRange(telemetryFile, cached.byteOffset, deltaLen)
+        const parsed = parseJsonlChunkBuffer(chunk)
+        const prevOffset = cached.byteOffset
+        const nextCommitted = parsed.completeRecords.length > 0
+          ? [...cached.committedRecords, ...parsed.completeRecords]
+          : cached.committedRecords
+        const nextEntry: TelemetryParseCacheEntry = {
+          mtimeMs: info.mtimeMs,
+          size: info.size,
+          ...(info.ino !== undefined ? { ino: info.ino } : {}),
+          byteOffset: prevOffset + parsed.consumedBytes,
+          headFingerprint: updateHeadFingerprint(cached.headFingerprint, prevOffset, chunk),
+          tailFingerprint: advanceTailFingerprint(cached.tailFingerprint, chunk, parsed.consumedBytes),
+          committedRecords: nextCommitted,
+          tailRecord: parsed.tailRecord,
+          lastAccessedAt: now,
+        }
+        setBoundedCache(telemetryParseCache, telemetryFile, nextEntry)
+        scheduleIdleCacheEviction(cacheTtlMs)
+        return assembleTelemetryRecords(nextEntry)
+      }
+
+      let fullBuf: Buffer
+      if (options.readRangeImpl) {
+        fullBuf = await options.readRangeImpl(telemetryFile, 0, info.size)
+      } else {
+        const raw = await readFileImpl(telemetryFile, 'utf8')
+        fullBuf = Buffer.from(raw, 'utf8')
+      }
       const parsed = parseJsonlChunkBuffer(fullBuf)
-      entry = {
+      const { headFingerprint, tailFingerprint } = computeFingerprints(fullBuf, parsed.consumedBytes)
+      const entry: TelemetryParseCacheEntry = {
         mtimeMs: info.mtimeMs,
         size: info.size,
         ...(info.ino !== undefined ? { ino: info.ino } : {}),
         byteOffset: parsed.consumedBytes,
+        headFingerprint,
+        tailFingerprint,
         committedRecords: parsed.completeRecords,
         tailRecord: parsed.tailRecord,
         lastAccessedAt: now,
       }
-    } else if (options.readRangeImpl) {
-      const fullBuf = await options.readRangeImpl(telemetryFile, 0, info.size)
-      const parsed = parseJsonlChunkBuffer(fullBuf)
-      entry = {
-        mtimeMs: info.mtimeMs,
-        size: info.size,
-        ...(info.ino !== undefined ? { ino: info.ino } : {}),
-        byteOffset: parsed.consumedBytes,
-        committedRecords: parsed.completeRecords,
-        tailRecord: parsed.tailRecord,
-        lastAccessedAt: now,
+      setBoundedCache(telemetryParseCache, telemetryFile, entry)
+      scheduleIdleCacheEviction(cacheTtlMs)
+      return assembleTelemetryRecords(entry)
+    } catch (err) {
+      telemetryParseCache.delete(telemetryFile)
+      const code = extractErrorCode(err)
+      if (code !== 'ENOENT') {
+        logWarn('analytics.telemetry', 'Failed to read telemetry records for analytics', { code }, options)
       }
-    } else {
-      const raw = await readFileImpl(telemetryFile, 'utf8')
-      const buf = Buffer.from(raw, 'utf8')
-      const parsed = parseJsonlChunkBuffer(buf)
-      entry = {
-        mtimeMs: info.mtimeMs,
-        size: info.size,
-        ...(info.ino !== undefined ? { ino: info.ino } : {}),
-        byteOffset: parsed.consumedBytes,
-        committedRecords: parsed.completeRecords,
-        tailRecord: parsed.tailRecord,
-        lastAccessedAt: now,
-      }
+      return []
     }
-    setBoundedCache(telemetryParseCache, telemetryFile, entry)
-    scheduleIdleCacheEviction(cacheTtlMs)
-    return assembleTelemetryRecords(entry)
-  } catch (err) {
-    telemetryParseCache.delete(telemetryFile)
-    const code = extractErrorCode(err)
-    if (code !== 'ENOENT') {
-      logWarn('analytics.telemetry', 'Failed to read telemetry records for analytics', { code }, options)
-    }
-    return []
-  }
+  })
 }
 
 async function readCachedLedger(

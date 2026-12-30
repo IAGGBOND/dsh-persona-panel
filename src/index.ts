@@ -462,7 +462,7 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
               }
               const cfg = await readLocalPersonaConfig()
               const online = await probePersonaHealth(cfg)
-              const listenPort = proxy ? await proxy.getPort() : null
+              const listenPort = proxy && !disposed ? await proxy.getPort() : null
               const proxyOrigin = listenPort !== null ? `http://127.0.0.1:${listenPort}` : ''
               return Response.json(
                 {
@@ -557,8 +557,20 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
 
             const suffix = targetPath === '/' ? '' : targetPath
             const listenPort = await activeProxy.getPort()
+            if (disposed) {
+              return Response.json(
+                { ok: false, error: '插件已卸载' },
+                { status: 503, headers: { 'cache-control': 'no-store' } },
+              )
+            }
             const expectedProxyOrigin = listenPort !== null ? `http://127.0.0.1:${listenPort}` : ''
             const launchSession = await activeProxy.issueLaunchSession(targetPath)
+            if (disposed) {
+              return Response.json(
+                { ok: false, error: '插件已卸载' },
+                { status: 503, headers: { 'cache-control': 'no-store' } },
+              )
+            }
             let verifiedProxyUrl = ''
             if (launchSession?.url && expectedProxyOrigin) {
               try {
@@ -656,6 +668,7 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
                 ...(days !== undefined ? { days } : {}),
                 dryRun,
                 tracker,
+                signal: request.signal,
               })
               return Response.json(result, {
                 status: result.status || (result.ok ? 200 : 500),
@@ -666,7 +679,10 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
             const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
             const archived = body?.archived !== false
             const isAssistant = body?.assistant === true
-            const result = await togglePersonaArchive(machineId, sessionId, archived, isAssistant, { tracker })
+            const result = await togglePersonaArchive(machineId, sessionId, archived, isAssistant, {
+              tracker,
+              signal: request.signal,
+            })
             return Response.json(result, {
               status: result.status || (result.ok ? 200 : 500),
               headers: { 'cache-control': 'no-store' },
@@ -815,7 +831,7 @@ export function apply(ctx: CordisContextLike, pluginConfig: Record<string, unkno
                   : (typeof body?.id === 'string' ? body.id.trim() : '')
               } catch {}
             }
-            const result = await refreshProviderQuota(providerId, { ctx })
+            const result = await refreshProviderQuota(providerId, { ctx, signal: request.signal })
             return Response.json(result, {
               status: result.status || (result.ok ? 200 : 400),
               headers: { 'cache-control': 'no-store' },

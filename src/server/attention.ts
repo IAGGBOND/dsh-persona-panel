@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { buildTaskRoute, personaHeaders, protocolWarning, supportsTasksKernel } from './protocol'
 import type {
   AttentionActiveTaskItem,
@@ -94,11 +95,29 @@ export interface PromoteOptions extends LogOptions {
   tasksKernel?: boolean
 }
 
-const attentionCache = new Map<string, { fetchedAt: number; snapshot: AttentionSnapshot }>()
+interface AttentionCacheEntry {
+  fetchedAt: number
+  epoch: number
+  seq: number
+  snapshot: AttentionSnapshot
+}
+
+const attentionCache = new Map<string, AttentionCacheEntry>()
+let attentionCacheEpoch = 0
+let attentionFetchSeq = 0
+
+function computeTokenFingerprint(token: string | null | undefined): string {
+  if (!token) return 'anon'
+  return createHash('sha256').update(token).digest('hex').slice(0, 16)
+}
+
+function buildAttentionCacheKey(cfg: Pick<PersonaConfig, 'baseUrl' | 'token'>): string {
+  return `${cfg.baseUrl || 'default'}\0${computeTokenFingerprint(cfg.token)}`
+}
 
 function setBoundedAttentionCache(
   key: string,
-  entry: { fetchedAt: number; snapshot: AttentionSnapshot },
+  entry: AttentionCacheEntry,
 ): void {
   if (attentionCache.has(key)) {
     attentionCache.delete(key)
@@ -110,6 +129,7 @@ function setBoundedAttentionCache(
 }
 
 export function clearAttentionCache(): void {
+  attentionCacheEpoch += 1
   attentionCache.clear()
   clearRawSessionsCache()
 }
@@ -716,7 +736,9 @@ export async function getAttentionSnapshot(
     ? options.cacheTtlMs
     : DEFAULT_ATTENTION_CACHE_TTL_MS
   const bypassCache = options.bypassCache === true
-  const cacheKey = cfg.baseUrl || 'default'
+  const cacheKey = buildAttentionCacheKey(cfg)
+  const startEpoch = attentionCacheEpoch
+  const reqSeq = ++attentionFetchSeq
 
   if (cfg.remoteBlocked) {
     return {
@@ -825,7 +847,7 @@ export async function getAttentionSnapshot(
 
   if (!anyOnline) {
     const errorCode = healthRes.error || sessionsRes.error || 'offline'
-    if (cached?.snapshot) {
+    if (cached?.snapshot && cached.epoch === startEpoch && attentionCacheEpoch === startEpoch) {
       return {
         ...cached.snapshot,
         stale: true,
@@ -884,7 +906,12 @@ export async function getAttentionSnapshot(
     tracker: options.tracker || null,
   })
 
-  setBoundedAttentionCache(cacheKey, { fetchedAt: now, snapshot })
+  if (attentionCacheEpoch === startEpoch) {
+    const latestCached = attentionCache.get(cacheKey)
+    if (!latestCached || latestCached.epoch !== startEpoch || latestCached.seq < reqSeq) {
+      setBoundedAttentionCache(cacheKey, { fetchedAt: now, epoch: startEpoch, seq: reqSeq, snapshot })
+    }
+  }
   return snapshot
 }
 
@@ -977,7 +1004,7 @@ export async function promoteDshSession(
       const todoId = typeof data?.todo?.id === 'string'
         ? data.todo.id
         : (typeof data?.id === 'string' ? data.id : '')
-      const cacheKey = cfg.baseUrl || 'default'
+      const cacheKey = buildAttentionCacheKey(cfg)
       const cachedCaps = attentionCache.get(cacheKey)?.snapshot?.health?.capabilities
       const tasksKernel = typeof options.tasksKernel === 'boolean'
         ? options.tasksKernel
